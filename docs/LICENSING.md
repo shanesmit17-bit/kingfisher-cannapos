@@ -1,0 +1,51 @@
+# KingFisher Licence Console — plan
+
+Full plan (plain-English, for Shane): https://claude.ai/artifact/NiSHL8NFHJXcckrcu3N24a
+Requested by Shane, 10 Dec 2026. Planning only; no dates (done when it's done). Keep it simple.
+
+## Rule
+Only the KingFisher system admin (Shane) can let a business owner into CannaPOS. All granting is manual:
+client pays Shane's own invoice → Shane grants a licence in the console → owner gets an invite email.
+No payment gateway, no self sign-up, no auto-billing. The system stores no prices.
+
+## Packages
+| Package | ends_at | On end |
+| --- | --- | --- |
+| monthly | starts_at + 1 month | 7-day grace, then locked |
+| yearly | starts_at + 12 months | 7-day grace, then locked |
+| lifetime | null | never |
+| trial | starts_at + 14 days | locked, no grace |
+
+Each licence has `shops_allowed` (default 1). Extend adds the period to the current `ends_at` (or to now, if already ended).
+
+## States (computed, never stored drift)
+`invited` → `active` → `due_soon` (≤14 days) → `grace` (≤7 days past) → `locked`. `suspended` (Shane, with reason) overrides all.
+Locked/suspended = owners and managers can sign in, view and export; no sales, member sign-ups, stock changes,
+till registration or staff changes. Data is never deleted.
+
+## Data (new migration, platform schema)
+- `platform_admins(user_id pk)` — Shane only. Not in `staff`. Console requires aal2 every session.
+- `licences(id, organisation_id null until set-up, owner_email citext unique-active, business_name, package enum, shops_allowed, starts_at, ends_at, suspended_at, suspended_reason, created_by, created_at)`
+- `licence_events(id, licence_id, action [grant|extend|change_package|change_shops|suspend|restore|change_email|resend_invite], package, period_added, amount_zar null, invoice_ref, payment_ref, note, actor, at)` — append-only; also the console's income log.
+- RLS: only `is_platform_admin()` reads/writes these. Shop staff read their own org's licence status through a `my_licence()` function (status + ends_at only).
+
+## Enforcement (database, not UI)
+- `bootstrap_organisation` changes from "first user ever" to "auth email has a granted, unused licence"; it links the licence to the new organisation.
+- `licence_ok(org)` folded into the write policies / RPCs that sell, add members, change stock, register tills, add staff, and into `shops` insert (count ≤ `shops_allowed`).
+- `pin-login` edge function refuses till sign-in when locked/suspended. Offline tills keep the last status and re-check on sync.
+- Console actions run through a `licence-admin` edge function (checks platform admin + aal2, sends invite via `inviteUserByEmail`, writes `licence_events` and `audit_log`).
+- Privacy: console shows business-level data only (org, shops, staff counts, owner email). No member data.
+
+## UI
+- Console (`/console`, later admin.kingfisherpos.co.za): Clients list, Due soon (30 days), Totals (active per package, trials, locked, suspended, income per month), client page with history and the buttons Grant, Extend, Change to lifetime, Change shops, Suspend/Restore, Change owner email, Resend invite.
+- Owner/manager banner from 14 days before end; red in grace; lock screen with KingFisher contact details. Budtenders see only "Till locked — ask your manager".
+
+## Place in the build
+Phase 1, new stage **Licences & KingFisher Console**, after Offline and before the Green Street pilot goes live.
+Migration grandfathers the existing Green Street organisation with a licence (package chosen by Shane).
+Phase 3 marketplace admin (supplier approvals) lives in the same console.
+
+## Open (Shane)
+- Auto-lock after grace (recommended) vs manual suspend only.
+- Prices per package and per shop (outside the system).
+- What lifetime includes (updates, support).
