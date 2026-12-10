@@ -11,16 +11,16 @@ No payment gateway, no self sign-up, no auto-billing. The system stores no price
 ## Packages
 | Package | ends_at | On end |
 | --- | --- | --- |
-| monthly | starts_at + 1 month | 7-day grace, then locked |
-| yearly | starts_at + 12 months | 7-day grace, then locked |
+| monthly | starts_at + 1 month | shows overdue; keeps working until Shane suspends |
+| yearly | starts_at + 12 months | shows overdue; keeps working until Shane suspends |
 | lifetime | null | never |
-| trial | starts_at + 14 days | locked, no grace |
+| trial | starts_at + 14 days | shows overdue; Shane suspends or converts |
 
 Each licence has `shops_allowed` (default 1). Extend adds the period to the current `ends_at` (or to now, if already ended).
 
 ## States (computed, never stored drift)
-`invited` → `active` → `due_soon` (≤14 days) → `grace` (≤7 days past) → `locked`. `suspended` (Shane, with reason) overrides all.
-Locked/suspended = owners and managers can sign in, view and export; no sales, member sign-ups, stock changes,
+`invited` → `active` → `due_soon` (≤14 days) → `overdue` (past ends_at). Shane decided (10 Dec): **nothing locks automatically**; only `suspended` (Shane clicks, with reason) locks.
+Suspended = owners and managers can sign in, view and export; no sales, member sign-ups, stock changes,
 till registration or staff changes. Data is never deleted.
 
 ## Data (new migration, platform schema)
@@ -32,13 +32,13 @@ till registration or staff changes. Data is never deleted.
 ## Enforcement (database, not UI)
 - `bootstrap_organisation` changes from "first user ever" to "auth email has a granted, unused licence"; it links the licence to the new organisation. Keep it inserting into `organisations` (an insert trigger seeds default product categories). Its `exists (select 1 from organisations)` check is the only one-organisation rule left; everything else is scoped by `organisation_id`, and staff/member numbers come from global sequences, so they don't clash between clients.
 - `licence_ok(org)` folded into the write policies / RPCs that sell, add members, change stock, register tills, add staff, and into `shops` insert (count ≤ `shops_allowed`).
-- `pin_login_check(code, pin, till_id, secret)` (used by the `pin-login` edge function) refuses till sign-in when locked/suspended. Offline tills keep the last status and re-check on sync.
+- `pin_login_check(code, pin, till_id, secret)` (used by the `pin-login` edge function) refuses till sign-in when suspended. Offline tills keep the last status and re-check on sync.
 - Console actions run through a `licence-admin` edge function (checks platform admin + aal2, sends invite via `inviteUserByEmail`, writes `licence_events` and `audit_log`).
 - Privacy: console shows business-level data only (org, shops, staff counts, owner email). No member data.
 
 ## UI
-- Console (`/console`, later admin.kingfisherpos.co.za): Clients list, Due soon (30 days), Totals (active per package, trials, locked, suspended, income per month), client page with history and the buttons Grant, Extend, Change to lifetime, Change shops, Suspend/Restore, Change owner email, Resend invite.
-- Owner/manager banner from 14 days before end; red in grace; lock screen with KingFisher contact details. Budtenders see only "Till locked — ask your manager".
+- Console (`/console`, later admin.kingfisherpos.co.za): Clients list, Due soon (30 days) and Overdue, Totals (active per package, trials, locked, suspended, income per month), client page with history and the buttons Grant, Extend, Change to lifetime, Change shops, Suspend/Restore, Change owner email, Resend invite.
+- Owner/manager banner from 14 days before end; red when overdue; lock screen when suspended with KingFisher contact details. Budtenders see only "Till locked — ask your manager".
 
 ## Place in the build
 Phase 1, new stage **Licences & KingFisher Console**, after Offline and before the Green Street pilot goes live.
@@ -46,6 +46,5 @@ Migration grandfathers the existing Green Street organisation with a licence (pa
 Phase 3 marketplace admin (supplier approvals) lives in the same console.
 
 ## Open (Shane)
-- Auto-lock after grace (recommended) vs manual suspend only.
 - Prices per package and per shop (outside the system).
 - What lifetime includes (updates, support).
