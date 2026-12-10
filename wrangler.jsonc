@@ -1,0 +1,12 @@
+// Cloudflare Workers static-assets hosting for the CannaPOS web app.
+{
+  "name": "kingfisher-cannapos",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // Any unknown path loads the app, so links like /staff work when opened directly.
+    "not_found_handling": "single-page-application"
+  },
+  "workers_dev": true,
+  "preview_urls": true
+}
