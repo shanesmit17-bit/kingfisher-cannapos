@@ -1,0 +1,44 @@
+# Setting up CannaPOS (one time)
+
+These steps connect the code to the database (Supabase) and the website host (Cloudflare). No coding needed.
+Secret keys are typed straight into GitHub, Supabase or Cloudflare. Never paste them into a chat.
+
+## A. Supabase (the database)
+
+1. Supabase → **New project**. Name: `kingfisher-cannapos`. Region: **Frankfurt (eu-central-1)**. Pick a strong database password and save it in your password manager.
+2. **Authentication → Sign In / Providers → Email**: turn **off** "Allow new users to sign up". Turn on "Confirm email".
+3. **Authentication → Multi-Factor**: make sure **TOTP (authenticator app)** is enabled.
+4. **Authentication → URL Configuration**: Site URL = the Cloudflare address from part C (add it after part C).
+5. **Project Settings → API**: note the **Project URL**, the **anon / publishable key**, and the **project reference** (the short code in the URL).
+6. **Account (top right) → Access Tokens → Generate new token**, name it `github-deploy`.
+
+## B. GitHub (automatic database updates)
+
+Repository → **Settings → Secrets and variables → Actions → New repository secret**, add three:
+
+| Name | Value |
+| --- | --- |
+| `SUPABASE_ACCESS_TOKEN` | the token from A6 |
+| `SUPABASE_DB_PASSWORD` | the database password from A1 |
+| `SUPABASE_PROJECT_REF` | the project reference from A5 |
+
+Then **Actions → Deploy database → Run workflow**. Green tick = the database is built.
+
+## C. Cloudflare Pages (the website)
+
+1. Cloudflare → **Workers & Pages → Create → Pages → Connect to Git** → choose `kingfisher-cannapos`.
+2. Framework preset: **Vite** (build command `npm run build`, output folder `dist`).
+3. **Environment variables**: `VITE_SUPABASE_URL` = Project URL, `VITE_SUPABASE_ANON_KEY` = anon key. Also add `NODE_VERSION` = `22`.
+4. **Save and deploy**. Your test address looks like `kingfisher-cannapos.pages.dev`.
+5. Back in Supabase step A4, set that address as the Site URL and add `https://kingfisher-cannapos.pages.dev/**` to Redirect URLs.
+6. Supabase → **Edge Functions → Secrets**: add `ALLOWED_ORIGINS` = `https://kingfisher-cannapos.pages.dev`.
+
+## D. First sign-in (owner)
+
+1. Supabase → **Authentication → Users → Add user → Create new user**: your email and a strong password, tick "Auto confirm".
+2. Open the Cloudflare address → **Manager or owner sign-in** → sign in.
+3. Fill in **Set up your business**.
+4. Scan the QR code with Google or Microsoft Authenticator, type the code. You're in.
+5. **Tills → Register this device as a till** on the counter tablet, then **Staff → Add staff member** for each budtender.
+
+When kingfisherpos.co.za is bought: add it under the Cloudflare Pages project → Custom domains, then update the Supabase Site URL and `ALLOWED_ORIGINS`.

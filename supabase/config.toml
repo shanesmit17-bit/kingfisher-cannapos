@@ -1,0 +1,18 @@
+# Supabase CLI project settings for KingFisher CannaPOS.
+project_id = "kingfisher-cannapos"
+
+[auth]
+# Staff accounts are created by owners/managers only. No public sign-ups.
+enable_signup = false
+minimum_password_length = 10
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[functions.pin-login]
+# Called before a staff member has a session; it checks the till secret and PIN itself.
+verify_jwt = false
+
+[functions.staff-admin]
+verify_jwt = true

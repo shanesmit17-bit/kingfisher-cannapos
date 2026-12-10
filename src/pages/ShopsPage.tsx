@@ -1,0 +1,59 @@
+import { useCallback, useEffect, useState } from "react";
+import { supabase, friendlyError, type Shop } from "../lib/supabase";
+
+export default function ShopsPage() {
+  const [shops, setShops] = useState<Shop[]>([]);
+  const [edit, setEdit] = useState<Record<string, Partial<Shop>>>({});
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    const { data } = await supabase.from("shops").select("*").is("archived_at", null).order("name");
+    setShops((data ?? []) as Shop[]);
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function save(s: Shop) {
+    setError(""); setMsg("");
+    const changes = edit[s.id] ?? {};
+    const vat = (changes.vat_number ?? s.vat_number ?? "").replace(/\s/g, "");
+    if (vat && !/^4\d{9}$/.test(vat)) return setError("A South African VAT number is 10 digits and starts with 4.");
+    const { error: err } = await supabase.from("shops").update({
+      name: (changes.name ?? s.name).trim(),
+      address: (changes.address ?? s.address ?? "").trim() || null,
+      vat_number: vat || null,
+    }).eq("id", s.id);
+    if (err) return setError(friendlyError(err));
+    setMsg(`${s.name} saved.`);
+    setEdit((e) => ({ ...e, [s.id]: {} }));
+    await load();
+  }
+
+  const val = (s: Shop, k: "name" | "address" | "vat_number") => (edit[s.id]?.[k] ?? s[k] ?? "") as string;
+  const set = (s: Shop, k: "name" | "address" | "vat_number", v: string) => setEdit((e) => ({ ...e, [s.id]: { ...e[s.id], [k]: v } }));
+
+  return (
+    <>
+      <div>
+        <div className="eyebrow">Business</div>
+        <h1 style={{ marginTop: 8 }}>Shops</h1>
+        <p className="muted" style={{ marginTop: 6 }}>Shop details print on receipts. Add the VAT number whenever you have it.</p>
+      </div>
+      {error && <div className="error" role="alert">{error}</div>}
+      {msg && <div className="notice" role="status">{msg}</div>}
+      {shops.map((s) => (
+        <div key={s.id} className="card">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3>{s.name}</h3><span className="badge mono">{s.code}</span>
+          </div>
+          <div className="form-row" style={{ marginTop: 16 }}>
+            <div className="field"><label htmlFor={`n-${s.id}`}>Shop name</label><input id={`n-${s.id}`} className="input" value={val(s, "name")} onChange={(e) => set(s, "name", e.target.value)} /></div>
+            <div className="field"><label htmlFor={`a-${s.id}`}>Address</label><input id={`a-${s.id}`} className="input" value={val(s, "address")} onChange={(e) => set(s, "address", e.target.value)} /></div>
+            <div className="field"><label htmlFor={`v-${s.id}`}>VAT number</label><input id={`v-${s.id}`} className="input mono" inputMode="numeric" placeholder="4xxxxxxxxx" value={val(s, "vat_number")} onChange={(e) => set(s, "vat_number", e.target.value)} /></div>
+            <div><button className="btn primary block" onClick={() => void save(s)}>Save</button></div>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
