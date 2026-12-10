@@ -6,7 +6,7 @@ const allowed = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
 
 export function corsHeaders(req: Request): HeadersInit {
   const origin = req.headers.get("origin") ?? "";
-  const ok = allowed.includes(origin) || /^https:\/\/([a-z0-9-]+\.)?kingfisher-cannapos\.pages\.dev$/.test(origin);
+  const ok = allowed.includes(origin) || /^https:\/\/(([a-z0-9-]+\.)?kingfisher-cannapos\.pages\.dev|([a-z0-9-]+-)?kingfisher-cannapos\.smitspty\.workers\.dev)$/.test(origin);
   return {
     "Access-Control-Allow-Origin": ok ? origin : (allowed[0] ?? "null"),
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
