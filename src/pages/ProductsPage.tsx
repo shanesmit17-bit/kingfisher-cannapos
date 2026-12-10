@@ -74,7 +74,7 @@ export default function ProductsPage() {
         </button>
       </div>
 
-      <div className="chips" role="tablist" aria-label="Categories">
+      <div className="chips wrap" role="tablist" aria-label="Categories">
         <button role="tab" aria-selected={cat === null} onClick={() => setCat(null)}>All</button>
         {cats.map((c) => (
           <button key={c.id} role="tab" aria-selected={cat === c.id} onClick={() => setCat(cat === c.id ? null : c.id)}>
