@@ -69,4 +69,55 @@ select public.pin_login_check(current_setting('t.bud_code'), '111111', current_s
 select pg_temp.check((select message from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, current_setting('t.secret'))) like 'Too many%', 'PIN locks after 5 wrong tries');
 reset role;
 
+
+-- ───────────── Stage 2: members ─────────────
+select pg_temp.check(public.sa_id_birth_date('8001015009087') = '1980-01-01', 'valid SA ID gives birth date');
+select pg_temp.check(public.sa_id_birth_date('8001015009088') is null, 'bad SA ID check digit rejected');
+select pg_temp.check(public.norm_phone('082 123 4567') = '27821234567', 'phone normalised');
+
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select set_config('t.m1', (public.register_member(current_setting('t.shop')::uuid, 'Lebo', 'Mokoena', '082 123 4567', null,
+  'sa_id', '8001015009087', null, null, 'privacy-v1', false)).id::text, false);
+select pg_temp.check((select status from members where id = current_setting('t.m1')::uuid) = 'pending', 'new member is pending');
+select pg_temp.check((select member_no from members where id = current_setting('t.m1')::uuid) like 'GS-M%', 'member number uses shop code');
+select pg_temp.check(pg_temp.fails($$select public.register_member(current_setting('t.shop')::uuid, 'Dup', 'Person', null, null, 'sa_id', '8001015009087', null, null, 'privacy-v1', false)$$), 'duplicate ID blocked');
+select pg_temp.check(pg_temp.fails($$select public.register_member(current_setting('t.shop')::uuid, 'Kid', 'Young', null, null, 'sa_id', '1501015009084', null, null, 'privacy-v1', false)$$), 'under 18 blocked');
+select pg_temp.check(pg_temp.fails('select * from member_identity'), 'ID vault unreadable');
+select pg_temp.check((select count(*) from public.find_members('8001015009087')) = 1, 'find by ID number');
+select pg_temp.check((select count(*) from public.find_members('0821234567')) = 1, 'find by phone');
+select pg_temp.check((select count(*) from public.find_members('lebo')) = 1, 'find by name');
+select pg_temp.check((public.member_profile(current_setting('t.m1')::uuid)) ->> 'id_last4' = '9087', 'profile shows last 4 only');
+select pg_temp.check(not (public.member_profile(current_setting('t.m1')::uuid) ? 'qr_token'), 'pending member has no card yet');
+select pg_temp.check(pg_temp.fails(format($$select public.approve_member(%L)$$, current_setting('t.m1'))), 'cannot approve without ID files');
+select pg_temp.check(pg_temp.fails(format($$select public.set_member_limits(%L, 5, 50)$$, current_setting('t.m1'))), 'budtender cannot set limits');
+select pg_temp.check(public.member_file_target(current_setting('t.m1')::uuid, 'id_photo') like '%/id_photo-%.jpg', 'upload path issued');
+reset role;
+select pg_temp.check((select count(*) from audit_log where table_name = 'member_identity' and after::text like '%id_number%') = 0, 'ID number never written to audit log');
+
+set role service_role;
+select public.admin_attach_member_file(current_setting('t.bud')::uuid, current_setting('t.m1')::uuid, k,
+  (select organisation_id::text from members where id = current_setting('t.m1')::uuid) || '/' || current_setting('t.m1') || '/' || k || '-' || gen_random_uuid() || case when k = 'signature' then '.png' else '.jpg' end)
+from unnest(array['id_photo', 'selfie', 'signature']) k;
+select pg_temp.check(pg_temp.fails(format($$select public.admin_attach_member_file(%L, %L, 'selfie', '../../etc/passwd')$$, current_setting('t.bud'), current_setting('t.m1'))), 'bad file path rejected');
+reset role;
+
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails(format($$select public.approve_member(%L)$$, current_setting('t.m1'))), 'budtender cannot approve own sign-up');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal1');
+select pg_temp.check(pg_temp.fails(format($$select public.reveal_member_id_number(%L)$$, current_setting('t.m1'))), 'manager without two-step cannot see ID');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(public.reveal_member_id_number(current_setting('t.m1')::uuid) = '8001015009087', 'approver can decrypt ID');
+select pg_temp.check((public.member_files_for_view(current_setting('t.m1')::uuid)) ->> 'selfie' is not null, 'approver gets file paths');
+select pg_temp.check((public.approve_member(current_setting('t.m1')::uuid)).status = 'active', 'manager approves member');
+select pg_temp.check((public.set_member_limits(current_setting('t.m1')::uuid, 5, 50)).daily_limit_g = 5, 'manager sets limits');
+select pg_temp.check((select count(*) from public.find_members('KFM:' || (select qr_token from members where id = current_setting('t.m1')::uuid))) = 1, 'find by member QR');
+select pg_temp.check(pg_temp.fails(format($$select public.member_file_target(%L, 'selfie')$$, current_setting('t.m1'))), 'no file changes after approval');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check((select count(*) from members) = 0, 'stranger sees no members');
+select pg_temp.check(pg_temp.fails('select public.find_members($$lebo$$)'), 'stranger cannot search');
+reset role;
+select pg_temp.check((select count(*) from audit_log where action in ('member.id_number_viewed', 'member.id_files_viewed')) = 2, 'every ID view is logged');
+
 select 'ALL SECURITY TESTS PASSED' as result;

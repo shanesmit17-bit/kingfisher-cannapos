@@ -17,3 +17,7 @@ verify_jwt = false
 [functions.staff-admin]
 # The function checks the caller itself (signed-in, active owner/manager with two-step verification).
 verify_jwt = false
+
+[functions.member-files]
+# The function checks the caller itself and logs every ID view through the database.
+verify_jwt = false
