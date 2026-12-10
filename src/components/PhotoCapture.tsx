@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { compressPhoto, uploadMemberFile, type FileKind } from "../lib/members";
 import { friendlyError } from "../lib/supabase";
+import CameraCapture from "./CameraCapture";
 
 interface Props {
   memberId: string;
@@ -10,14 +11,17 @@ interface Props {
 }
 
 const COPY = {
-  id_photo: { title: "ID document", hint: "Photograph the ID book, card or passport page flat, in good light, with all four corners showing.", camera: "environment", cta: "Take ID photo" },
-  selfie: { title: "Member photo", hint: "A clear, front-facing photo of the member's face. No sunglasses or hats.", camera: "user", cta: "Take member photo" },
+  id_photo: { title: "ID document", hint: "Photograph the ID book, card or passport page flat, in good light, with all four corners showing.", camera: "environment", cta: "Open camera" },
+  selfie: { title: "Member photo", hint: "A clear, front-facing photo of the member's face. No sunglasses or hats.", camera: "user", cta: "Open camera" },
 } as const;
 
-// Camera capture → shrink and strip location data → private upload. The photo never touches the device's gallery.
+// In-app camera (or a chosen photo) → small JPEG without location data → private upload. If saving fails, the photo stays
+// on screen with a Try again button, so nothing has to be retaken.
 export default function PhotoCapture({ memberId, kind, done, onUploaded }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [pending, setPending] = useState<Blob | null>(null);
+  const [camera, setCamera] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(Boolean(done));
@@ -25,23 +29,29 @@ export default function PhotoCapture({ memberId, kind, done, onUploaded }: Props
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
+  async function save(photo: Blob) {
+    setError("");
+    setBusy(true);
+    setPending(photo);
+    setPreview((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(photo); });
+    try {
+      await uploadMemberFile(memberId, kind, photo);
+      setSaved(true);
+      setPending(null);
+      onUploaded();
+    } catch (e) {
+      setSaved(false);
+      setError(friendlyError(e));
+    } finally { setBusy(false); }
+  }
+
   async function pick(file: File | undefined) {
+    if (input.current) input.current.value = "";
     if (!file) return;
     setError("");
     setBusy(true);
-    try {
-      const small = await compressPhoto(file);
-      setPreview(URL.createObjectURL(small));
-      await uploadMemberFile(memberId, kind, small);
-      setSaved(true);
-      onUploaded();
-    } catch (e) {
-      setError(friendlyError(e));
-      setSaved(false);
-    } finally {
-      setBusy(false);
-      if (input.current) input.current.value = "";
-    }
+    try { await save(await compressPhoto(file)); }
+    catch (e) { setError(friendlyError(e)); setBusy(false); }
   }
 
   return (
@@ -53,16 +63,22 @@ export default function PhotoCapture({ memberId, kind, done, onUploaded }: Props
             <span className="small muted">{saved ? "Saved securely. Take it again to replace it." : c.hint}</span>
           </div>
         )}
-        {busy && <div className="capture-busy">Encrypting and saving…</div>}
+        {busy && <div className="capture-busy">Saving securely…</div>}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
       <div className="row" style={{ flexWrap: "wrap" }}>
-        <label className={`btn ${saved ? "" : "primary"}`}>
-          {saved ? "Retake" : c.cta}
-          <input ref={input} type="file" accept="image/jpeg,image/png,image/heic,image/*" capture={c.camera} hidden onChange={(e) => void pick(e.target.files?.[0])} disabled={busy} />
-        </label>
+        {pending && !busy && <button className="btn primary" onClick={() => void save(pending)}>Try again</button>}
+        <button className={`btn ${saved || pending ? "" : "primary"}`} onClick={() => setCamera(true)} disabled={busy}>{saved || preview ? "Retake" : c.cta}</button>
+        <button className="btn ghost" onClick={() => input.current?.click()} disabled={busy}>Choose a photo</button>
+        <input ref={input} type="file" accept="image/*" hidden onChange={(e) => void pick(e.target.files?.[0])} />
         {saved && !busy && <span className="badge ok">Saved</span>}
       </div>
+      {camera && (
+        <CameraCapture facing={c.camera} guide={kind}
+          onCapture={(b) => { setCamera(false); void save(b); }}
+          onClose={() => setCamera(false)}
+          onFallback={() => { setCamera(false); input.current?.click(); }} />
+      )}
     </div>
   );
 }

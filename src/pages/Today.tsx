@@ -63,7 +63,7 @@ export default function Today() {
           {state.staff.role === "manager" && <li>Your shop's staff, tills and audit log. You can add budtenders and reset their PINs.</li>}
           {state.staff.role === "budtender" && <li>Member sign-ups and look-ups. Selling arrives with Checkout.</li>}
           <li>Member approvals: {state.canApproveMembers ? <b className="online">allowed</b> : "not allowed"}.</li>
-          <li>This screen locks itself after {state.staff.role === "budtender" ? "2" : "15"} quiet minutes.</li>
+          <li>This screen locks itself after 15 quiet minutes.</li>
         </ul>
       </div>
     </>

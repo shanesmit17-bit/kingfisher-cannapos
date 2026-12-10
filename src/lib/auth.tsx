@@ -18,8 +18,8 @@ interface AuthApi {
 
 const Ctx = createContext<AuthApi | null>(null);
 
-// Idle lock: budtenders after 2 minutes, managers and owners after 15.
-const IDLE_MS = { budtender: 2 * 60_000, other: 15 * 60_000 };
+// Idle lock: everyone after 15 quiet minutes (Shane, 10 Dec).
+const IDLE_MS = { budtender: 15 * 60_000, other: 15 * 60_000 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: "loading" });
@@ -65,23 +65,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await resolve(data.session);
   }, [resolve]);
 
-  // Auto-lock after inactivity.
-  const timer = useRef<number | undefined>(undefined);
+  // Auto-lock after inactivity. Any mouse movement, tap, key or scroll counts as activity.
+  // Uses the time of the last activity (not one long timer), so it stays correct after the tablet sleeps.
+  const lastActive = useRef(Date.now());
+  const ready = state.status === "ready";
+  const role = state.status === "ready" ? state.staff.role : null;
   useEffect(() => {
-    if (state.status !== "ready") return;
-    const limit = state.staff.role === "budtender" ? IDLE_MS.budtender : IDLE_MS.other;
-    const reset = () => {
-      window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => void signOut(), limit);
-    };
-    const events = ["pointerdown", "keydown", "touchstart", "scroll"] as const;
-    events.forEach((e) => window.addEventListener(e, reset, { passive: true }));
-    reset();
+    if (!ready) return;
+    const limit = role === "budtender" ? IDLE_MS.budtender : IDLE_MS.other;
+    lastActive.current = Date.now();
+    const mark = () => { lastActive.current = Date.now(); };
+    const check = () => { if (Date.now() - lastActive.current >= limit) void signOut(); };
+    const events = ["pointerdown", "pointermove", "keydown", "touchstart", "scroll", "wheel", "input"] as const;
+    events.forEach((e) => window.addEventListener(e, mark, { passive: true }));
+    const onVisible = () => { if (document.visibilityState === "visible") check(); };
+    document.addEventListener("visibilitychange", onVisible);
+    const tick = window.setInterval(check, 15_000);
     return () => {
-      window.clearTimeout(timer.current);
-      events.forEach((e) => window.removeEventListener(e, reset));
+      window.clearInterval(tick);
+      document.removeEventListener("visibilitychange", onVisible);
+      events.forEach((e) => window.removeEventListener(e, mark));
     };
-  }, [state, signOut]);
+  }, [ready, role, signOut]);
 
   const api = useMemo(() => ({ state, refresh, signOut }), [state, refresh, signOut]);
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;

@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { getTill } from "../lib/device";
 import { supabase, friendlyError, type Shop } from "../lib/supabase";
-import { ageOn, PRIVACY_VERSION, saIdBirthDate, uploadMemberFile, type Member } from "../lib/members";
+import { ageOn, clearSignupProgress, getSignupProgress, PRIVACY_VERSION, saIdBirthDate, saveSignupProgress, uploadMemberFile, type Member, type MemberProfile } from "../lib/members";
 import PhotoCapture from "../components/PhotoCapture";
 import PrivacyNotice from "../components/PrivacyNotice";
 import SignaturePad, { type SignaturePadHandle } from "../components/SignaturePad";
@@ -25,6 +25,7 @@ export default function NewMember() {
   const [agree, setAgree] = useState(false);
   const [marketing, setMarketing] = useState(false);
   const [uploaded, setUploaded] = useState({ id_photo: false, selfie: false });
+  const [resumed, setResumed] = useState("");
   const sig = useRef<SignaturePadHandle>(null);
   const [f, setF] = useState({
     shop_id: getTill()?.shopId ?? me?.shop_id ?? "",
@@ -45,6 +46,31 @@ export default function NewMember() {
       setF((x) => ({ ...x, shop_id: list.some((s) => s.id === x.shop_id) ? x.shop_id : list[0]?.id ?? "" }));
     })();
   }, [token]);
+
+  // Next step for a member that already exists: the first piece of ID evidence still missing.
+  async function continueWith(memberId: string): Promise<boolean> {
+    const { data, error: err } = await supabase.rpc("member_profile", { p_member_id: memberId });
+    if (err || !data) return false;
+    const prof = data as MemberProfile;
+    if (prof.status !== "pending") { clearSignupProgress(); return false; }
+    setMember(prof);
+    setUploaded({ id_photo: prof.has_id_photo, selfie: prof.has_selfie });
+    setStep(!prof.has_signature ? 1 : !prof.has_id_photo ? 2 : !prof.has_selfie ? 3 : 4);
+    return true;
+  }
+
+  // Picks up an unfinished sign-up on this device (e.g. after the browser reloaded the page).
+  useEffect(() => {
+    const saved = getSignupProgress();
+    if (!token || !saved) return;
+    void continueWith(saved.memberId).then((ok) => { if (ok) setResumed("Picked up the unfinished sign-up where it stopped."); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  useEffect(() => {
+    if (member && step >= 1 && step < 4) saveSignupProgress(member.id, step);
+    if (step === 4) clearSignupProgress();
+  }, [member, step]);
 
   const idCheck = useMemo(() => {
     const n = f.id_number.replace(/\s/g, "");
@@ -79,9 +105,11 @@ export default function NewMember() {
       if (err) throw err;
       const m = data as Member;
       setMember(m);
+      saveSignupProgress(m.id, 1);
       const blob = await sig.current!.toBlob();
       if (blob) await uploadMemberFile(m.id, "signature", blob);
-      setStep(2);
+      if (m.created_at && Date.now() - new Date(m.created_at).getTime() > 30_000) setResumed("This ID already had an unfinished sign-up, so we're finishing that one.");
+      await continueWith(m.id);
     } catch (e) { setError(friendlyError(e)); } finally { setBusy(false); }
   }
 
@@ -96,6 +124,8 @@ export default function NewMember() {
       <ol className="steps" aria-label="Progress">
         {STEPS.map((s, i) => <li key={s} className={i < step ? "done" : i === step ? "now" : ""}><span>{i < step ? "✓" : i + 1}</span>{s}</li>)}
       </ol>
+
+      {resumed && <div className="notice row" style={{ justifyContent: "space-between" }} role="status"><span>{resumed}</span><button className="btn small" onClick={() => setResumed("")}>OK</button></div>}
 
       {step === 0 && (
         <form className="card form" onSubmit={details}>
@@ -136,7 +166,7 @@ export default function NewMember() {
               </select></div>
           )}
           {error && <div className="error" role="alert">{error}</div>}
-          <div className="row"><button className="btn primary">Next: privacy and signature</button><Link className="btn ghost" style={{ marginLeft: "auto" }} to="/members">Cancel</Link></div>
+          <div className="row"><button className="btn primary">Next: privacy and signature</button><Link className="btn ghost" style={{ marginLeft: "auto" }} to="/members" onClick={() => clearSignupProgress()}>Cancel</Link></div>
         </form>
       )}
 
@@ -179,7 +209,7 @@ export default function NewMember() {
           <p className="muted">Member number <b className="mono" style={{ color: "var(--ink)" }}>{member.member_no}</b>. They're now waiting for approval. Once approved, their member card with QR code is ready to print or show on their phone.</p>
           <div className="row" style={{ justifyContent: "center", flexWrap: "wrap" }}>
             <button className="btn primary" onClick={() => nav(`/members/${member.id}`)}>Open member</button>
-            <button className="btn" onClick={() => { setMember(null); setStep(0); setAgree(false); setMarketing(false); setUploaded({ id_photo: false, selfie: false }); setF((x) => ({ ...x, first_name: "", last_name: "", phone: "", email: "", id_number: "", dob: "", country: "" })); }}>Sign up another</button>
+            <button className="btn" onClick={() => { clearSignupProgress(); setResumed(""); setMember(null); setStep(0); setAgree(false); setMarketing(false); setUploaded({ id_photo: false, selfie: false }); setF((x) => ({ ...x, first_name: "", last_name: "", phone: "", email: "", id_number: "", dob: "", country: "" })); }}>Sign up another</button>
           </div>
         </div>
       )}

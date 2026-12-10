@@ -81,7 +81,8 @@ select set_config('t.m1', (public.register_member(current_setting('t.shop')::uui
   'sa_id', '8001015009087', null, null, 'privacy-v1', false)).id::text, false);
 select pg_temp.check((select status from members where id = current_setting('t.m1')::uuid) = 'pending', 'new member is pending');
 select pg_temp.check((select member_no from members where id = current_setting('t.m1')::uuid) like 'GS-M%', 'member number uses shop code');
-select pg_temp.check(pg_temp.fails($$select public.register_member(current_setting('t.shop')::uuid, 'Dup', 'Person', null, null, 'sa_id', '8001015009087', null, null, 'privacy-v1', false)$$), 'duplicate ID blocked');
+select pg_temp.check((public.register_member(current_setting('t.shop')::uuid, 'Lebo', 'Mokoena', '082 123 4567', null, 'sa_id', '8001015009087', null, null, 'privacy-v1', false)).id = current_setting('t.m1')::uuid, 'retry of unfinished sign-up resumes the same member');
+select pg_temp.check((select count(*) from members) = 1, 'retry does not create a second member');
 select pg_temp.check(pg_temp.fails($$select public.register_member(current_setting('t.shop')::uuid, 'Kid', 'Young', null, null, 'sa_id', '1501015009084', null, null, 'privacy-v1', false)$$), 'under 18 blocked');
 select pg_temp.check(pg_temp.fails('select * from member_identity'), 'ID vault unreadable');
 select pg_temp.check((select count(*) from public.find_members('8001015009087')) = 1, 'find by ID number');
@@ -114,6 +115,7 @@ select pg_temp.check((public.approve_member(current_setting('t.m1')::uuid)).stat
 select pg_temp.check((public.set_member_limits(current_setting('t.m1')::uuid, 5, 50)).daily_limit_g = 5, 'manager sets limits');
 select pg_temp.check((select count(*) from public.find_members('KFM:' || (select qr_token from members where id = current_setting('t.m1')::uuid))) = 1, 'find by member QR');
 select pg_temp.check(pg_temp.fails(format($$select public.member_file_target(%L, 'selfie')$$, current_setting('t.m1'))), 'no file changes after approval');
+select pg_temp.check(pg_temp.fails($$select public.register_member(current_setting('t.shop')::uuid, 'Dup', 'Person', null, null, 'sa_id', '8001015009087', null, null, 'privacy-v1', false)$$), 'duplicate of an active member blocked');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check((select count(*) from members) = 0, 'stranger sees no members');
 select pg_temp.check(pg_temp.fails('select public.find_members($$lebo$$)'), 'stranger cannot search');

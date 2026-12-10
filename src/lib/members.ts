@@ -121,15 +121,60 @@ export async function viewMemberFiles(memberId: string): Promise<Record<FileKind
   return (data as { files: Record<FileKind, string | null> }).files;
 }
 
-// Shrinks a camera photo to max 1600px JPEG. Redrawing on a canvas also strips location and other EXIF data.
+// Shrinks a photo to max 1600px JPEG without loading the full-size picture into memory.
+// Redrawing on a canvas also strips location and other EXIF data.
 export async function compressPhoto(file: Blob, maxSide = 1600): Promise<Blob> {
-  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return await new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not read that photo"))), "image/jpeg", 0.85));
+  const { w, h } = await imageSize(file);
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const tw = Math.max(1, Math.round(w * scale));
+  const th = Math.max(1, Math.round(h * scale));
+  let source: CanvasImageSource;
+  let cleanup = () => {};
+  try {
+    // Decodes straight to the small size (big phone photos can be 50+ megapixels).
+    const bmp = await createImageBitmap(file, { resizeWidth: tw, resizeHeight: th, resizeQuality: "high", imageOrientation: "from-image" });
+    source = bmp;
+    cleanup = () => bmp.close();
+  } catch {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    source = img;
+    cleanup = () => URL.revokeObjectURL(url);
+  }
+  return canvasToJpeg(source, tw, th, cleanup);
 }
+
+// Reads the picture's width and height without decoding every pixel.
+async function imageSize(file: Blob): Promise<{ w: number; h: number }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await new Promise<void>((resolve, reject) => { img.onload = () => resolve(); img.onerror = () => reject(new Error("That file isn't a photo we can read. Try the camera instead.")); });
+    return { w: img.naturalWidth, h: img.naturalHeight };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+export async function canvasToJpeg(source: CanvasImageSource, w: number, h: number, cleanup = () => {}): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  try {
+    canvas.getContext("2d")!.drawImage(source, 0, 0, w, h);
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not process that photo. Try again."))), "image/jpeg", 0.88));
+  } finally {
+    cleanup();
+    canvas.width = 0; canvas.height = 0; // frees the memory straight away on phones
+  }
+}
+
+// Remembers an unfinished sign-up on this device (only the member's record id and the step, never personal details).
+const SIGNUP_KEY = "cannapos.signup";
+export function getSignupProgress(): { memberId: string; step: number } | null {
+  try { return JSON.parse(sessionStorage.getItem(SIGNUP_KEY) ?? "null"); } catch { return null; }
+}
+export function saveSignupProgress(memberId: string, step: number) { sessionStorage.setItem(SIGNUP_KEY, JSON.stringify({ memberId, step })); }
+export function clearSignupProgress() { sessionStorage.removeItem(SIGNUP_KEY); }
