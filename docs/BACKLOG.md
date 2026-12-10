@@ -10,3 +10,9 @@ Requests from Shane, 10 Dec 2026, slotted into the stage they belong to.
 | Shops section becomes a full shop hub: open a shop to see its managers and staff with emails and contact info, and their analytics | Shop hub: staff list now; analytics once sales exist (Stage 4). |
 | Fully manage shops: add, edit, archive (delete = archive, history is kept) | Shop hub. |
 | More required info per shop: socials (Facebook, Instagram, TikTok, WhatsApp, website), phone, email, trading hours, licence/registration numbers, manager | Shop hub. |
+
+## Later phases
+
+| Request | Where it lands |
+| --- | --- |
+| Supplier marketplace: suppliers apply to be listed (full business, contact, location, supplier type, price and quantity structure); supplier portal to see, add, remove and update listings; owners and managers browse and order | Phase 3. Plan in [MARKETPLACE.md](MARKETPLACE.md). Phase 1 groundwork: stock batches carry supplier + cost price. |
