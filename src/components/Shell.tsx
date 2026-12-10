@@ -10,12 +10,15 @@ const ITEMS: Item[] = [
   { to: "/", label: "Today", roles: ["owner", "manager", "budtender"] },
   { to: "/members", label: "Members", roles: ["owner", "manager", "budtender"] },
   { to: "/approvals", label: "Approvals", roles: ["owner", "manager", "budtender"], approvers: true },
+  { to: "/products", label: "Products", roles: ["owner", "manager", "budtender"] },
+  { to: "/stock", label: "Stock", roles: ["owner", "manager"] },
+  { to: "/suppliers", label: "Suppliers", roles: ["owner", "manager"] },
   { to: "/staff", label: "Staff", roles: ["owner", "manager"] },
   { to: "/tills", label: "Tills", roles: ["owner", "manager"] },
   { to: "/shops", label: "Shops", roles: ["owner"] },
   { to: "/audit", label: "Audit log", roles: ["owner", "manager"] },
 ];
-const SOON = ["Checkout", "Products and stock"];
+const SOON = ["Checkout", "Offline mode"];
 const ROLE_NAME: Record<Role, string> = { owner: "Owner", manager: "Manager", budtender: "Budtender", support: "Support" };
 
 export default function Shell() {

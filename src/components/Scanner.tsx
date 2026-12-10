@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import jsQR from "jsqr";
 
-interface Props { onResult: (text: string) => void; onClose: () => void; title?: string }
+interface Props { onResult: (text: string) => void; onClose: () => void; title?: string; hint?: string; barcodes?: boolean }
 
 type Detector = { detect: (src: CanvasImageSource) => Promise<{ rawValue: string }[]> };
 
-// Camera scanner for member cards (QR). Uses the browser's built-in detector where it exists, otherwise jsQR.
-export default function Scanner({ onResult, onClose, title = "Scan member card" }: Props) {
+// Camera scanner for member cards (QR) and products (barcodes and QR). Uses the browser's built-in detector where it exists;
+// otherwise jsQR (QR only) or ZXing (barcodes too, loaded only when needed).
+export default function Scanner({ onResult, onClose, title = "Scan member card", hint = "Hold the member's card QR code inside the frame.", barcodes = false }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState("");
 
@@ -17,7 +18,11 @@ export default function Scanner({ onResult, onClose, title = "Scan member card" 
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
     const BD = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => Detector }).BarcodeDetector;
-    const detector = BD ? new BD({ formats: ["qr_code"] }) : null;
+    const detector = BD ? new BD({ formats: barcodes ? ["qr_code", "ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf"] : ["qr_code"] }) : null;
+    let zxing: { decodeFromCanvas: (c: HTMLCanvasElement) => { getText: () => string } } | null = null;
+    if (!detector && barcodes) {
+      void import("@zxing/browser").then((m) => { zxing = new m.BrowserMultiFormatReader() as unknown as typeof zxing; });
+    }
 
     async function tick() {
       if (stopped) return;
@@ -33,6 +38,7 @@ export default function Scanner({ onResult, onClose, title = "Scan member card" 
             canvas.width = w; canvas.height = h;
             ctx.drawImage(v, 0, 0, w, h);
             text = jsQR(ctx.getImageData(0, 0, w, h).data, w, h)?.data ?? null;
+            if (!text && zxing) { try { text = zxing.decodeFromCanvas(canvas).getText(); } catch { /* nothing in this frame */ } }
           }
           if (text) { stopped = true; navigator.vibrate?.(60); onResult(text); return; }
         } catch { /* keep trying */ }
@@ -49,7 +55,7 @@ export default function Scanner({ onResult, onClose, title = "Scan member card" 
       .catch(() => setError("The camera isn't available. Allow camera access in the browser, or type the member's details instead."));
 
     return () => { stopped = true; cancelAnimationFrame(raf); stream?.getTracks().forEach((t) => t.stop()); };
-  }, [onResult]);
+  }, [onResult, barcodes]);
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
@@ -61,10 +67,10 @@ export default function Scanner({ onResult, onClose, title = "Scan member card" 
         {error ? <div className="error">{error}</div> : (
           <div className="scanner">
             <video ref={video} playsInline muted />
-            <div className="scanner-frame" aria-hidden />
+            <div className={`scanner-frame ${barcodes ? "wide" : ""}`} aria-hidden />
           </div>
         )}
-        <p className="small muted">Hold the member's card QR code inside the frame.</p>
+        <p className="small muted">{hint}</p>
       </div>
     </div>
   );

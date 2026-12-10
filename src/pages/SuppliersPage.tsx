@@ -1,0 +1,83 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useAuth } from "../lib/auth";
+import { supabase, friendlyError } from "../lib/supabase";
+import { formatPhone } from "../lib/members";
+import type { Supplier } from "../lib/products";
+
+const EMPTY = { id: null as string | null, name: "", contact_name: "", phone: "", email: "", notes: "" };
+
+export default function SuppliersPage() {
+  const { state } = useAuth();
+  const token = state.status === "ready" ? state.session.access_token : "";
+  const [list, setList] = useState<Supplier[]>([]);
+  const [f, setF] = useState(EMPTY);
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+
+  const load = useCallback(async () => {
+    const { data, error: err } = await supabase.from("suppliers").select("*").order("archived_at", { nullsFirst: true }).order("name");
+    if (err) setError(friendlyError(err));
+    setList((data ?? []) as Supplier[]);
+  }, []);
+  useEffect(() => { if (token) void load(); }, [load, token]);
+
+  async function save(e: FormEvent, archived = false) {
+    e.preventDefault();
+    setError("");
+    const { error: err } = await supabase.rpc("save_supplier", { p_id: f.id, p_name: f.name, p_contact_name: f.contact_name, p_phone: f.phone, p_email: f.email, p_notes: f.notes, p_archived: archived });
+    if (err) return setError(friendlyError(err));
+    setToast(f.id ? "Supplier saved" : "Supplier added"); setTimeout(() => setToast(""), 3000);
+    setOpen(false); setF(EMPTY); await load();
+  }
+
+  return (
+    <>
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", alignItems: "flex-end" }}>
+        <div>
+          <div className="eyebrow">CannaPOS Stock</div>
+          <h1 style={{ marginTop: 8 }}>Suppliers</h1>
+          <p className="muted" style={{ marginTop: 6 }}>Who you buy from. Every delivery is linked to a supplier and its cost price, ready for the KingFisher Marketplace later.</p>
+        </div>
+        <button className="btn ember" onClick={() => { setF(EMPTY); setOpen(true); }}>+ Add supplier</button>
+      </div>
+      {error && !open && <div className="error" role="alert">{error}</div>}
+      {open && (
+        <form className="card form" onSubmit={(e) => void save(e)}>
+          <h3>{f.id ? "Edit supplier" : "New supplier"}</h3>
+          <div className="form-row">
+            <div className="field"><label htmlFor="sn">Business name</label><input id="sn" className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required minLength={2} /></div>
+            <div className="field"><label htmlFor="sc">Contact person</label><input id="sc" className="input" value={f.contact_name} onChange={(e) => setF({ ...f, contact_name: e.target.value })} /></div>
+            <div className="field"><label htmlFor="sp">Phone</label><input id="sp" className="input mono" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
+            <div className="field"><label htmlFor="se">Email</label><input id="se" className="input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
+          </div>
+          <div className="field"><label htmlFor="sno">Notes</label><textarea id="sno" className="input" rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Payment terms, delivery days…" /></div>
+          {error && <div className="error" role="alert">{error}</div>}
+          <div className="row"><button className="btn primary">Save supplier</button><button type="button" className="btn ghost" style={{ marginLeft: "auto" }} onClick={() => setOpen(false)}>Cancel</button></div>
+        </form>
+      )}
+      <div className="card table-wrap">
+        {list.length === 0 ? <div className="empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />No suppliers yet. Add one here, or while receiving stock.</div> : (
+          <table>
+            <thead><tr><th>Supplier</th><th>Contact</th><th>Phone</th><th>Email</th><th /></tr></thead>
+            <tbody>
+              {list.map((s) => (
+                <tr key={s.id} style={{ opacity: s.archived_at ? 0.5 : 1 }}>
+                  <td><b>{s.name}</b>{s.notes && <div className="small muted">{s.notes}</div>}</td>
+                  <td>{s.contact_name ?? "–"}</td>
+                  <td className="mono">{s.phone ? formatPhone(s.phone) : "–"}</td>
+                  <td>{s.email ?? "–"}</td>
+                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    <button className="btn small" onClick={() => { setF({ id: s.id, name: s.name, contact_name: s.contact_name ?? "", phone: s.phone ?? "", email: s.email ?? "", notes: s.notes ?? "" }); setOpen(true); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Edit</button>{" "}
+                    <button className="btn small ghost" onClick={async () => { const { error: err } = await supabase.rpc("save_supplier", { p_id: s.id, p_name: s.name, p_contact_name: s.contact_name ?? "", p_phone: s.phone ?? "", p_email: s.email ?? "", p_notes: s.notes ?? "", p_archived: !s.archived_at }); if (err) setError(friendlyError(err)); else void load(); }}>{s.archived_at ? "Restore" : "Archive"}</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </>
+  );
+}

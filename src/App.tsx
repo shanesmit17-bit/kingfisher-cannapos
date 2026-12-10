@@ -16,6 +16,10 @@ import MembersPage from "./pages/MembersPage";
 import NewMember from "./pages/NewMember";
 import MemberProfile from "./pages/MemberProfile";
 import ApprovalsPage from "./pages/ApprovalsPage";
+import ProductsPage from "./pages/ProductsPage";
+import ProductPage from "./pages/ProductPage";
+import StockPage from "./pages/StockPage";
+import SuppliersPage from "./pages/SuppliersPage";
 import { Loading, NoAccess, NotConfigured } from "./pages/Simple";
 
 function Gate() {
@@ -53,6 +57,11 @@ function Gate() {
             <Route path="members/new" element={<NewMember />} />
             <Route path="members/:id" element={<MemberProfile />} />
             {state.canApproveMembers && <Route path="approvals" element={<ApprovalsPage />} />}
+            <Route path="products" element={<ProductsPage />} />
+            <Route path="products/new" element={lead ? <ProductPage /> : <Navigate to="/products" replace />} />
+            <Route path="products/:id" element={<ProductPage />} />
+            {lead && <Route path="stock" element={<StockPage />} />}
+            {lead && <Route path="suppliers" element={<SuppliersPage />} />}
             {lead && <Route path="staff" element={<StaffPage />} />}
             {lead && <Route path="tills" element={<TillsPage />} />}
             {lead && <Route path="audit" element={<AuditPage />} />}
