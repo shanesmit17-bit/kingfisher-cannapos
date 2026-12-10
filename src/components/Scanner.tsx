@@ -46,8 +46,13 @@ export default function Scanner({ onResult, onClose, title = "Scan member card",
       raf = requestAnimationFrame(() => void tick());
     }
 
-    navigator.mediaDevices?.getUserMedia({ video: { facingMode: "environment" }, audio: false })
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("This browser can't open the camera here. Type the details instead.");
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false })
       .then((s) => {
+        if (stopped) { s.getTracks().forEach((t) => t.stop()); return; } // closed before the camera started
         stream = s;
         if (video.current) { video.current.srcObject = s; void video.current.play(); }
         raf = requestAnimationFrame(() => void tick());

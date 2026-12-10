@@ -14,7 +14,11 @@ export default function CameraCapture({ facing, guide, onCapture, onClose, onFal
   useEffect(() => {
     let stream: MediaStream | null = null;
     let cancelled = false;
-    navigator.mediaDevices?.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("This browser can't open the camera here. Choose a photo instead.");
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
       .then((s) => {
         if (cancelled) { s.getTracks().forEach((t) => t.stop()); return; }
         stream = s;

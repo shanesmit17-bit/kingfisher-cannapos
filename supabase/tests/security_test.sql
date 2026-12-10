@@ -7,17 +7,23 @@ create or replace function pg_temp.as_user(uid text, aal text) returns void lang
 $$;
 create or replace function pg_temp.fails(stmt text) returns boolean language plpgsql as $$
 begin execute stmt; return false; exception when others then return true; end $$;
+create or replace function pg_temp.fails_with(stmt text, pat text) returns boolean language plpgsql as $$
+begin execute stmt; return false; exception when others then return sqlerrm ilike pat; end $$;
+grant execute on function pg_temp.check(boolean, text), pg_temp.as_user(text, text), pg_temp.fails(text), pg_temp.fails_with(text, text) to public;
 
 insert into auth.users values
   ('00000000-0000-0000-0000-0000000000a1','owner@example.com'),
   ('00000000-0000-0000-0000-0000000000b1','bt@staff.example'),
   ('00000000-0000-0000-0000-0000000000c1','mgr@example.com'),
-  ('00000000-0000-0000-0000-0000000000d1','stranger@example.com');
+  ('00000000-0000-0000-0000-0000000000d1','stranger@example.com'),
+  ('00000000-0000-0000-0000-0000000000e1','second@example.com');
 
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal1');
 select pg_temp.check(public.bootstrap_organisation('Green Street Holdings','Green Street Brits','GS','Owner') is not null, 'owner can set up');
-select pg_temp.check(pg_temp.fails($$select public.bootstrap_organisation('X','Y','XY','Z')$$), 'set-up only once');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1', 'aal1');
+select pg_temp.check(pg_temp.fails_with($$select public.bootstrap_organisation('Second Business','Second Shop','SB','Second Owner')$$, '%already set up%'), 'set-up only once');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal1');
 select pg_temp.check((select count(*) from organisations) = 0, 'owner without two-step sees no business data');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
 select pg_temp.check((select count(*) from organisations) = 1, 'owner with two-step sees business');
@@ -83,7 +89,7 @@ select pg_temp.check((select status from members where id = current_setting('t.m
 select pg_temp.check((select member_no from members where id = current_setting('t.m1')::uuid) like 'GS-M%', 'member number uses shop code');
 select pg_temp.check((public.register_member(current_setting('t.shop')::uuid, 'Lebo', 'Mokoena', '082 123 4567', null, 'sa_id', '8001015009087', null, null, 'privacy-v1', false)).id = current_setting('t.m1')::uuid, 'retry of unfinished sign-up resumes the same member');
 select pg_temp.check((select count(*) from members) = 1, 'retry does not create a second member');
-select pg_temp.check(pg_temp.fails($$select public.register_member(current_setting('t.shop')::uuid, 'Kid', 'Young', null, null, 'sa_id', '1501015009084', null, null, 'privacy-v1', false)$$), 'under 18 blocked');
+select pg_temp.check(pg_temp.fails_with(format($$select public.register_member(current_setting('t.shop')::uuid, 'Kid', 'Young', null, null, 'passport', 'A1234567', %L, 'Botswana', 'privacy-v1', false)$$, (current_date - interval '17 years')::date), '%18 or older%'), 'under 18 blocked');
 select pg_temp.check(pg_temp.fails('select * from member_identity'), 'ID vault unreadable');
 select pg_temp.check((select count(*) from public.find_members('8001015009087')) = 1, 'find by ID number');
 select pg_temp.check((select count(*) from public.find_members('0821234567')) = 1, 'find by phone');
@@ -93,6 +99,10 @@ select pg_temp.check(not (public.member_profile(current_setting('t.m1')::uuid) ?
 select pg_temp.check(pg_temp.fails(format($$select public.approve_member(%L)$$, current_setting('t.m1'))), 'cannot approve without ID files');
 select pg_temp.check(pg_temp.fails(format($$select public.set_member_limits(%L, 5, 50)$$, current_setting('t.m1'))), 'budtender cannot set limits');
 select pg_temp.check(public.member_file_target(current_setting('t.m1')::uuid, 'id_photo') like '%/id_photo-%.jpg', 'upload path issued');
+select pg_temp.check(pg_temp.fails('select public.log_event($$PIN_ACCEPTED$$, null, null)'), 'app cannot write fake audit events');
+select pg_temp.check(pg_temp.fails('select public.reveal_member_id_number(gen_random_uuid())'), 'full ID number cannot be revealed');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(pg_temp.fails_with(format($$select public.approve_member(%L)$$, current_setting('t.m1')), '%ID photo, selfie and signature%'), 'approver cannot approve without ID files');
 reset role;
 select pg_temp.check((select count(*) from audit_log where table_name = 'member_identity' and after::text like '%id_number%') = 0, 'ID number never written to audit log');
 
@@ -105,11 +115,20 @@ reset role;
 
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
-select pg_temp.check(pg_temp.fails(format($$select public.approve_member(%L)$$, current_setting('t.m1'))), 'budtender cannot approve own sign-up');
-select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal1');
-select pg_temp.check(pg_temp.fails(format($$select public.reveal_member_id_number(%L)$$, current_setting('t.m1'))), 'manager without two-step cannot see ID');
+select pg_temp.check(pg_temp.fails_with(format($$select public.approve_member(%L)$$, current_setting('t.m1')), '%signed this member up yourself%'), 'budtender cannot approve own sign-up');
+-- A retried sign-up adds a new, unsigned consent: approval must wait for the new signature.
+select public.register_member(current_setting('t.shop')::uuid, 'Lebo', 'Mokoena', '082 123 4567', null, 'sa_id', '8001015009087', null, null, 'privacy-v1', false);
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
-select pg_temp.check(public.reveal_member_id_number(current_setting('t.m1')::uuid) = '8001015009087', 'approver can decrypt ID');
+select pg_temp.check(pg_temp.fails_with(format($$select public.approve_member(%L)$$, current_setting('t.m1')), '%signature%'), 'old signature does not count after a retry');
+reset role;
+set role service_role;
+select public.admin_attach_member_file(current_setting('t.bud')::uuid, current_setting('t.m1')::uuid, 'signature',
+  (select organisation_id::text from members where id = current_setting('t.m1')::uuid) || '/' || current_setting('t.m1') || '/signature-' || gen_random_uuid() || '.png');
+reset role;
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal1');
+select pg_temp.check(pg_temp.fails(format($$select public.member_files_for_view(%L)$$, current_setting('t.m1'))), 'manager without two-step cannot see ID files');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select pg_temp.check((public.member_files_for_view(current_setting('t.m1')::uuid)) ->> 'selfie' is not null, 'approver gets file paths');
 select pg_temp.check((public.approve_member(current_setting('t.m1')::uuid)).status = 'active', 'manager approves member');
 select pg_temp.check((public.set_member_limits(current_setting('t.m1')::uuid, 5, 50)).daily_limit_g = 5, 'manager sets limits');
@@ -120,7 +139,7 @@ select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check((select count(*) from members) = 0, 'stranger sees no members');
 select pg_temp.check(pg_temp.fails('select public.find_members($$lebo$$)'), 'stranger cannot search');
 reset role;
-select pg_temp.check((select count(*) from audit_log where action in ('member.id_number_viewed', 'member.id_files_viewed')) = 2, 'every ID view is logged');
+select pg_temp.check((select count(*) from audit_log where action = 'member.id_files_viewed') = 1, 'every ID view is logged');
 
 
 -- ───────────── Presence ─────────────
@@ -172,5 +191,35 @@ select pg_temp.check(pg_temp.fails(format($$select public.save_product(%L, jsonb
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check((select count(*) from products) + (select count(*) from categories) = 0, 'stranger sees no catalogue');
 reset role;
+
+
+-- ───────────── Review fixes ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(pg_temp.fails($$update shops set code = 'ZZ'$$), 'shop code cannot be changed directly');
+reset role;
+-- PIN: after a lock has run out, one wrong PIN doesn't lock again.
+update staff_pins set locked_until = now() - interval '1 minute';
+set role service_role;
+select public.pin_login_check(current_setting('t.bud_code'), '111111', current_setting('t.till')::uuid, current_setting('t.secret'));
+select pg_temp.check((select ok from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, current_setting('t.secret'))), 'one slip after a lock does not lock again');
+reset role;
+-- Removing a till ends sessions on it.
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(public.session_ok(), 'budtender session works on live till');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select public.revoke_till(current_setting('t.till')::uuid);
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(not public.session_ok(), 'removing the till ends the budtender session');
+select pg_temp.check((select count(*) from products) = 0, 'budtender on a removed till sees nothing');
+reset role;
+
+
+-- ───────────── Retention ─────────────
+update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
+select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');
+update members set status_changed_at = now() - interval '6 years' where id = current_setting('t.m1')::uuid;
+select pg_temp.check((private.run_member_retention() ->> 'files_queued')::int >= 3, 'ID files queued for deletion after 5 years');
 
 select 'ALL SECURITY TESTS PASSED' as result;

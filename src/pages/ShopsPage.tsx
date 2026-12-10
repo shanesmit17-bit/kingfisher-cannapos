@@ -40,7 +40,8 @@ export default function ShopsPage() {
     }).eq("id", s.id);
     if (err) return setError(friendlyError(err));
     setMsg(`${s.name} saved.`);
-    setEdit((e) => ({ ...e, [s.id]: {} }));
+    // Only clear the draft if nothing was typed while saving.
+    setEdit((e) => (JSON.stringify(e[s.id] ?? {}) === JSON.stringify(changes) ? { ...e, [s.id]: {} } : e));
     await load();
   }
 

@@ -15,7 +15,6 @@ export default function MemberProfile() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [files, setFiles] = useState<Record<FileKind, string | null> | null>(null);
-  const [idNumber, setIdNumber] = useState<string | null>(null);
   const [qr, setQr] = useState<string | null>(null);
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
@@ -46,12 +45,6 @@ export default function MemberProfile() {
   async function showFiles() {
     setError("");
     try { setFiles(await viewMemberFiles(id)); setTimeout(() => setFiles(null), 60_000); } catch (e) { setError(friendlyError(e)); }
-  }
-  async function reveal() {
-    const { data, error: err } = await supabase.rpc("reveal_member_id_number", { p_member_id: id });
-    if (err) return setError(friendlyError(err));
-    setIdNumber(data as string);
-    setTimeout(() => setIdNumber(null), 30_000);
   }
   async function saveSignature() {
     const blob = await sig.current?.toBlob();
@@ -127,7 +120,7 @@ export default function MemberProfile() {
             <dt>Email</dt><dd>{p.email ?? "–"}</dd>
             <dt>Date of birth</dt><dd>{fmtDate(p.date_of_birth)} <span className="muted">(age {p.age})</span></dd>
             <dt>{p.id_type === "sa_id" ? "SA ID" : `Passport${p.id_country ? ` (${p.id_country})` : ""}`}</dt>
-            <dd className="mono">{idNumber ?? `•••• •••• •${p.id_last4}`}{p.can_approve && !idNumber && <button className="linkbtn" onClick={() => void reveal()}>Show</button>}</dd>
+            <dd className="mono">•••• •••• •{p.id_last4}</dd>
             <dt>Signed up by</dt><dd>{p.created_by_name ?? "–"}</dd>
             {p.approved_by_name && <><dt>Approved by</dt><dd>{p.approved_by_name} · {fmtDate(p.approved_at)}</dd></>}
             {p.declined_reason && <><dt>Declined</dt><dd>{p.declined_reason}</dd></>}
@@ -160,9 +153,12 @@ export default function MemberProfile() {
             {pending ? (
               <div className="form" style={{ marginTop: 12 }}>
                 <p className="small muted">{missing.length ? `Missing: ${missing.join(", ")}.` : "All three are saved."} You can add or retake them until the member is approved.</p>
-                {!p.has_id_photo && <PhotoCapture memberId={id} kind="id_photo" onUploaded={() => void load()} />}
-                {!p.has_selfie && <PhotoCapture memberId={id} kind="selfie" onUploaded={() => void load()} />}
-                {!p.has_signature && (<><SignaturePad ref={sig} /><div><button className="btn primary" onClick={() => void saveSignature()}>Save signature</button></div></>)}
+                <div className="field"><label>ID document</label><PhotoCapture memberId={id} kind="id_photo" done={p.has_id_photo} onUploaded={() => void load()} /></div>
+                <div className="field"><label>Member photo</label><PhotoCapture memberId={id} kind="selfie" done={p.has_selfie} onUploaded={() => void load()} /></div>
+                <div className="field"><label>Signature{p.has_signature ? " (saved, sign again to replace it)" : ""}</label>
+                  <SignaturePad ref={sig} />
+                  <div className="row" style={{ marginTop: 8 }}><button className="btn primary" onClick={() => void saveSignature()}>{p.has_signature ? "Replace signature" : "Save signature"}</button><button className="btn ghost" onClick={() => sig.current?.clear()}>Clear</button></div>
+                </div>
               </div>
             ) : <p className="muted" style={{ marginTop: 8 }}>The card is only available for active members.</p>}
           </div>
@@ -175,7 +171,12 @@ export default function MemberProfile() {
           <div className="form-row" style={{ marginTop: 14 }}>
             <div className="field"><label htmlFor="dl">Daily limit (grams)</label><input id="dl" className="input mono" inputMode="decimal" placeholder="Unlimited" value={limits.daily} onChange={(e) => setLimits({ ...limits, daily: e.target.value.replace(/[^0-9.]/g, "") })} /></div>
             <div className="field"><label htmlFor="ml">Monthly limit (grams)</label><input id="ml" className="input mono" inputMode="decimal" placeholder="Unlimited" value={limits.monthly} onChange={(e) => setLimits({ ...limits, monthly: e.target.value.replace(/[^0-9.]/g, "") })} /></div>
-            <div><button className="btn" disabled={busy} onClick={() => void run(() => supabase.rpc("set_member_limits", { p_member_id: id, p_daily_g: limits.daily ? Number(limits.daily) : null, p_monthly_g: limits.monthly ? Number(limits.monthly) : null }), "Limits saved")}>Save limits</button></div>
+            <div><button className="btn" disabled={busy} onClick={() => {
+              const parse = (v: string) => (v.trim() === "" ? null : /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) > 0 ? Number(v) : NaN);
+              const d = parse(limits.daily), m = parse(limits.monthly);
+              if (Number.isNaN(d) || Number.isNaN(m)) return setError("Limits must be a number of grams above 0, like 5 or 2.5. Leave empty for no limit.");
+              void run(() => supabase.rpc("set_member_limits", { p_member_id: id, p_daily_g: d, p_monthly_g: m }), "Limits saved");
+            }}>Save limits</button></div>
           </div>
           <p className="small muted" style={{ marginTop: 8 }}>Leave empty for no limit. Checkout will enforce these from Stage 4.</p>
           <div className="row" style={{ marginTop: 16, flexWrap: "wrap" }}>

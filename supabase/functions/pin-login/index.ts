@@ -2,7 +2,7 @@
 // 1. The database checks the till secret, staff ID and PIN (with lockout after 5 wrong tries).
 // 2. On success we mint a one-time sign-in token that the till exchanges for a normal session.
 import { createClient } from "npm:@supabase/supabase-js@2.87.0";
-import { json, preflight, SECRET_KEY } from "../_shared/http.ts";
+import { json, preflight, SECRET_KEY, readObject } from "../_shared/http.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, SECRET_KEY(), {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -14,18 +14,14 @@ Deno.serve(async (req) => {
   const early = preflight(req);
   if (early) return early;
 
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return json(req, { error: "Bad request" }, 400);
-  }
+  const body = await readObject(req);
+  if (!body) return json(req, { error: "Bad request" }, 400);
   const staffCode = String(body.staff_code ?? "").trim().toUpperCase();
   const pin = String(body.pin ?? "");
   const tillId = String(body.till_id ?? "");
   const tillSecret = String(body.till_secret ?? "");
 
-  if (!/^[A-Z]{2,4}-\d{4}$/.test(staffCode) || !/^\d{6}$/.test(pin) || !UUID.test(tillId) || !/^[0-9a-f]{64}$/.test(tillSecret)) {
+  if (!/^[A-Z]{2,4}-\d{4,}$/.test(staffCode) || !/^\d{6}$/.test(pin) || !UUID.test(tillId) || !/^[0-9a-f]{64}$/.test(tillSecret)) {
     return json(req, { error: "Staff ID or PIN is wrong" }, 401);
   }
 

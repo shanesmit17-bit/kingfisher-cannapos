@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { supabase, type Staff } from "../lib/supabase";
+import { supabase, friendlyError, type Staff } from "../lib/supabase";
 
 interface Entry { id: number; created_at: string; action: string; table_name: string | null; actor_staff_id: string | null; record_id: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }
 
-const TABLE_NAME: Record<string, string> = { staff: "Staff", staff_rights: "Staff right", tills: "Till", shops: "Shop", organisations: "Business" };
+const TABLE_NAME: Record<string, string> = { staff: "Staff", staff_rights: "Staff right", tills: "Till", shops: "Shop", organisations: "Business", members: "Member", member_identity: "Member ID record", member_consents: "Privacy consent", categories: "Category", suppliers: "Supplier", products: "Product", product_codes: "Product code", stock_batches: "Stock batch" };
 
 function describe(e: Entry): string {
   const row = e.after ?? e.before ?? {};
   const name = (row.full_name ?? row.name ?? "") as string;
   switch (e.action) {
-    case "PIN_SIGN_IN": return "Signed in with PIN";
+    case "PIN_SIGN_IN":
+    case "PIN_ACCEPTED": return "PIN accepted on till";
     case "PIN_FAILED": return "Wrong PIN entered";
     case "PIN_RESET": return "PIN reset";
     case "INSERT":
@@ -32,12 +33,14 @@ export default function AuditPage() {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     Promise.all([
       supabase.from("audit_log").select("*").order("created_at", { ascending: false }).limit(300),
       supabase.from("staff").select("id,full_name,staff_code"),
     ]).then(([a, s]) => {
+      if (a.error) setLoadError(friendlyError(a.error));
       setEntries((a.data ?? []) as Entry[]);
       setStaff((s.data ?? []) as Staff[]);
       setLoading(false);
@@ -64,7 +67,8 @@ export default function AuditPage() {
           <thead><tr><th>When</th><th>Who</th><th>What happened</th></tr></thead>
           <tbody>
             {loading && <tr><td colSpan={3} className="empty">Loading…</td></tr>}
-            {!loading && shown.length === 0 && <tr><td colSpan={3} className="empty">Nothing logged yet.</td></tr>}
+            {!loading && !loadError && shown.length === 0 && <tr><td colSpan={3} className="empty">{filter ? "Nothing matches in the latest 300 entries." : "Nothing logged yet."}</td></tr>}
+            {loadError && <tr><td colSpan={3}><div className="error">The audit log couldn't load: {loadError}. Refresh to try again.</div></td></tr>}
             {shown.map((e) => (
               <tr key={e.id}>
                 <td className="mono small" style={{ whiteSpace: "nowrap" }}>{new Date(e.created_at).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "medium" })}</td>

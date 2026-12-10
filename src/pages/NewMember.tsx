@@ -21,7 +21,6 @@ export default function NewMember() {
   const [member, setMember] = useState<Member | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sigEmpty, setSigEmpty] = useState(true);
   const [agree, setAgree] = useState(false);
   const [marketing, setMarketing] = useState(false);
   const [uploaded, setUploaded] = useState({ id_photo: false, selfie: false });
@@ -94,7 +93,7 @@ export default function NewMember() {
   async function register() {
     setError("");
     if (!agree) return setError("The member must read and accept the privacy notice");
-    if (sigEmpty) return setError("Ask the member to sign in the box");
+    if (!sig.current || sig.current.isEmpty()) return setError("Ask the member to sign in the box");
     setBusy(true);
     try {
       const { data, error: err } = await supabase.rpc("register_member", {
@@ -176,7 +175,7 @@ export default function NewMember() {
           <PrivacyNotice business={business} />
           <label className="check"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> I have read this and agree that {business} may keep my information as described.</label>
           <label className="check"><input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} /> Send me specials and news (optional).</label>
-          <SignaturePad ref={sig} onChange={setSigEmpty} />
+          <SignaturePad ref={sig} />
           {error && <div className="error" role="alert">{error}</div>}
           <div className="row" style={{ flexWrap: "wrap" }}>
             <button className="btn primary" onClick={() => void register()} disabled={busy}>{busy ? "Saving securely…" : "Agree and continue"}</button>

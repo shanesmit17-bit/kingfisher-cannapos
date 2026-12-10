@@ -25,7 +25,11 @@ export default function TillsPage() {
       supabase.from("shops").select("*").is("archived_at", null).order("name"),
     ]);
     if (t.error || s.error) setError(friendlyError(t.error ?? s.error));
-    setTills((t.data ?? []) as Till[]);
+    const tillRows = (t.data ?? []) as Till[];
+    setTills(tillRows);
+    // This device's till was removed elsewhere: forget the registration here too.
+    const mine = getTill();
+    if (mine && tillRows.some((x) => x.id === mine.tillId && x.revoked_at)) { forgetTill(); setThisTill(null); }
     const list = (s.data ?? []) as Shop[];
     setShops(list);
     setShopId((cur) => cur || me?.shop_id || list[0]?.id || "");

@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { isConfigured } from "./lib/supabase";
 import Shell from "./components/Shell";
@@ -20,7 +20,13 @@ import ProductsPage from "./pages/ProductsPage";
 import ProductPage from "./pages/ProductPage";
 import StockPage from "./pages/StockPage";
 import SuppliersPage from "./pages/SuppliersPage";
-import { Loading, NoAccess, NotConfigured } from "./pages/Simple";
+import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
+
+// A fresh profile for every member, so nothing from the previous member can be shown or acted on.
+function KeyedMemberProfile() {
+  const { id } = useParams();
+  return <MemberProfile key={id} />;
+}
 
 function Gate() {
   const { state } = useAuth();
@@ -39,10 +45,13 @@ function Gate() {
       return <Setup />;
     case "no-access":
       return <NoAccess />;
+    case "error":
+      return <ConnectionProblem message={state.message} />;
     case "needs-mfa":
       return (
         <Routes>
-          <Route path="/set-password" element={<SetPassword />} />
+          {/* New invitees choose a password first; existing accounts resetting a password pass two-step first. */}
+          {!state.hasFactor && <Route path="/set-password" element={<SetPassword />} />}
           <Route path="*" element={<Mfa hasFactor={state.hasFactor} />} />
         </Routes>
       );
@@ -55,7 +64,7 @@ function Gate() {
             <Route index element={<Today />} />
             <Route path="members" element={<MembersPage />} />
             <Route path="members/new" element={<NewMember />} />
-            <Route path="members/:id" element={<MemberProfile />} />
+            <Route path="members/:id" element={<KeyedMemberProfile />} />
             {state.canApproveMembers && <Route path="approvals" element={<ApprovalsPage />} />}
             <Route path="products" element={<ProductsPage />} />
             <Route path="products/new" element={lead ? <ProductPage /> : <Navigate to="/products" replace />} />

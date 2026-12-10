@@ -23,6 +23,22 @@ async function ensureBucket() {
   });
 }
 
+async function removeFiles(paths: string[], why: string) {
+  if (paths.length === 0) return true;
+  const { error } = await admin.storage.from(BUCKET).remove(paths);
+  if (error) console.error(`member-files: could not delete (${why})`, paths, error.message);
+  return !error;
+}
+
+// Privacy clean-up: deletes files the nightly retention job queued (5 years after a membership ended).
+// Runs a small batch on each call, so it keeps up without its own schedule or secrets.
+async function processRetentionQueue() {
+  const { data } = await admin.from("retention_queue").select("path").order("queued_at").limit(25);
+  for (const row of data ?? []) {
+    if (await removeFiles([row.path], "retention")) await admin.rpc("admin_retention_done", { p_path: row.path });
+  }
+}
+
 // Check the first bytes really are a JPEG or PNG, whatever the browser claimed.
 function sniff(bytes: Uint8Array): "image/jpeg" | "image/png" | null {
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
@@ -71,18 +87,21 @@ Deno.serve(async (req) => {
       p_actor_staff_id: me.id, p_member_id: memberId, p_kind: kind, p_path: path,
     });
     if (attachErr) {
-      await admin.storage.from(BUCKET).remove([path]);
-      return json(req, { error: attachErr.message }, 400);
+      await removeFiles([path], "rollback");
+      console.error("member-files: attach failed", attachErr.message);
+      return json(req, { error: /pending/i.test(attachErr.message) ? "This member is no longer waiting for approval" : "Could not save the photo. Try again." }, 400);
     }
-    if (typeof replaced === "string" && replaced) await admin.storage.from(BUCKET).remove([replaced]);
+    if (typeof replaced === "string" && replaced) await removeFiles([replaced], "replaced");
+    await processRetentionQueue().catch((e) => console.error("member-files: retention", e));
     return json(req, { ok: true });
   }
 
   // ── View ──
-  const body = await req.json().catch(() => ({})) as Record<string, unknown>;
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json(req, { error: "Bad request" }, 400);
   if (body.action === "view" && UUID.test(String(body.member_id ?? ""))) {
     const { data: paths, error } = await caller.rpc("member_files_for_view", { p_member_id: body.member_id });
-    if (error || !paths) return json(req, { error: error?.message ?? "Not allowed" }, 403);
+    if (error || !paths) return json(req, { error: "Only someone who can approve members may view ID documents" }, 403);
     const out: Record<string, string | null> = {};
     for (const kind of KINDS) {
       const p = (paths as Record<string, string | null>)[kind];
@@ -90,6 +109,7 @@ Deno.serve(async (req) => {
       const { data } = await admin.storage.from(BUCKET).createSignedUrl(p, 60);
       out[kind] = data?.signedUrl ?? null;
     }
+    await processRetentionQueue().catch((e) => console.error("member-files: retention", e));
     return json(req, { files: out, expires_in: 60 });
   }
 

@@ -22,7 +22,8 @@ export default function Setup() {
     setBusy(true);
     setError("");
     const { error: pwErr } = await supabase.auth.updateUser({ password: pw });
-    if (pwErr) { setBusy(false); return setError(friendlyError(pwErr)); }
+    // "Same password" just means it's already set (e.g. a retry): carry on.
+    if (pwErr && (pwErr as { code?: string }).code !== "same_password") { setBusy(false); return setError(friendlyError(pwErr)); }
     const { error: err } = await supabase.rpc("bootstrap_organisation", {
       p_org_name: org, p_shop_name: shop, p_shop_code: code.toUpperCase(), p_owner_name: owner,
     });

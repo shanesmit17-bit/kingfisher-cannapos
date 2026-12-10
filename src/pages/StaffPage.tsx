@@ -14,6 +14,7 @@ export default function StaffPage() {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [shops, setShops] = useState<Shop[]>([]);
   const [rights, setRights] = useState<Right[]>([]);
+  const [rightsOk, setRightsOk] = useState(false);
   const [presence, setPresence] = useState<Presence[]>([]);
   const [tills, setTills] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState("");
@@ -31,7 +32,8 @@ export default function StaffPage() {
     if (s.error || sh.error) setError(friendlyError(s.error ?? sh.error));
     setStaff((s.data ?? []) as Staff[]);
     setShops((sh.data ?? []) as Shop[]);
-    setRights((r.data ?? []) as Right[]);
+    // If rights can't be loaded, keep the last known state and lock the switches rather than show them all off.
+    if (r.error) { setRightsOk(false); setError(friendlyError(r.error)); } else { setRights((r.data ?? []) as Right[]); setRightsOk(true); }
     setForm((f) => ({ ...f, shop_id: f.shop_id || me?.shop_id || (sh.data?.[0] as Shop | undefined)?.id || "" }));
   }, [me?.shop_id]);
 
@@ -150,7 +152,7 @@ export default function StaffPage() {
                 <td className="muted">{shopName(s.shop_id)}</td>
                 {isOwner && (
                   <td>{s.role === "budtender"
-                    ? <button className="switch" role="switch" aria-checked={canApprove(s.id)} aria-label={`Let ${s.full_name} approve members`} onClick={() => void toggleApprove(s, !canApprove(s.id))} disabled={!s.active} />
+                    ? <button className="switch" role="switch" aria-checked={canApprove(s.id)} aria-label={`Let ${s.full_name} approve members`} onClick={() => void toggleApprove(s, !canApprove(s.id))} disabled={!s.active || !rightsOk} />
                     : <span className="small muted">{s.role === "owner" ? "Always" : "Always (manager)"}</span>}</td>
                 )}
                 <td>{s.active ? <span className="badge ok">Active</span> : <span className="badge off">Switched off</span>}</td>

@@ -11,9 +11,9 @@ function greeting(): string {
 
 export default function Today() {
   const { state } = useAuth();
-  const [counts, setCounts] = useState<{ staff: number; tills: number; events: number } | null>(null);
+  const [counts, setCounts] = useState<{ staff: number | null; tills: number | null; events: number | null } | null>(null);
   const isLead = state.status === "ready" && state.staff.role !== "budtender";
-  const [members, setMembers] = useState<{ active: number; pending: number } | null>(null);
+  const [members, setMembers] = useState<{ active: number | null; pending: number | null } | null>(null);
   const token = state.status === "ready" ? state.session.access_token : "";
   const [team, setTeam] = useState<{ staff: Staff[]; presence: Presence[]; tills: { id: string; name: string }[] } | null>(null);
 
@@ -31,7 +31,7 @@ export default function Today() {
     Promise.all([
       supabase.from("members").select("id", { count: "exact", head: true }).eq("status", "active"),
       supabase.from("members").select("id", { count: "exact", head: true }).eq("status", "pending"),
-    ]).then(([a, p]) => setMembers({ active: a.count ?? 0, pending: p.count ?? 0 }));
+    ]).then(([a, p]) => setMembers({ active: a.error ? null : a.count ?? 0, pending: p.error ? null : p.count ?? 0 }));
   }, [token]);
 
   useEffect(() => {
@@ -41,7 +41,7 @@ export default function Today() {
       supabase.from("staff").select("id", { count: "exact", head: true }).eq("active", true),
       supabase.from("tills").select("id", { count: "exact", head: true }).is("revoked_at", null),
       supabase.from("audit_log").select("id", { count: "exact", head: true }).gte("created_at", since),
-    ]).then(([s, t, a]) => setCounts({ staff: s.count ?? 0, tills: t.count ?? 0, events: a.count ?? 0 }));
+    ]).then(([s, t, a]) => setCounts({ staff: s.error ? null : s.count ?? 0, tills: t.error ? null : t.count ?? 0, events: a.error ? null : a.count ?? 0 }));
   }, [isLead, token]);
 
   if (state.status !== "ready") return null;

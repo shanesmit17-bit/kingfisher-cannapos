@@ -4,11 +4,26 @@ const allowed = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
   .map((o) => o.trim())
   .filter(Boolean);
 
+export function isAllowedOrigin(origin: string): boolean {
+  return allowed.includes(origin) || /^https:\/\/(([a-z0-9-]+\.)?kingfisher-cannapos\.pages\.dev|([a-z0-9-]+-)?kingfisher-cannapos\.smitspty\.workers\.dev)$/.test(origin);
+}
+
+// Parses a JSON request body and accepts only a plain object.
+export async function readObject(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const v = await req.json();
+    return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function corsHeaders(req: Request): HeadersInit {
   const origin = req.headers.get("origin") ?? "";
-  const ok = allowed.includes(origin) || /^https:\/\/(([a-z0-9-]+\.)?kingfisher-cannapos\.pages\.dev|([a-z0-9-]+-)?kingfisher-cannapos\.smitspty\.workers\.dev)$/.test(origin);
+  const ok = isAllowedOrigin(origin);
+  // Unknown origins get no Access-Control-Allow-Origin header at all, so browsers block them.
   return {
-    "Access-Control-Allow-Origin": ok ? origin : (allowed[0] ?? "null"),
+    ...(ok ? { "Access-Control-Allow-Origin": origin } : {}),
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Vary": "Origin",
