@@ -8,6 +8,10 @@ import type { Role } from "../lib/supabase";
 interface Item { to: string; label: string; roles: Role[]; approvers?: boolean }
 const ITEMS: Item[] = [
   { to: "/", label: "Today", roles: ["owner", "manager", "budtender"] },
+  { to: "/checkout", label: "Checkout", roles: ["owner", "manager", "budtender"] },
+  { to: "/sales", label: "Sales", roles: ["owner", "manager", "budtender"] },
+  { to: "/cash-up", label: "Cash-up", roles: ["owner", "manager", "budtender"] },
+  { to: "/reports", label: "Reports", roles: ["owner", "manager"] },
   { to: "/members", label: "Members", roles: ["owner", "manager", "budtender"] },
   { to: "/approvals", label: "Approvals", roles: ["owner", "manager", "budtender"], approvers: true },
   { to: "/products", label: "Products", roles: ["owner", "manager", "budtender"] },
@@ -18,7 +22,7 @@ const ITEMS: Item[] = [
   { to: "/shops", label: "Shops", roles: ["owner"] },
   { to: "/audit", label: "Audit log", roles: ["owner", "manager"] },
 ];
-const SOON = ["Checkout", "Offline mode"];
+const SOON = ["Offline mode"];
 const ROLE_NAME: Record<Role, string> = { owner: "Owner", manager: "Manager", budtender: "Budtender", support: "Support" };
 
 export default function Shell() {

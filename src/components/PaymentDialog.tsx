@@ -1,0 +1,101 @@
+import { useMemo, useState } from "react";
+import { METHOD_LABEL, cashSuggestions, randCents, type PayMethod, type Payment } from "../lib/checkout";
+import { money, toCents } from "../lib/products";
+
+interface Props {
+  total: number;
+  hasMember: boolean;
+  busy: boolean;
+  error: string;
+  onPay: (payments: Payment[]) => void;
+  onClose: () => void;
+}
+
+type Mode = PayMethod | "split";
+
+export default function PaymentDialog({ total, hasMember, busy, error, onPay, onClose }: Props) {
+  const [mode, setMode] = useState<Mode>("cash");
+  const [given, setGiven] = useState("");
+  const [split, setSplit] = useState<{ method: PayMethod; amount: string }[]>([{ method: "card", amount: "" }, { method: "cash", amount: "" }]);
+
+  const givenCents = given ? toCents(given) : total;
+  const change = givenCents - total;
+
+  const splitCents = split.map((s) => (s.amount ? toCents(s.amount) : 0));
+  const splitPaid = splitCents.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
+  const splitLeft = total - splitPaid;
+
+  const payments = useMemo<Payment[] | null>(() => {
+    if (mode === "cash") return Number.isFinite(givenCents) && givenCents >= total ? [{ method: "cash", amount_cents: total, tendered_cents: givenCents }] : null;
+    if (mode === "card") return [{ method: "card", amount_cents: total }];
+    if (mode === "account") return hasMember ? [{ method: "account", amount_cents: total }] : null;
+    const rows = split.map((s, i) => ({ method: s.method, amount_cents: splitCents[i]! })).filter((p) => p.amount_cents > 0);
+    if (rows.some((p) => !Number.isFinite(p.amount_cents)) || splitLeft !== 0 || rows.length === 0) return null;
+    if (rows.some((p) => p.method === "account") && !hasMember) return null;
+    return rows;
+  }, [mode, givenCents, total, hasMember, split, splitCents, splitLeft]);
+
+  const fillRest = (i: number) => setSplit((cur) => {
+    const others = cur.reduce((a, x, k) => a + (k === i || !x.amount || !Number.isFinite(toCents(x.amount)) ? 0 : toCents(x.amount)), 0);
+    return cur.map((s, j) => (j === i ? { ...s, amount: (Math.max(0, total - others) / 100).toFixed(2) } : s));
+  });
+
+  return (
+    <div className="modal" role="dialog" aria-modal aria-label="Take payment">
+      <div className="modal-card pay-card">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <div><div className="eyebrow">CannaPOS Checkout</div><h2 style={{ marginTop: 6 }}>Take payment</h2></div>
+          <button className="btn ghost small" onClick={onClose} disabled={busy}>Back to cart</button>
+        </div>
+        <div className="pay-total"><span className="small muted">Amount due</span><span className="mono">{money(total)}</span></div>
+
+        <div className="segmented pay-modes" role="radiogroup" aria-label="Payment method">
+          {(["cash", "card", "account", "split"] as Mode[]).map((m) => (
+            <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)} disabled={m === "account" && !hasMember}>
+              {m === "split" ? "Split" : METHOD_LABEL[m]}
+            </button>
+          ))}
+        </div>
+
+        {mode === "cash" && (
+          <div className="grid" style={{ gap: 12 }}>
+            <label className="field"><span>Cash handed over (R)</span>
+              <input className="input mono pay-input" inputMode="decimal" autoFocus placeholder={randCents(total)} value={given} onChange={(e) => setGiven(e.target.value)} />
+            </label>
+            <div className="chips wrap">
+              {cashSuggestions(total).map((c) => <button key={c} onClick={() => setGiven((c / 100).toFixed(2))} aria-selected={givenCents === c}>{c === total ? "Exact" : money(c)}</button>)}
+            </div>
+            <div className={`pay-change ${change < 0 ? "short" : ""}`}>
+              <span>{change < 0 ? "Still short" : "Change to give"}</span>
+              <span className="mono">{Number.isFinite(change) ? money(Math.abs(change)) : "–"}</span>
+            </div>
+          </div>
+        )}
+        {mode === "card" && <p className="notice-text">Key <b className="mono">{money(total)}</b> into the card machine. When it says <b>Approved</b>, confirm below.</p>}
+        {mode === "account" && <p className="notice-text">Puts <b className="mono">{money(total)}</b> on the member's account, to be settled later.</p>}
+        {mode === "split" && (
+          <div className="grid" style={{ gap: 10 }}>
+            {split.map((s, i) => (
+              <div key={i} className="row split-row">
+                <select className="input" value={s.method} onChange={(e) => setSplit((cur) => cur.map((x, j) => (j === i ? { ...x, method: e.target.value as PayMethod } : x)))} aria-label="Method">
+                  <option value="cash">Cash</option><option value="card">Card</option>{hasMember && <option value="account">On account</option>}
+                </select>
+                <input className="input mono" inputMode="decimal" placeholder="0.00" value={s.amount} onChange={(e) => setSplit((cur) => cur.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} aria-label="Amount (R)" />
+                <button className="btn small" onClick={() => fillRest(i)}>Rest</button>
+                {split.length > 2 && <button className="btn small ghost" onClick={() => setSplit((cur) => cur.filter((_, j) => j !== i))} aria-label="Remove">×</button>}
+              </div>
+            ))}
+            {split.length < 4 && <button className="linkbtn" onClick={() => setSplit((cur) => [...cur, { method: "cash", amount: "" }])}>+ Add another payment</button>}
+            <div className={`pay-change ${splitLeft !== 0 ? "short" : ""}`}><span>{splitLeft > 0 ? "Still to pay" : splitLeft < 0 ? "Too much by" : "All paid"}</span><span className="mono">{money(Math.abs(splitLeft))}</span></div>
+            <p className="small muted">Cash in a split must be the exact amount. Give change before entering it.</p>
+          </div>
+        )}
+
+        {error && <div className="error" role="alert">{error}</div>}
+        <button className="btn green block pay-go" disabled={!payments || busy} onClick={() => payments && onPay(payments)}>
+          {busy ? "Recording sale…" : mode === "card" ? "Card approved · complete sale" : "Complete sale"}
+        </button>
+      </div>
+    </div>
+  );
+}

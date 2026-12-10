@@ -1,0 +1,112 @@
+import { useCallback, useEffect, useState } from "react";
+import { useAuth } from "../lib/auth";
+import { supabase, friendlyError } from "../lib/supabase";
+import { money, qty, useShopChoice, type SellBy } from "../lib/products";
+
+interface Report {
+  sales_count: number; sales_cents: number; vat_cents: number; refunds_cents: number; grams_sold: number; members_served: number;
+  by_till: { till_name: string; sales_count: number; sales_cents: number }[];
+  by_staff: { staff_name: string; role: string; sales_count: number; sales_cents: number; average_cents: number }[];
+  top_products: { name: string; sell_by: SellBy; qty: number; sales_cents: number }[];
+}
+type Range = "today" | "yesterday" | "week" | "month";
+const RANGE_LABEL: Record<Range, string> = { today: "Today", yesterday: "Yesterday", week: "Last 7 days", month: "This month" };
+
+function bounds(r: Range): [Date, Date] {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const day = 864e5;
+  if (r === "today") return [start, new Date(start.getTime() + day)];
+  if (r === "yesterday") return [new Date(start.getTime() - day), start];
+  if (r === "week") return [new Date(start.getTime() - 6 * day), new Date(start.getTime() + day)];
+  return [new Date(start.getFullYear(), start.getMonth(), 1), new Date(start.getTime() + day)];
+}
+
+function Bars({ rows, label }: { rows: { name: string; sub: string; cents: number }[]; label: string }) {
+  const max = Math.max(1, ...rows.map((r) => r.cents));
+  return rows.length === 0 ? <div className="empty">No sales in this period.</div> : (
+    <ul className="bars" aria-label={label}>
+      {rows.map((r) => (
+        <li key={r.name}>
+          <div className="row-between"><span><b>{r.name}</b> <span className="small muted">{r.sub}</span></span><span className="mono">{money(r.cents)}</span></div>
+          <div className="bar"><span style={{ width: `${Math.max(2, (r.cents / max) * 100)}%` }} /></div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default function ReportsPage() {
+  const { state } = useAuth();
+  const token = state.status === "ready" ? state.session.access_token : "";
+  const { shops, shopId, setShopId, canSwitch } = useShopChoice();
+  const [range, setRange] = useState<Range>("today");
+  const [rep, setRep] = useState<Report | null>(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    if (!shopId) return;
+    const [from, to] = bounds(range);
+    const { data, error: err } = await supabase.rpc("sales_report", { p_shop_id: shopId, p_from: from.toISOString(), p_to: to.toISOString() });
+    if (err) setError(friendlyError(err)); else setError("");
+    setRep((data ?? null) as Report | null);
+  }, [shopId, range]);
+  useEffect(() => { if (token) void load(); }, [load, token]);
+
+  const net = rep ? Number(rep.sales_cents) - Number(rep.refunds_cents) : 0;
+  const avg = rep && rep.sales_count ? Math.round(Number(rep.sales_cents) / Number(rep.sales_count)) : 0;
+
+  return (
+    <>
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", alignItems: "flex-end" }}>
+        <div>
+          <div className="eyebrow">CannaPOS HQ</div>
+          <h1 style={{ marginTop: 8 }}>Sales reports</h1>
+          <p className="muted" style={{ marginTop: 6 }}>Performance per till and per budtender, and what sells best.</p>
+        </div>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          {canSwitch && (
+            <select className="input" style={{ width: "auto", minHeight: 44 }} value={shopId} onChange={(e) => setShopId(e.target.value)} aria-label="Shop">
+              {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          )}
+          <div className="segmented" role="radiogroup" aria-label="Period">
+            {(Object.keys(RANGE_LABEL) as Range[]).map((r) => <button key={r} role="radio" aria-checked={range === r} onClick={() => setRange(r)}>{RANGE_LABEL[r]}</button>)}
+          </div>
+        </div>
+      </div>
+      {error && <div className="error" role="alert">{error}</div>}
+
+      {rep && (
+        <>
+          <div className="grid tiles">
+            <div className="card tile"><div className="small muted">Takings after refunds</div><div className="figure">{money(net)}</div><div className="small muted">VAT included {money(Number(rep.vat_cents))}</div></div>
+            <div className="card tile"><div className="small muted">Sales</div><div className="figure">{rep.sales_count}</div><div className="small muted">Average {money(avg)}</div></div>
+            <div className="card tile"><div className="small muted">Flower sold</div><div className="figure">{qty(Number(rep.grams_sold), "gram")}</div></div>
+            <div className="card tile"><div className="small muted">Members served</div><div className="figure">{rep.members_served}</div><div className="small muted">Refunds {money(Number(rep.refunds_cents))}</div></div>
+          </div>
+          <div className="grid report-grid">
+            <div className="card"><h3 style={{ marginBottom: 12 }}>Per budtender</h3>
+              <Bars label="Sales per budtender" rows={rep.by_staff.map((s) => ({ name: s.staff_name, sub: `${s.sales_count} sales · avg ${money(Number(s.average_cents))}`, cents: Number(s.sales_cents) }))} />
+            </div>
+            <div className="card"><h3 style={{ marginBottom: 12 }}>Per till</h3>
+              <Bars label="Sales per till" rows={rep.by_till.map((t) => ({ name: t.till_name, sub: `${t.sales_count} sales`, cents: Number(t.sales_cents) }))} />
+            </div>
+          </div>
+          <div className="card table-wrap">
+            <h3 style={{ marginBottom: 8 }}>Top products</h3>
+            {rep.top_products.length === 0 ? <div className="empty">No sales in this period.</div> : (
+              <table>
+                <thead><tr><th>#</th><th>Product</th><th>Sold</th><th>Takings</th></tr></thead>
+                <tbody>
+                  {rep.top_products.map((p, i) => (
+                    <tr key={p.name}><td className="mono muted">{i + 1}</td><td><b>{p.name}</b></td><td className="mono">{qty(Number(p.qty), p.sell_by)}{p.sell_by === "unit" ? " units" : ""}</td><td className="mono">{money(Number(p.sales_cents))}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </>
+      )}
+    </>
+  );
+}

@@ -20,6 +20,10 @@ import ProductsPage from "./pages/ProductsPage";
 import ProductPage from "./pages/ProductPage";
 import StockPage from "./pages/StockPage";
 import SuppliersPage from "./pages/SuppliersPage";
+import CheckoutPage from "./pages/CheckoutPage";
+import SalesPage from "./pages/SalesPage";
+import CashUpPage from "./pages/CashUpPage";
+import ReportsPage from "./pages/ReportsPage";
 import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
 
 // A fresh profile for every member, so nothing from the previous member can be shown or acted on.
@@ -62,6 +66,10 @@ function Gate() {
           <Route path="/set-password" element={<SetPassword />} />
           <Route element={<Shell />}>
             <Route index element={<Today />} />
+            <Route path="checkout" element={<CheckoutPage />} />
+            <Route path="sales" element={<SalesPage />} />
+            <Route path="cash-up" element={<CashUpPage />} />
+            {lead && <Route path="reports" element={<ReportsPage />} />}
             <Route path="members" element={<MembersPage />} />
             <Route path="members/new" element={<NewMember />} />
             <Route path="members/:id" element={<KeyedMemberProfile />} />

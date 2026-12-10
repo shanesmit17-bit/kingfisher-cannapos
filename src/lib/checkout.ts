@@ -1,0 +1,72 @@
+import type { SellBy } from "./products";
+
+export type PayMethod = "cash" | "card" | "account";
+export const METHOD_LABEL: Record<PayMethod, string> = { cash: "Cash", card: "Card", account: "On account" };
+
+export interface CartLine {
+  productId: string;
+  name: string;
+  sellBy: SellBy;
+  priceCents: number;     // per gram or per unit, VAT included
+  vatRate: number;
+  qty: number;
+  onHand: number;
+  limitGrams: number;     // grams per sold qty that count towards a member's limit (0 = none)
+}
+
+export interface Payment { method: PayMethod; amount_cents: number; tendered_cents?: number }
+
+export interface Allowance {
+  status: string;
+  daily_limit_g: number | null; monthly_limit_g: number | null;
+  today_g: number; month_g: number;
+  daily_left_g: number | null; monthly_left_g: number | null;
+}
+
+export interface ReceiptLine { id: string; product_id: string; name: string; sell_by: SellBy; qty: number; unit_price_cents: number; line_cents: number; vat_rate: number; refunded_qty: number; batch_code: string }
+export interface Receipt {
+  id: string; sale_no: string; status: "completed" | "voided"; created_at: string; total_cents: number; vat_cents: number; change_cents: number;
+  limit_grams: number; till_id: string; staff_id: string; member_id: string | null; void_reason: string | null; voided_at: string | null; voided_by_name: string | null;
+  business: string; shop: { name: string; address: string | null; vat_number: string | null; timezone: string };
+  till_name: string; staff_name: string; member: { member_no: string; name: string } | null;
+  lines: ReceiptLine[];
+  payments: { method: PayMethod; amount_cents: number; tendered_cents: number | null }[];
+  refunds: { amount_cents: number; method: PayMethod; reason: string; created_at: string; staff_name: string }[];
+}
+
+export const lineCents = (l: Pick<CartLine, "qty" | "priceCents">) => Math.round(l.qty * l.priceCents);
+export const vatOf = (cents: number, rate: number) => Math.round((cents * rate) / (100 + rate));
+
+export function cartTotals(lines: CartLine[]) {
+  let total = 0, vat = 0, grams = 0;
+  for (const l of lines) {
+    const c = lineCents(l);
+    total += c;
+    vat += vatOf(c, l.vatRate);
+    grams += l.qty * l.limitGrams;
+  }
+  return { total, vat, grams: Math.round(grams * 1000) / 1000 };
+}
+
+export const randCents = (cents: number) => (cents / 100).toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const grams = (n: number) => `${Number(n).toLocaleString("en-ZA", { maximumFractionDigits: 2 })} g`;
+
+export function newRef(): string {
+  const c = globalThis.crypto;
+  if (typeof c.randomUUID === "function") return c.randomUUID();
+  const b = c.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6]! & 0x0f) | 0x40; b[8] = (b[8]! & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+// Cash quick-pick notes for a total: exact, the next R10/R50/R100, and common notes above it.
+export function cashSuggestions(total: number): number[] {
+  const out = new Set<number>([total]);
+  for (const step of [1000, 5000, 10000, 20000]) out.add(Math.ceil(total / step) * step);
+  return [...out].filter((x) => x >= total).sort((a, b) => a - b).slice(0, 5);
+}
+
+export function fmtTime(iso: string, withDate = false) {
+  return new Date(iso).toLocaleString("en-ZA", withDate ? { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+}

@@ -1,0 +1,208 @@
+import { useCallback, useEffect, useState } from "react";
+import { useAuth } from "../lib/auth";
+import { supabase, friendlyError } from "../lib/supabase";
+import { getTill } from "../lib/device";
+import { money, useShopChoice } from "../lib/products";
+import { METHOD_LABEL, fmtTime, grams, type PayMethod, type Receipt } from "../lib/checkout";
+import { PrintableReceipt, ReceiptSlip, printReceipt } from "../components/Receipt";
+
+interface SaleRow { id: string; sale_no: string; created_at: string; total_cents: number; status: "completed" | "voided"; staff_id: string; member_id: string | null; till_id: string }
+
+export default function SalesPage() {
+  const { state } = useAuth();
+  const token = state.status === "ready" ? state.session.access_token : "";
+  const { shops, shopId, setShopId, canSwitch } = useShopChoice();
+  const [day, setDay] = useState(() => new Date().toLocaleDateString("en-CA"));
+  const [rows, setRows] = useState<SaleRow[]>([]);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [refunded, setRefunded] = useState<Record<string, number>>({});
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState<Receipt | null>(null);
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+
+  const load = useCallback(async () => {
+    if (!shopId) return;
+    const from = new Date(`${day}T00:00:00`), to = new Date(from.getTime() + 864e5);
+    const [s, st, r] = await Promise.all([
+      supabase.from("sales").select("id,sale_no,created_at,total_cents,status,staff_id,member_id,till_id").eq("shop_id", shopId)
+        .gte("created_at", from.toISOString()).lt("created_at", to.toISOString()).order("created_at", { ascending: false }).limit(500),
+      supabase.from("staff").select("id,full_name"),
+      supabase.from("refunds").select("sale_id,amount_cents").eq("shop_id", shopId).gte("created_at", from.toISOString()),
+    ]);
+    if (s.error) setError(friendlyError(s.error));
+    setRows((s.data ?? []) as SaleRow[]);
+    setNames(Object.fromEntries(((st.data ?? []) as { id: string; full_name: string }[]).map((x) => [x.id, x.full_name])));
+    const rf: Record<string, number> = {};
+    for (const x of (r.data ?? []) as { sale_id: string; amount_cents: number }[]) rf[x.sale_id] = (rf[x.sale_id] ?? 0) + Number(x.amount_cents);
+    setRefunded(rf);
+  }, [shopId, day]);
+  useEffect(() => { if (token) void load(); }, [load, token]);
+
+  const openSale = async (id: string) => {
+    const { data, error: err } = await supabase.rpc("sale_receipt", { p_sale_id: id });
+    if (err) return setError(friendlyError(err));
+    setOpen(data as Receipt);
+  };
+  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(""), 3500); };
+
+  const t = q.trim().toLowerCase();
+  const shown = rows.filter((r) => !t || r.sale_no.toLowerCase().includes(t) || (names[r.staff_id] ?? "").toLowerCase().includes(t));
+  const done = rows.filter((r) => r.status === "completed");
+  const takings = done.reduce((s, r) => s + Number(r.total_cents), 0) - Object.values(refunded).reduce((a, b) => a + b, 0);
+
+  return (
+    <>
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", alignItems: "flex-end" }}>
+        <div>
+          <div className="eyebrow">CannaPOS Checkout</div>
+          <h1 style={{ marginTop: 8 }}>Sales</h1>
+          <p className="muted" style={{ marginTop: 6 }}>Every sale with its receipt. Reprint, void or refund from here. A reason is always recorded.</p>
+        </div>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          {canSwitch && (
+            <select className="input" style={{ width: "auto", minHeight: 44 }} value={shopId} onChange={(e) => setShopId(e.target.value)} aria-label="Shop">
+              {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          )}
+          <input className="input" type="date" style={{ width: "auto", minHeight: 44 }} value={day} max={new Date().toLocaleDateString("en-CA")} onChange={(e) => setDay(e.target.value)} aria-label="Day" />
+        </div>
+      </div>
+
+      <div className="grid tiles">
+        <div className="card tile"><div className="small muted">Sales</div><div className="figure">{done.length}</div></div>
+        <div className="card tile"><div className="small muted">Takings after refunds</div><div className="figure">{money(takings)}</div></div>
+        <div className="card tile"><div className="small muted">Voided</div><div className="figure">{rows.length - done.length}</div></div>
+      </div>
+
+      <div className="searchbar">
+        <svg viewBox="0 0 24 24" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+        <input className="input" type="search" placeholder="Sale number or budtender" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find sale" />
+      </div>
+      {error && <div className="error" role="alert">{error}</div>}
+
+      <div className="card table-wrap">
+        {shown.length === 0 ? <div className="empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />No sales on this day yet.</div> : (
+          <table className="clickable">
+            <thead><tr><th>Time</th><th>Sale</th><th>Served by</th><th>Total</th><th>Status</th></tr></thead>
+            <tbody>
+              {shown.map((r) => (
+                <tr key={r.id} onClick={() => void openSale(r.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") void openSale(r.id); }}>
+                  <td className="mono muted">{fmtTime(r.created_at)}</td>
+                  <td className="mono">{r.sale_no}</td>
+                  <td>{names[r.staff_id] ?? "–"}</td>
+                  <td className="mono"><b>{money(Number(r.total_cents))}</b></td>
+                  <td>{r.status === "voided" ? <span className="badge danger">Voided</span> : refunded[r.id] ? <span className="badge warn">Refunded {money(refunded[r.id]!)}</span> : <span className="badge ok">Paid</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {open && <SaleDialog r={open} onClose={() => setOpen(null)} onChanged={(msg) => { flash(msg); void load(); void openSale(open.id); }} />}
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </>
+  );
+}
+
+function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void; onChanged: (msg: string) => void }) {
+  const [mode, setMode] = useState<"view" | "void" | "refund">("view");
+  const [reason, setReason] = useState("");
+  const [qty, setQty] = useState<Record<string, string>>({});
+  const [restock, setRestock] = useState(true);
+  const [method, setMethod] = useState<PayMethod>(r.payments[0]?.method ?? "cash");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const till = getTill();
+  const left = (l: Receipt["lines"][number]) => Number(l.qty) - Number(l.refunded_qty);
+  const anyLeft = r.lines.some((l) => left(l) > 0);
+  const refundTotal = r.lines.reduce((s, l) => {
+    const n = Number((qty[l.id] ?? "").replace(",", "."));
+    return s + (n > 0 && n <= left(l) ? Math.round((Number(l.line_cents) * n) / Number(l.qty)) : 0);
+  }, 0);
+
+  async function doVoid() {
+    setBusy(true); setError("");
+    const { error: err } = await supabase.rpc("void_sale", { p_sale_id: r.id, p_reason: reason });
+    setBusy(false);
+    if (err) return setError(friendlyError(err));
+    setMode("view"); onChanged(`Sale ${r.sale_no} voided. Stock is back on the shelf.`);
+  }
+  async function doRefund() {
+    if (!till) return setError("Refunds are done on a till, so the cash drawer balances.");
+    const lines = r.lines.map((l) => ({ sale_line_id: l.id, qty: Number((qty[l.id] ?? "").replace(",", ".")), restock })).filter((l) => l.qty > 0);
+    setBusy(true); setError("");
+    const { error: err } = await supabase.rpc("refund_sale", { p_sale_id: r.id, p_till_id: till.tillId, p_lines: lines, p_method: method, p_reason: reason });
+    setBusy(false);
+    if (err) return setError(friendlyError(err));
+    setMode("view"); setQty({}); setReason(""); onChanged(`Refund of ${money(refundTotal)} recorded.`);
+  }
+
+  return (
+    <div className="modal" role="dialog" aria-modal aria-label={`Sale ${r.sale_no}`}>
+      <div className="modal-card sale-card">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <div><div className="eyebrow">Sale</div><h2 className="mono" style={{ marginTop: 6, fontSize: 20 }}>{r.sale_no}</h2></div>
+          <button className="btn ghost small" onClick={onClose}>Close</button>
+        </div>
+
+        {mode === "view" && (
+          <>
+            <div className="slip-preview"><ReceiptSlip r={r} /></div>
+            <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
+              <button className="btn" onClick={printReceipt}>Reprint</button>
+              {r.status === "completed" && anyLeft && <button className="btn" onClick={() => { setReason(""); setMode("refund"); }}>Refund items</button>}
+              {r.status === "completed" && r.refunds.length === 0 && <button className="btn danger" onClick={() => { setReason(""); setMode("void"); }}>Void sale</button>}
+            </div>
+          </>
+        )}
+
+        {mode === "void" && (
+          <>
+            <p>Voiding cancels the whole sale and puts all stock back. Use it for mistakes on the same day, before the till is cashed up.</p>
+            <div className="field"><label htmlFor="vr">Reason</label><input id="vr" className="input" autoFocus placeholder="e.g. Rang up the wrong product" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
+            {error && <div className="error" role="alert">{error}</div>}
+            <div className="row" style={{ justifyContent: "flex-end" }}>
+              <button className="btn" onClick={() => setMode("view")}>Back</button>
+              <button className="btn danger" disabled={busy || reason.trim().length < 3} onClick={() => void doVoid()}>{busy ? "Voiding…" : `Void ${money(Number(r.total_cents))}`}</button>
+            </div>
+          </>
+        )}
+
+        {mode === "refund" && (
+          <>
+            <p className="small muted">Enter how much is coming back for each item.</p>
+            <ul className="cart">
+              {r.lines.map((l) => (
+                <li key={l.id}>
+                  <div className="cart-top"><b>{l.name}</b><span className="small muted mono">Batch {l.batch_code}</span></div>
+                  <div className="cart-bottom">
+                    <span className="small muted">{left(l) > 0 ? `Can return ${l.sell_by === "gram" ? grams(left(l)) : left(l)}` : "Already returned"}</span>
+                    {left(l) > 0 && (
+                      <span className="row" style={{ gap: 6 }}>
+                        <input className="input mono" style={{ width: 96, minHeight: 40 }} inputMode="decimal" placeholder="0" value={qty[l.id] ?? ""} onChange={(e) => setQty((c) => ({ ...c, [l.id]: e.target.value }))} aria-label={`Return ${l.name}`} />
+                        <button className="btn small" onClick={() => setQty((c) => ({ ...c, [l.id]: String(left(l)) }))}>All</button>
+                      </span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <label className="check"><input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} /> Put items back in stock (untick if damaged or opened)</label>
+            <div className="segmented" role="radiogroup" aria-label="Refund to">
+              {(["cash", "card", "account"] as PayMethod[]).filter((m) => m !== "account" || r.member).map((m) => <button key={m} role="radio" aria-checked={method === m} onClick={() => setMethod(m)}>{METHOD_LABEL[m]}</button>)}
+            </div>
+            <div className="field"><label htmlFor="rr">Reason</label><input id="rr" className="input" placeholder="e.g. Member changed their mind" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
+            {error && <div className="error" role="alert">{error}</div>}
+            <div className="row" style={{ justifyContent: "flex-end" }}>
+              <button className="btn" onClick={() => setMode("view")}>Back</button>
+              <button className="btn ember" disabled={busy || refundTotal <= 0 || reason.trim().length < 3} onClick={() => void doRefund()}>{busy ? "Refunding…" : `Refund about ${money(refundTotal)}`}</button>
+            </div>
+          </>
+        )}
+      </div>
+      <PrintableReceipt r={r} copy />
+    </div>
+  );
+}
