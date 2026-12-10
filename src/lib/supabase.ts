@@ -10,7 +10,7 @@ export const SUPABASE_KEY = key ?? "";
 
 // The anon key is public by design. Every table is protected by row-level security in the database.
 export const supabase = createClient(url, key || "not-configured", {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "pkce" },
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "implicit" },
 });
 
 export type Role = "owner" | "manager" | "budtender" | "support";
