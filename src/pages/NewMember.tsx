@@ -136,7 +136,7 @@ export default function NewMember() {
               </select></div>
           )}
           {error && <div className="error" role="alert">{error}</div>}
-          <div className="row"><button className="btn primary">Next: privacy and signature</button><Link className="btn ghost" to="/members">Cancel</Link></div>
+          <div className="row"><button className="btn primary">Next: privacy and signature</button><Link className="btn ghost" style={{ marginLeft: "auto" }} to="/members">Cancel</Link></div>
         </form>
       )}
 

@@ -219,3 +219,4 @@ table.clickable tbody tr:hover, table.clickable tbody tr:focus-visible { backgro
 .tile.action { text-decoration: none; color: var(--ink); transition: border-color .15s, transform .15s; }
 .tile.action:hover { border-color: var(--turquoise); transform: translateY(-2px); }
 .action-title { font: 800 22px/1.2 var(--font-display); margin-top: 10px; letter-spacing: -.01em; }
+td.mono { white-space: nowrap; }
