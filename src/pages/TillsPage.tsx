@@ -23,6 +23,7 @@ export default function TillsPage() {
       supabase.from("tills").select("*").order("registered_at"),
       supabase.from("shops").select("*").is("archived_at", null).order("name"),
     ]);
+    if (t.error || s.error) setError(friendlyError(t.error ?? s.error));
     setTills((t.data ?? []) as Till[]);
     const list = (s.data ?? []) as Shop[];
     setShops(list);
@@ -74,6 +75,9 @@ export default function TillsPage() {
                   {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select></div>
               <div><button className="btn primary block" disabled={busy || !shopId}>Register this device as a till</button></div>
+            </div>
+            {shops.length === 0 && <p className="small muted">No shops found yet.{me?.role === "owner" ? " Add one under Shops first." : " Ask the owner to add your shop."}</p>}
+            <div style={{ display: "none" }}>
             </div>
           </form>
         )}

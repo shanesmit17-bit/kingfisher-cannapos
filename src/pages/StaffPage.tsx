@@ -24,6 +24,7 @@ export default function StaffPage() {
       supabase.from("shops").select("*").is("archived_at", null).order("name"),
       supabase.from("staff_rights").select("staff_id,right,revoked_at").is("revoked_at", null),
     ]);
+    if (s.error || sh.error) setError(friendlyError(s.error ?? sh.error));
     setStaff((s.data ?? []) as Staff[]);
     setShops((sh.data ?? []) as Shop[]);
     setRights((r.data ?? []) as Right[]);

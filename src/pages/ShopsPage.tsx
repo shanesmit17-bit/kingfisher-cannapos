@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { supabase, friendlyError, type Shop } from "../lib/supabase";
 
 export default function ShopsPage() {
@@ -6,11 +6,26 @@ export default function ShopsPage() {
   const [edit, setEdit] = useState<Record<string, Partial<Shop>>>({});
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
+  const [newShop, setNewShop] = useState({ name: "", code: "", address: "" });
 
   const load = useCallback(async () => {
-    const { data } = await supabase.from("shops").select("*").is("archived_at", null).order("name");
+    const { data, error: err } = await supabase.from("shops").select("*").is("archived_at", null).order("name");
+    if (err) setError(friendlyError(err));
     setShops((data ?? []) as Shop[]);
   }, []);
+
+  async function addShop(e: FormEvent) {
+    e.preventDefault();
+    setError(""); setMsg("");
+    const { data: org } = await supabase.rpc("my_org_id");
+    const { error: err } = await supabase.from("shops").insert({
+      organisation_id: org, name: newShop.name.trim(), code: newShop.code.toUpperCase(), address: newShop.address.trim() || null,
+    });
+    if (err) return setError(/duplicate|unique/i.test(err.message) ? "That shop code is already used. Pick another." : friendlyError(err));
+    setMsg(`${newShop.name} added. Register its till under Tills.`);
+    setNewShop({ name: "", code: "", address: "" });
+    await load();
+  }
   useEffect(() => { void load(); }, [load]);
 
   async function save(s: Shop) {
@@ -41,6 +56,15 @@ export default function ShopsPage() {
       </div>
       {error && <div className="error" role="alert">{error}</div>}
       {msg && <div className="notice" role="status">{msg}</div>}
+      <div className="card">
+        <h3>Add a shop</h3>
+        <form className="form-row" style={{ marginTop: 16 }} onSubmit={addShop}>
+          <div className="field"><label htmlFor="ns-n">Shop name</label><input id="ns-n" className="input" value={newShop.name} onChange={(e) => setNewShop({ ...newShop, name: e.target.value })} required minLength={2} /></div>
+          <div className="field"><label htmlFor="ns-c">Shop code (2–4 letters)</label><input id="ns-c" className="input mono" maxLength={4} value={newShop.code} onChange={(e) => setNewShop({ ...newShop, code: e.target.value.replace(/[^a-z]/gi, "").toUpperCase() })} required minLength={2} /></div>
+          <div className="field"><label htmlFor="ns-a">Address</label><input id="ns-a" className="input" value={newShop.address} onChange={(e) => setNewShop({ ...newShop, address: e.target.value })} /></div>
+          <div><button className="btn primary block">Add shop</button></div>
+        </form>
+      </div>
       {shops.map((s) => (
         <div key={s.id} className="card">
           <div className="row" style={{ justifyContent: "space-between" }}>
