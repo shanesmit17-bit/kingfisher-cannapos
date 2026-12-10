@@ -1,0 +1,25 @@
+/* KingFisher CannaPOS design tokens (brand v2.0, system typography v1.1). */
+:root {
+  --bg: #061418;
+  --surface-1: #0b1f24;
+  --surface-2: #12303a;
+  --surface-3: #173a45;
+  --line: #1e4650;
+  --ink: #f4fbfc;
+  --ink-muted: #9db8bf;
+  --turquoise: #1fd1e0;
+  --plume: #0a8fb8;
+  --ember: #ff8a2a;
+  --green: #5be33a;
+  --warning: #ffc247;
+  --danger: #ff5c5c;
+  --on-accent: #061418;
+  --glow: rgba(31, 209, 224, 0.32);
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 10px 30px rgba(0, 0, 0, 0.35);
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 20px;
+  --font-display: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+}

@@ -1,0 +1,23 @@
+# CodeRabbit review settings for KingFisher CannaPOS
+language: en-ZA
+reviews:
+  profile: assertive
+  request_changes_workflow: true
+  high_level_summary: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "supabase/migrations/**"
+      instructions: >-
+        Security-critical. Every table must have row-level security. Check that policies cannot leak data between
+        organisations or shops, that SECURITY DEFINER functions set search_path and check the caller, that secrets
+        (PIN and till hashes, ID numbers) are never readable by app users, and that the audit log stays append-only.
+    - path: "supabase/functions/**"
+      instructions: >-
+        Edge functions run with the service role. Verify every input, check the caller's role and two-step status
+        before acting, never return secrets, and keep error messages free of internal details.
+    - path: "src/**"
+      instructions: >-
+        No secrets in the frontend. No member ID data in logs, URLs or localStorage. Copy must follow the brand voice:
+        calm, clear, sentence case, no medical or compliance claims.

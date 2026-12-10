@@ -1,0 +1,97 @@
+// Member ID evidence: ID photo, selfie and signature.
+// The storage bucket is private and has no app-user policies: only this function (service key) reads or writes it.
+// Every request is checked with the caller's own session through database functions, which also log ID views.
+//   POST multipart { action: "upload", member_id, kind: id_photo|selfie|signature, file }
+//   POST json      { action: "view", member_id } → 60-second signed links
+import { createClient } from "npm:@supabase/supabase-js@2.87.0";
+import { json, preflight, PUBLISHABLE_KEY, SECRET_KEY } from "../_shared/http.ts";
+
+const url = Deno.env.get("SUPABASE_URL")!;
+const admin = createClient(url, SECRET_KEY(), { auth: { persistSession: false, autoRefreshToken: false } });
+const BUCKET = "member-ids";
+const MAX_BYTES = 5 * 1024 * 1024;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const KINDS = ["id_photo", "selfie", "signature"];
+
+async function ensureBucket() {
+  const { data } = await admin.storage.getBucket(BUCKET);
+  if (data) return;
+  await admin.storage.createBucket(BUCKET, {
+    public: false,
+    fileSizeLimit: MAX_BYTES,
+    allowedMimeTypes: ["image/jpeg", "image/png"],
+  });
+}
+
+// Check the first bytes really are a JPEG or PNG, whatever the browser claimed.
+function sniff(bytes: Uint8Array): "image/jpeg" | "image/png" | null {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  return null;
+}
+
+Deno.serve(async (req) => {
+  const early = preflight(req);
+  if (early) return early;
+  if (req.method !== "POST") return json(req, { error: "Method not allowed" }, 405);
+
+  const caller = createClient(url, PUBLISHABLE_KEY(), {
+    global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: me } = await caller.rpc("current_staff").single<{ id: string | null }>();
+  const { data: sessionOk } = await caller.rpc("session_ok");
+  if (!me?.id || !sessionOk) return json(req, { error: "Please sign in again" }, 401);
+
+  const type = req.headers.get("content-type") ?? "";
+
+  // ── Upload ──
+  if (type.startsWith("multipart/form-data")) {
+    const form = await req.formData().catch(() => null);
+    const memberId = String(form?.get("member_id") ?? "");
+    const kind = String(form?.get("kind") ?? "");
+    const file = form?.get("file");
+    if (!UUID.test(memberId) || !KINDS.includes(kind) || !(file instanceof File)) {
+      return json(req, { error: "Bad upload" }, 400);
+    }
+    if (file.size === 0 || file.size > MAX_BYTES) return json(req, { error: "Photos must be under 5 MB" }, 400);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const mime = sniff(bytes);
+    const wanted = kind === "signature" ? "image/png" : "image/jpeg";
+    if (mime !== wanted) return json(req, { error: "That file is not a usable photo" }, 400);
+
+    const { data: path, error: targetErr } = await caller.rpc("member_file_target", { p_member_id: memberId, p_kind: kind });
+    if (targetErr || typeof path !== "string") return json(req, { error: targetErr?.message ?? "Not allowed" }, 403);
+
+    await ensureBucket();
+    const up = await admin.storage.from(BUCKET).upload(path, bytes, { contentType: mime, upsert: false });
+    if (up.error) return json(req, { error: "Could not save the photo. Try again." }, 500);
+
+    const { data: replaced, error: attachErr } = await admin.rpc("admin_attach_member_file", {
+      p_actor_staff_id: me.id, p_member_id: memberId, p_kind: kind, p_path: path,
+    });
+    if (attachErr) {
+      await admin.storage.from(BUCKET).remove([path]);
+      return json(req, { error: attachErr.message }, 400);
+    }
+    if (typeof replaced === "string" && replaced) await admin.storage.from(BUCKET).remove([replaced]);
+    return json(req, { ok: true });
+  }
+
+  // ── View ──
+  const body = await req.json().catch(() => ({})) as Record<string, unknown>;
+  if (body.action === "view" && UUID.test(String(body.member_id ?? ""))) {
+    const { data: paths, error } = await caller.rpc("member_files_for_view", { p_member_id: body.member_id });
+    if (error || !paths) return json(req, { error: error?.message ?? "Not allowed" }, 403);
+    const out: Record<string, string | null> = {};
+    for (const kind of KINDS) {
+      const p = (paths as Record<string, string | null>)[kind];
+      if (!p) { out[kind] = null; continue; }
+      const { data } = await admin.storage.from(BUCKET).createSignedUrl(p, 60);
+      out[kind] = data?.signedUrl ?? null;
+    }
+    return json(req, { files: out, expires_in: 60 });
+  }
+
+  return json(req, { error: "Bad request" }, 400);
+});
