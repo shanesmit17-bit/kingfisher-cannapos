@@ -20,5 +20,5 @@ jobs:
       - uses: supabase/setup-cli@v1
         with: { version: latest }
       - run: supabase link --project-ref "$PROJECT_REF"
-      - run: supabase db push --remote --password "$SUPABASE_DB_PASSWORD"
-      - run: supabase functions deploy --project-ref "$PROJECT_REF"
+      - run: supabase db push --remote --yes --password "$SUPABASE_DB_PASSWORD"
+      - run: supabase functions deploy --yes --project-ref "$PROJECT_REF"
