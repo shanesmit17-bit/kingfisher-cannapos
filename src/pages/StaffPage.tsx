@@ -8,6 +8,7 @@ interface Right { staff_id: string; right: string; revoked_at: string | null }
 export default function StaffPage() {
   const { state } = useAuth();
   const me = state.status === "ready" ? state.staff : null;
+  const token = state.status === "ready" ? state.session.access_token : "";
   const isOwner = me?.role === "owner";
   const [staff, setStaff] = useState<Staff[]>([]);
   const [shops, setShops] = useState<Shop[]>([]);
@@ -31,7 +32,8 @@ export default function StaffPage() {
     setForm((f) => ({ ...f, shop_id: f.shop_id || me?.shop_id || (sh.data?.[0] as Shop | undefined)?.id || "" }));
   }, [me?.shop_id]);
 
-  useEffect(() => { void load(); }, [load]);
+  // Reload whenever the sign-in token changes (e.g. right after a page refresh finishes restoring the session).
+  useEffect(() => { if (token) void load(); }, [load, token]);
 
   function flash(msg: string) { setToast(msg); setTimeout(() => setToast(""), 3500); }
 

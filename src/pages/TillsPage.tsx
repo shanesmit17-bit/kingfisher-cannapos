@@ -10,6 +10,7 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-ZA"
 export default function TillsPage() {
   const { state } = useAuth();
   const me = state.status === "ready" ? state.staff : null;
+  const token = state.status === "ready" ? state.session.access_token : "";
   const [tills, setTills] = useState<Till[]>([]);
   const [shops, setShops] = useState<Shop[]>([]);
   const [name, setName] = useState("Till 01");
@@ -30,7 +31,8 @@ export default function TillsPage() {
     setShopId((cur) => cur || me?.shop_id || list[0]?.id || "");
   }, [me?.shop_id]);
 
-  useEffect(() => { void load(); }, [load]);
+  // Reload whenever the sign-in token changes (e.g. right after a page refresh finishes restoring the session).
+  useEffect(() => { if (token) void load(); }, [load, token]);
 
   async function register(e: FormEvent) {
     e.preventDefault();
