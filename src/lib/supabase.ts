@@ -1,12 +1,15 @@
 import { createClient } from "@supabase/supabase-js";
 
-const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+// The project URL is public; the build variable can override it (e.g. for a test project).
+const url = (import.meta.env.VITE_SUPABASE_URL as string | undefined) || "https://otshboeqfefccrodshwq.supabase.co";
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 
 export const isConfigured = Boolean(url && key);
+export const SUPABASE_URL = url;
+export const SUPABASE_KEY = key ?? "";
 
 // The anon key is public by design. Every table is protected by row-level security in the database.
-export const supabase = createClient(url ?? "https://not-configured.supabase.co", key ?? "not-configured", {
+export const supabase = createClient(url, key || "not-configured", {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "pkce" },
 });
 

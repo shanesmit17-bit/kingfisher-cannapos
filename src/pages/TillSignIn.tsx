@@ -7,7 +7,9 @@ import { getTill } from "../lib/device";
 import { supabase, friendlyError } from "../lib/supabase";
 import { useClock } from "../lib/useOnline";
 
-const FN_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/pin-login`;
+import { SUPABASE_KEY, SUPABASE_URL } from "../lib/supabase";
+
+const FN_URL = `${SUPABASE_URL}/functions/v1/pin-login`;
 
 export default function TillSignIn() {
   const till = getTill();
@@ -25,7 +27,7 @@ export default function TillSignIn() {
     try {
       const res = await fetch(FN_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/json", apikey: import.meta.env.VITE_SUPABASE_ANON_KEY as string },
+        headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY },
         body: JSON.stringify({ staff_code: code, pin, till_id: till.tillId, till_secret: till.tillSecret }),
       });
       const body = (await res.json().catch(() => ({}))) as { token_hash?: string; error?: string };

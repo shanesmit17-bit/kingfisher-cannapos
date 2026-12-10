@@ -16,7 +16,7 @@ export function NotConfigured() {
   return (
     <CenterCard>
       <h2>Almost there</h2>
-      <p className="muted">This copy of CannaPOS isn't connected to its database yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in the Cloudflare Pages settings, then redeploy.</p>
+      <p className="muted">This copy of CannaPOS isn't connected to its database yet. In Cloudflare, open the kingfisher-cannapos Worker, then Settings → Build → Variables and secrets, add VITE_SUPABASE_ANON_KEY (the Supabase publishable key), and retry the build.</p>
     </CenterCard>
   );
 }
