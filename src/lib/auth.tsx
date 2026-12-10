@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
+import { getTill } from "./device";
 import { supabase, type Staff } from "./supabase";
 
 export type AuthState =
@@ -56,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [resolve]);
 
   const signOut = useCallback(async () => {
+    try { await supabase.rpc("staff_signed_out"); } catch { /* offline: drops off after 3 minutes anyway */ }
     await supabase.auth.signOut({ scope: "local" });
     setState({ status: "signed-out" });
   }, []);
@@ -87,6 +89,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       events.forEach((e) => window.removeEventListener(e, mark));
     };
   }, [ready, role, signOut]);
+
+  // "Still here" signal for the owner's and manager's live staff view.
+  useEffect(() => {
+    if (!ready) return;
+    const beat = () => { void supabase.rpc("staff_heartbeat", { p_till_id: getTill()?.tillId ?? null }); };
+    beat();
+    const t = window.setInterval(beat, 60_000);
+    const onVisible = () => { if (document.visibilityState === "visible") beat(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", onVisible); };
+  }, [ready]);
 
   const api = useMemo(() => ({ state, refresh, signOut }), [state, refresh, signOut]);
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;

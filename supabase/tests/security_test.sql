@@ -122,4 +122,20 @@ select pg_temp.check(pg_temp.fails('select public.find_members($$lebo$$)'), 'str
 reset role;
 select pg_temp.check((select count(*) from audit_log where action in ('member.id_number_viewed', 'member.id_files_viewed')) = 2, 'every ID view is logged');
 
+
+-- ───────────── Presence ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select public.staff_heartbeat(current_setting('t.till')::uuid);
+select pg_temp.check((select count(*) from staff_presence) = 0, 'budtender cannot see presence');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check((select count(*) from staff_presence where signed_out_at is null and till_id is not null) = 1, 'manager sees budtender signed in on till');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select public.staff_signed_out();
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check((select count(*) from staff_presence where signed_out_at is not null) = 1, 'sign-out recorded');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check((select count(*) from staff_presence) = 0, 'stranger sees no presence');
+reset role;
+
 select 'ALL SECURITY TESTS PASSED' as result;

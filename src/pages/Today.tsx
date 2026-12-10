@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { supabase } from "../lib/supabase";
+import { supabase, type Staff } from "../lib/supabase";
+import { describe, loadPresence, type Presence } from "../lib/presence";
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -11,8 +12,19 @@ function greeting(): string {
 export default function Today() {
   const { state } = useAuth();
   const [counts, setCounts] = useState<{ staff: number; tills: number; events: number } | null>(null);
+  const isLead = state.status === "ready" && state.staff.role !== "budtender";
   const [members, setMembers] = useState<{ active: number; pending: number } | null>(null);
   const token = state.status === "ready" ? state.session.access_token : "";
+  const [team, setTeam] = useState<{ staff: Staff[]; presence: Presence[]; tills: { id: string; name: string }[] } | null>(null);
+
+  useEffect(() => {
+    if (!isLead || !token) return;
+    const pull = () => void Promise.all([supabase.from("staff").select("*").eq("active", true).neq("role", "owner").order("full_name"), loadPresence()])
+      .then(([s, p]) => setTeam({ staff: (s.data ?? []) as Staff[], presence: p.presence, tills: p.tills }));
+    pull();
+    const t = window.setInterval(pull, 30_000);
+    return () => window.clearInterval(t);
+  }, [isLead, token]);
 
   useEffect(() => {
     if (!token) return;
@@ -21,7 +33,6 @@ export default function Today() {
       supabase.from("members").select("id", { count: "exact", head: true }).eq("status", "pending"),
     ]).then(([a, p]) => setMembers({ active: a.count ?? 0, pending: p.count ?? 0 }));
   }, [token]);
-  const isLead = state.status === "ready" && state.staff.role !== "budtender";
 
   useEffect(() => {
     if (!isLead || !token) return;
@@ -56,6 +67,31 @@ export default function Today() {
           <div className="card tile"><div className="small muted">Logged actions, last 24 h</div><div className="figure">{counts?.events ?? "–"}</div></div>
         </div>
       )}
+      {isLead && team && (() => {
+        const tillName = (id: string | null) => (id ? team.tills.find((t) => t.id === id)?.name ?? null : null);
+        const rows = team.staff.filter((s) => s.id !== state.staff.id).map((s) => ({ s, v: describe(team.presence.find((p) => p.staff_id === s.id), tillName) }))
+          .sort((a, b) => Number(b.v.online) - Number(a.v.online));
+        const on = rows.filter((r) => r.v.online).length;
+        return (
+          <div className="card">
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <h3>On shift now</h3>
+              <Link to="/staff" className="small">All staff →</Link>
+            </div>
+            <p className="small muted" style={{ marginTop: 4 }}>{on === 0 ? "Nobody else is signed in right now." : `${on} of ${rows.length} signed in. Updates every 30 seconds.`}</p>
+            <ul className="shift">
+              {rows.map(({ s, v }) => (
+                <li key={s.id} className={v.online ? "" : "off"}>
+                  <span className="avatar">{s.full_name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</span>
+                  <div><b>{s.full_name}</b><div className="small muted">{s.role === "manager" ? "Manager" : "Budtender"} · {v.detail || v.label}</div></div>
+                  <span className={`badge ${v.online ? "ok" : "off"}`}><span className={`dot ${v.online ? "on" : "idle"}`} />{v.label}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })()}
+
       <div className="card">
         <h3>Your access</h3>
         <ul className="muted" style={{ margin: "10px 0 0", paddingLeft: 18, display: "grid", gap: 6 }}>

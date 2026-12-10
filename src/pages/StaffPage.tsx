@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "../lib/auth";
 import { staffAdmin } from "../lib/api";
 import { supabase, friendlyError, type Shop, type Staff } from "../lib/supabase";
+import { describe, loadPresence, type Presence } from "../lib/presence";
 
 interface Right { staff_id: string; right: string; revoked_at: string | null }
 
@@ -13,6 +14,8 @@ export default function StaffPage() {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [shops, setShops] = useState<Shop[]>([]);
   const [rights, setRights] = useState<Right[]>([]);
+  const [presence, setPresence] = useState<Presence[]>([]);
+  const [tills, setTills] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [adding, setAdding] = useState(false);
@@ -34,6 +37,17 @@ export default function StaffPage() {
 
   // Reload whenever the sign-in token changes (e.g. right after a page refresh finishes restoring the session).
   useEffect(() => { if (token) void load(); }, [load, token]);
+
+  // Live "who's signed in", refreshed every 30 seconds.
+  useEffect(() => {
+    if (!token) return;
+    const pull = () => void loadPresence().then((r) => { setPresence(r.presence); setTills(r.tills); });
+    pull();
+    const t = window.setInterval(pull, 30_000);
+    return () => window.clearInterval(t);
+  }, [token]);
+  const tillName = (id: string | null) => (id ? tills.find((t) => t.id === id)?.name ?? null : null);
+  const onlineCount = staff.filter((s) => s.id !== me?.id && describe(presence.find((p) => p.staff_id === s.id), tillName).online).length;
 
   function flash(msg: string) { setToast(msg); setTimeout(() => setToast(""), 3500); }
 
@@ -117,12 +131,20 @@ export default function StaffPage() {
       )}
 
       <div className="card table-wrap">
+        <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+          <h3>Your team</h3>
+          <span className="pill"><span className={`dot ${onlineCount ? "on" : "idle"}`} />{onlineCount} signed in now</span>
+        </div>
         <table>
-          <thead><tr><th>Name</th><th>Staff ID</th><th>Role</th><th>Shop</th>{isOwner && <th>Can approve members</th>}<th>Status</th><th /></tr></thead>
+          <thead><tr><th>Name</th><th>Right now</th><th>Staff ID</th><th>Role</th><th>Shop</th>{isOwner && <th>Can approve members</th>}<th>Account</th><th /></tr></thead>
           <tbody>
             {staff.map((s) => (
               <tr key={s.id}>
                 <td style={{ fontWeight: 600 }}>{s.full_name}{s.email && <div className="small muted">{s.email}</div>}</td>
+                <td>{(() => {
+                  const v = s.id === me?.id ? { online: true, label: "You", detail: "signed in now" } : describe(presence.find((p) => p.staff_id === s.id), tillName);
+                  return <div className="presence"><span className={`dot ${v.online ? "on" : "idle"}`} /><div><b>{v.label}</b>{v.detail && <div className="small muted">{v.detail}</div>}</div></div>;
+                })()}</td>
                 <td className="mono">{s.staff_code}</td>
                 <td><span className={`badge ${s.role}`}>{s.role[0]!.toUpperCase() + s.role.slice(1)}</span></td>
                 <td className="muted">{shopName(s.shop_id)}</td>
