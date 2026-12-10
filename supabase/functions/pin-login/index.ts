@@ -2,9 +2,9 @@
 // 1. The database checks the till secret, staff ID and PIN (with lockout after 5 wrong tries).
 // 2. On success we mint a one-time sign-in token that the till exchanges for a normal session.
 import { createClient } from "npm:@supabase/supabase-js@2.87.0";
-import { json, preflight } from "../_shared/http.ts";
+import { json, preflight, SECRET_KEY } from "../_shared/http.ts";
 
-const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, SECRET_KEY(), {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 

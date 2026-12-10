@@ -1,10 +1,10 @@
 // Staff management for owners and managers (two-step verified sessions only).
 // Actions: create (manager or budtender), set_active, reset_pin.
 import { createClient } from "npm:@supabase/supabase-js@2.87.0";
-import { json, preflight } from "../_shared/http.ts";
+import { json, preflight, PUBLISHABLE_KEY, SECRET_KEY } from "../_shared/http.ts";
 
 const url = Deno.env.get("SUPABASE_URL")!;
-const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+const admin = createClient(url, SECRET_KEY(), {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 const STAFF_EMAIL_DOMAIN = Deno.env.get("STAFF_EMAIL_DOMAIN") ?? "staff.kingfisherpos.co.za";
@@ -22,7 +22,7 @@ Deno.serve(async (req) => {
 
   // Identify the caller with their own token, so RLS and the aal check apply.
   const authHeader = req.headers.get("Authorization") ?? "";
-  const caller = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, {
+  const caller = createClient(url, PUBLISHABLE_KEY(), {
     global: { headers: { Authorization: authHeader } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
