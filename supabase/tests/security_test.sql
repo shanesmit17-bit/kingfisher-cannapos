@@ -216,6 +216,64 @@ select pg_temp.check((select count(*) from products) = 0, 'budtender on a remove
 reset role;
 
 
+-- ───────────── Stage 4: checkout ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select set_config('t.till2', till_id::text, false), set_config('t.secret2', till_secret, false) from public.register_till(current_setting('t.shop')::uuid, 'Till 02');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select set_config('t.b2', (public.receive_stock(current_setting('t.shop')::uuid, current_setting('t.p1')::uuid, current_setting('t.sup')::uuid, 'dp-002', 3, 4500, current_date + 30, null)).id::text, false);
+reset role;
+set role service_role;
+select pg_temp.check((select ok from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till2')::uuid, current_setting('t.secret2'))), 'budtender signs in on new till');
+reset role;
+
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 12000))))$$, current_setting('t.till2'), current_setting('t.p1')), '%member first%'), 'flower needs a member');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 4)), 'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 100))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p1')), '%must add up%'), 'payments must match total');
+select pg_temp.check(pg_temp.fails(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 12000))))$$, current_setting('t.till'), current_setting('t.m1'), current_setting('t.p1'))), 'budtender cannot sell on another till');
+select set_config('t.s1', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', '11111111-1111-1111-1111-111111111111', 'member_id', current_setting('t.m1'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p1'), 'qty', 4)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 48000, 'tendered_cents', 50000))))).id::text, false);
+select pg_temp.check((select change_cents from sales where id = current_setting('t.s1')::uuid) = 2000, 'cash change worked out');
+select pg_temp.check((select vat_cents from sales where id = current_setting('t.s1')::uuid) = 6261, 'VAT included in price');
+select pg_temp.check((select string_agg(qty::text, ',' order by qty desc) from sale_lines where sale_id = current_setting('t.s1')::uuid) = '3.000,1.000', 'oldest-expiry batch used first');
+select pg_temp.check((public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', '11111111-1111-1111-1111-111111111111', 'member_id', current_setting('t.m1'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p1'), 'qty', 4)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 48000))))).id = current_setting('t.s1')::uuid, 'same sale sent twice is recorded once');
+select pg_temp.check((select count(*) from sales) = 1, 'only one sale stored');
+select pg_temp.check((public.member_allowance(current_setting('t.m1')::uuid) ->> 'daily_left_g')::numeric = 1, 'allowance shows 1 g left today');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 2)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 24000))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p1')), '%daily limit: 1%'), 'daily limit enforced');
+select set_config('t.s2', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 2)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2000), jsonb_build_object('method', 'cash', 'amount_cents', 3000))))).id::text, false);
+select pg_temp.check((select count(*) from sale_payments where sale_id = current_setting('t.s2')::uuid) = 2, 'split payment, no member for accessories');
+select pg_temp.check(jsonb_array_length(public.sale_receipt(current_setting('t.s1')::uuid) -> 'lines') = 2, 'receipt has lines with batches');
+-- Voids and refunds: any signed-in staff, with a reason, no manager PIN.
+select pg_temp.check(pg_temp.fails(format($$select public.void_sale(%L, '')$$, current_setting('t.s2'))), 'void needs a reason');
+select pg_temp.check((public.void_sale(current_setting('t.s2')::uuid, 'Rang up wrong item')).status = 'voided', 'budtender voids a sale');
+select pg_temp.check((select on_hand from public.find_products(current_setting('t.shop')::uuid, 'papers', null)) = 50, 'void puts stock back');
+select pg_temp.check((public.refund_sale(current_setting('t.s1')::uuid, current_setting('t.till2')::uuid,
+  jsonb_build_array(jsonb_build_object('sale_line_id', (select id from sale_lines where sale_id = current_setting('t.s1')::uuid and qty = 1), 'qty', 1, 'restock', true)),
+  'cash', 'Member changed mind')).amount_cents = 12000, 'budtender refunds part of a sale');
+select pg_temp.check(pg_temp.fails_with(format($$select public.refund_sale(%L, %L, jsonb_build_array(jsonb_build_object('sale_line_id', %L, 'qty', 1)), 'cash', 'again')$$,
+  current_setting('t.s1'), current_setting('t.till2'), (select id from sale_lines where sale_id = current_setting('t.s1')::uuid and qty = 1)), '%can still be returned%'), 'cannot refund more than sold');
+select pg_temp.check((public.member_allowance(current_setting('t.m1')::uuid) ->> 'today_g')::numeric = 3, 'refund gives grams back to the allowance');
+select pg_temp.check(pg_temp.fails_with(format($$select public.void_sale(%L, 'try void')$$, current_setting('t.s1')), '%refunded already%'), 'no void after a partial refund');
+select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'cash_cents')::bigint = 48000, 'till summary counts cash of completed sales');
+select pg_temp.check((public.cash_up_till(current_setting('t.till2')::uuid, 0, 36000, null)).variance_cents = 0, 'cash-up balances (cash less cash refunds)');
+select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'sales_count')::int = 0, 'new period starts after cash-up');
+select pg_temp.check(pg_temp.fails(format($$select public.sales_report(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'budtender cannot see reports');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check((public.sales_report(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day') -> 'by_staff') -> 0 ->> 'staff_name' = 'Thandi', 'report per budtender');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check((select count(*) from sales) + (select count(*) from refunds) + (select count(*) from cash_ups) = 0, 'stranger sees no sales');
+reset role;
+select pg_temp.check(pg_temp.fails('delete from sales'), 'sales cannot be deleted');
+select pg_temp.check(pg_temp.fails('update sales set total_cents = 1'), 'sale totals cannot be changed later');
+select pg_temp.check(pg_temp.fails('update refunds set amount_cents = 1'), 'refunds cannot be edited');
+
+
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');
