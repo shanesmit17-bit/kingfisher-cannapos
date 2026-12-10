@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { SHOP_TZ, addDaysYmd, shopDayStart, shopYmd } from "../lib/checkout";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, qty, useShopChoice, type SellBy } from "../lib/products";
@@ -12,13 +13,14 @@ interface Report {
 type Range = "today" | "yesterday" | "week" | "month";
 const RANGE_LABEL: Record<Range, string> = { today: "Today", yesterday: "Yesterday", week: "Last 7 days", month: "This month" };
 
-function bounds(r: Range): [Date, Date] {
-  const start = new Date(); start.setHours(0, 0, 0, 0);
-  const day = 864e5;
-  if (r === "today") return [start, new Date(start.getTime() + day)];
-  if (r === "yesterday") return [new Date(start.getTime() - day), start];
-  if (r === "week") return [new Date(start.getTime() - 6 * day), new Date(start.getTime() + day)];
-  return [new Date(start.getFullYear(), start.getMonth(), 1), new Date(start.getTime() + day)];
+// Period boundaries on the shop's own calendar (not the device's clock).
+function bounds(r: Range, tz: string): [Date, Date] {
+  const today = shopYmd(new Date(), tz);
+  const tomorrow = addDaysYmd(today, 1);
+  if (r === "today") return [shopDayStart(today, tz), shopDayStart(tomorrow, tz)];
+  if (r === "yesterday") return [shopDayStart(addDaysYmd(today, -1), tz), shopDayStart(today, tz)];
+  if (r === "week") return [shopDayStart(addDaysYmd(today, -6), tz), shopDayStart(tomorrow, tz)];
+  return [shopDayStart(`${today.slice(0, 8)}01`, tz), shopDayStart(tomorrow, tz)];
 }
 
 function Bars({ rows, label }: { rows: { key: string; name: string; sub: string; cents: number }[]; label: string }) {
@@ -42,14 +44,21 @@ export default function ReportsPage() {
   const [range, setRange] = useState<Range>("today");
   const [rep, setRep] = useState<Report | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const gen = useRef(0);
+  const tz = shops.find((s) => s.id === shopId)?.timezone ?? SHOP_TZ;
 
   const load = useCallback(async () => {
     if (!shopId) return;
-    const [from, to] = bounds(range);
+    const mine = ++gen.current; // a late answer for an earlier shop or period is thrown away
+    setLoading(true); setRep(null); setError("");
+    const [from, to] = bounds(range, tz);
     const { data, error: err } = await supabase.rpc("sales_report", { p_shop_id: shopId, p_from: from.toISOString(), p_to: to.toISOString() });
-    if (err) setError(friendlyError(err)); else setError("");
+    if (mine !== gen.current) return;
+    setLoading(false);
+    if (err) setError(friendlyError(err));
     setRep((data ?? null) as Report | null);
-  }, [shopId, range]);
+  }, [shopId, range, tz]);
   useEffect(() => { if (token) void load(); }, [load, token]);
 
   const net = rep ? Number(rep.sales_cents) - Number(rep.refunds_cents) : 0;
@@ -76,10 +85,11 @@ export default function ReportsPage() {
       </div>
       {error && <div className="error" role="alert">{error}</div>}
 
+      {loading && !rep && <div className="card empty">Loading the report…</div>}
       {rep && (
         <>
           <div className="grid tiles">
-            <div className="card tile"><div className="small muted">Takings after refunds</div><div className="figure">{money(net)}</div><div className="small muted">VAT included {money(Number(rep.vat_cents))}</div></div>
+            <div className="card tile"><div className="small muted">Takings after refunds</div><div className="figure">{money(net)}</div><div className="small muted">VAT on sales (before refunds) {money(Number(rep.vat_cents))}</div></div>
             <div className="card tile"><div className="small muted">Sales</div><div className="figure">{rep.sales_count}</div><div className="small muted">Average {money(avg)}</div></div>
             <div className="card tile"><div className="small muted">Flower sold</div><div className="figure">{qty(Number(rep.grams_sold), "gram")}</div></div>
             <div className="card tile"><div className="small muted">Members served</div><div className="figure">{rep.members_served}</div><div className="small muted">Refunds {money(Number(rep.refunds_cents))}</div></div>

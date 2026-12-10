@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
@@ -26,38 +26,48 @@ export default function CashUpPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<CashUp | null>(null);
+  const [historyError, setHistoryError] = useState("");
+  const gen = useRef(0);
 
   useEffect(() => {
     if (!token || !lead) return;
     void supabase.from("tills").select("id,name,shop_id").is("revoked_at", null).order("name").then(({ data }) => {
       const list = (data ?? []) as Till[];
       setTills(list);
-      setTillId((cur) => cur || list[0]?.id || "");
+      // Keep the saved till only while it is still active; otherwise move to the first active till.
+      setTillId((cur) => (list.some((t) => t.id === cur) ? cur : list[0]?.id ?? ""));
     });
   }, [token, lead]);
 
   const load = useCallback(async () => {
     if (!tillId) return;
+    const mine = ++gen.current;
     const [s, h, st] = await Promise.all([
       supabase.rpc("till_summary", { p_till_id: tillId }),
       supabase.from("cash_ups").select("*").eq("till_id", tillId).order("period_end", { ascending: false }).limit(10),
       supabase.from("staff").select("id,full_name"),
     ]);
-    if (s.error) setError(friendlyError(s.error));
+    if (mine !== gen.current) return; // an answer for a till that is no longer selected
+    setError(s.error ? friendlyError(s.error) : "");
     setSum((s.data ?? null) as Summary | null);
+    setHistoryError(h.error ? friendlyError(h.error) : "");
     setHistory((h.data ?? []) as CashUp[]);
     setNames(Object.fromEntries(((st.data ?? []) as { id: string; full_name: string }[]).map((x) => [x.id, x.full_name])));
   }, [tillId]);
   useEffect(() => { if (token) void load(); }, [load, token]);
 
-  const floatC = float ? toCents(float) : 0;
-  const countedC = counted ? toCents(counted) : NaN;
-  const expected = sum ? floatC + Number(sum.cash_cents) - Number(sum.cash_refunds_cents) : 0;
-  const variance = Number.isFinite(countedC) ? countedC - expected : null;
+  const floatC = float.trim() ? toCents(float) : 0;   // a blank float means none
+  const countedC = counted.trim() ? toCents(counted) : NaN;
+  const floatOk = Number.isFinite(floatC) && floatC >= 0;
+  const countedOk = Number.isFinite(countedC) && countedC >= 0;
+  const sumOk = !!sum && sum.till_id === tillId;      // the figures on screen belong to the selected till
+  const expected = sumOk && floatOk ? floatC + Number(sum!.cash_cents) - Number(sum!.cash_refunds_cents) : 0;
+  const variance = sumOk && floatOk && countedOk ? countedC - expected : null;
 
   async function submit() {
+    if (variance === null || !sumOk) return;
     setBusy(true); setError("");
-    const { data, error: err } = await supabase.rpc("cash_up_till", { p_till_id: tillId, p_float_cents: floatC, p_counted_cash_cents: countedC, p_notes: notes });
+    const { data, error: err } = await supabase.rpc("cash_up_till", { p_till_id: sum!.till_id, p_float_cents: floatC, p_counted_cash_cents: countedC, p_notes: notes });
     setBusy(false);
     if (err) return setError(friendlyError(err));
     setResult(data as CashUp); setFloat(""); setCounted(""); setNotes("");
@@ -77,14 +87,14 @@ export default function CashUpPage() {
           <p className="muted" style={{ marginTop: 6 }}>End of shift: count the drawer, and CannaPOS tells you if it balances.</p>
         </div>
         {lead && tills.length > 1 && (
-          <select className="input" style={{ width: "auto", minHeight: 44 }} value={tillId} onChange={(e) => { setTillId(e.target.value); setResult(null); }} aria-label="Till">
+          <select className="input" style={{ width: "auto", minHeight: 44 }} value={tillId} onChange={(e) => { setTillId(e.target.value); setResult(null); setSum(null); setFloat(""); setCounted(""); setNotes(""); }} aria-label="Till">
             {tills.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         )}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
 
-      {sum && (
+      {sumOk && sum && (
         <>
           <div className="grid tiles">
             <div className="card tile"><div className="small muted">Sales since {fmtTime(sum.since, true)}</div><div className="figure">{money(Number(sum.sales_cents))}</div><div className="small muted">{sum.sales_count} sales · {sum.voids_count} voided</div></div>
@@ -99,6 +109,8 @@ export default function CashUpPage() {
               <div className="field"><label htmlFor="fl">Float at start (R)</label><input id="fl" className="input mono" inputMode="decimal" placeholder="0.00" value={float} onChange={(e) => setFloat(e.target.value)} /></div>
               <div className="field"><label htmlFor="ct">Cash counted now (R)</label><input id="ct" className="input mono" inputMode="decimal" placeholder="0.00" value={counted} onChange={(e) => setCounted(e.target.value)} /></div>
             </div>
+            {!floatOk && <div className="error small">The float must be an amount like 500.00.</div>}
+            {counted.trim() !== "" && !countedOk && <div className="error small">The cash counted must be an amount like 1250.00.</div>}
             <div className="pay-change"><span>Expected in drawer</span><span className="mono">{money(expected)}</span></div>
             {variance !== null && (
               <div className={`pay-change ${variance === 0 ? "" : "short"}`}><span>{variance === 0 ? "Balances exactly" : variance > 0 ? "Over by" : "Short by"}</span><span className="mono">{money(Math.abs(variance))}</span></div>
@@ -116,7 +128,7 @@ export default function CashUpPage() {
 
       <div className="card table-wrap">
         <h3 style={{ marginBottom: 8 }}>Earlier cash-ups</h3>
-        {history.length === 0 ? <div className="empty">None yet. {lead && <Link to="/reports">See sales reports</Link>}</div> : (
+        {historyError ? <div className="error" role="alert">Earlier cash-ups couldn't load: {historyError} <button className="linkbtn" onClick={() => void load()}>Try again</button></div> : history.length === 0 ? <div className="empty">None yet. {lead && <Link to="/reports">See sales reports</Link>}</div> : (
           <table>
             <thead><tr><th>Closed</th><th>By</th><th>Sales</th><th>Expected cash</th><th>Counted</th><th>Difference</th></tr></thead>
             <tbody>

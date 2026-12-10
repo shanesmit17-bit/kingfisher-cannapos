@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, useShopChoice } from "../lib/products";
-import { METHOD_LABEL, fmtTime, grams, type PayMethod, type Receipt } from "../lib/checkout";
+import { METHOD_LABEL, SHOP_TZ, addDaysYmd, fmtTime, grams, isYmd, shopDayStart, shopYmd, type PayMethod, type Receipt } from "../lib/checkout";
 import { PrintableReceipt, ReceiptSlip, printReceipt } from "../components/Receipt";
 
 interface SaleRow { id: string; sale_no: string; created_at: string; total_cents: number; status: "completed" | "voided"; staff_id: string; member_id: string | null; till_id: string }
@@ -12,7 +12,10 @@ export default function SalesPage() {
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";
   const { shops, shopId, setShopId, canSwitch } = useShopChoice();
-  const [day, setDay] = useState(() => new Date().toLocaleDateString("en-CA"));
+  const tz = shops.find((s) => s.id === shopId)?.timezone ?? SHOP_TZ;
+  const [day, setDay] = useState(() => shopYmd());
+  const [loading, setLoading] = useState(false);
+  const gen = useRef(0);
   const [rows, setRows] = useState<SaleRow[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [refunded, setRefunded] = useState<Record<string, number>>({});
@@ -22,21 +25,35 @@ export default function SalesPage() {
   const [toast, setToast] = useState("");
 
   const load = useCallback(async () => {
-    if (!shopId) return;
-    const from = new Date(`${day}T00:00:00`), to = new Date(from.getTime() + 864e5);
-    const [s, st, r] = await Promise.all([
-      supabase.from("sales").select("id,sale_no,created_at,total_cents,status,staff_id,member_id,till_id").eq("shop_id", shopId)
-        .gte("created_at", from.toISOString()).lt("created_at", to.toISOString()).order("created_at", { ascending: false }).limit(500),
+    const mine = ++gen.current; // answers for an earlier shop or day are thrown away
+    setOpen(null);
+    if (!shopId || !isYmd(day)) { setRows([]); setRefunded({}); return; }
+    setLoading(true);
+    const from = shopDayStart(day, tz).toISOString(), to = shopDayStart(addDaysYmd(day, 1), tz).toISOString();
+    // Every sale of the day, a page at a time, so nothing is cut off on a busy day.
+    const all: SaleRow[] = [];
+    let err: unknown = null;
+    for (let page = 0; page < 50; page++) {
+      const r = await supabase.from("sales").select("id,sale_no,created_at,total_cents,status,staff_id,member_id,till_id").eq("shop_id", shopId)
+        .gte("created_at", from).lt("created_at", to).order("created_at", { ascending: false }).range(page * 1000, page * 1000 + 999);
+      if (r.error) { err = r.error; break; }
+      all.push(...((r.data ?? []) as SaleRow[]));
+      if ((r.data ?? []).length < 1000) break;
+    }
+    const [st, r] = await Promise.all([
       supabase.from("staff").select("id,full_name"),
-      supabase.from("refunds").select("sale_id,amount_cents").eq("shop_id", shopId).gte("created_at", from.toISOString()),
+      // Refunds made on this day (for the day's takings), same window as the sales.
+      supabase.from("refunds").select("sale_id,amount_cents").eq("shop_id", shopId).gte("created_at", from).lt("created_at", to),
     ]);
-    if (s.error) setError(friendlyError(s.error));
-    setRows((s.data ?? []) as SaleRow[]);
+    if (mine !== gen.current) return;
+    setLoading(false);
+    setError(err || r.error ? friendlyError(err ?? r.error) : "");
+    setRows(all);
     setNames(Object.fromEntries(((st.data ?? []) as { id: string; full_name: string }[]).map((x) => [x.id, x.full_name])));
     const rf: Record<string, number> = {};
     for (const x of (r.data ?? []) as { sale_id: string; amount_cents: number }[]) rf[x.sale_id] = (rf[x.sale_id] ?? 0) + Number(x.amount_cents);
     setRefunded(rf);
-  }, [shopId, day]);
+  }, [shopId, day, tz]);
   useEffect(() => { if (token) void load(); }, [load, token]);
 
   const openSale = async (id: string) => {
@@ -65,13 +82,13 @@ export default function SalesPage() {
               {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           )}
-          <input className="input" type="date" style={{ width: "auto", minHeight: 44 }} value={day} max={new Date().toLocaleDateString("en-CA")} onChange={(e) => setDay(e.target.value)} aria-label="Day" />
+          <input className="input" type="date" style={{ width: "auto", minHeight: 44 }} value={day} max={shopYmd()} onChange={(e) => setDay(e.target.value)} aria-label="Day" />
         </div>
       </div>
 
       <div className="grid tiles">
         <div className="card tile"><div className="small muted">Sales</div><div className="figure">{done.length}</div></div>
-        <div className="card tile"><div className="small muted">Takings after refunds</div><div className="figure">{money(takings)}</div></div>
+        <div className="card tile"><div className="small muted">Takings less refunds made this day</div><div className="figure">{money(takings)}</div></div>
         <div className="card tile"><div className="small muted">Voided</div><div className="figure">{rows.length - done.length}</div></div>
       </div>
 
@@ -82,17 +99,17 @@ export default function SalesPage() {
       {error && <div className="error" role="alert">{error}</div>}
 
       <div className="card table-wrap">
-        {shown.length === 0 ? <div className="empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />No sales on this day yet.</div> : (
+        {!isYmd(day) ? <div className="empty">Choose a day.</div> : shown.length === 0 ? <div className="empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />{loading ? "Loading…" : "No sales on this day yet."}</div> : (
           <table className="clickable">
             <thead><tr><th>Time</th><th>Sale</th><th>Served by</th><th>Total</th><th>Status</th></tr></thead>
             <tbody>
               {shown.map((r) => (
-                <tr key={r.id} onClick={() => void openSale(r.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") void openSale(r.id); }}>
+                <tr key={r.id} style={loading ? { opacity: .5, pointerEvents: "none" } : undefined} onClick={() => void openSale(r.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") void openSale(r.id); }}>
                   <td className="mono muted">{fmtTime(r.created_at)}</td>
                   <td className="mono">{r.sale_no}</td>
                   <td>{names[r.staff_id] ?? "–"}</td>
                   <td className="mono"><b>{money(Number(r.total_cents))}</b></td>
-                  <td>{r.status === "voided" ? <span className="badge danger">Voided</span> : refunded[r.id] ? <span className="badge warn">Refunded {money(refunded[r.id]!)}</span> : <span className="badge ok">Paid</span>}</td>
+                  <td>{r.status === "voided" ? <span className="badge danger">Voided</span> : refunded[r.id] ? <span className="badge warn">Refund {money(refunded[r.id]!)}</span> : <span className="badge ok">Paid</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -115,7 +132,8 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const till = getTill();
-  const left = (l: Receipt["lines"][number]) => Number(l.qty) - Number(l.refunded_qty);
+  // What can still come back, worked out in whole milligrams so 0.4 − 0.1 is exactly 0.3.
+  const left = (l: Receipt["lines"][number]) => (Math.round(Number(l.qty) * 1000) - Math.round(Number(l.refunded_qty) * 1000)) / 1000;
   const anyLeft = r.lines.some((l) => left(l) > 0);
   const refundTotal = r.lines.reduce((s, l) => {
     const n = Number((qty[l.id] ?? "").replace(",", "."));

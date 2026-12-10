@@ -12,6 +12,7 @@ export interface CartLine {
   qty: number;
   onHand: number;
   limitGrams: number;     // grams per sold qty that count towards a member's limit (0 = none)
+  gone?: boolean;         // no longer for sale: must be removed before payment
 }
 
 export interface Payment { method: PayMethod; amount_cents: number; tendered_cents?: number }
@@ -69,4 +70,37 @@ export function cashSuggestions(total: number): number[] {
 
 export function fmtTime(iso: string, withDate = false, timeZone?: string) {
   return new Date(iso).toLocaleString("en-ZA", { ...(withDate ? { day: "numeric", month: "short", year: "numeric" } : {}), hour: "2-digit", minute: "2-digit", timeZone } as Intl.DateTimeFormatOptions);
+}
+
+// ── Shop calendar: day boundaries in the shop's own timezone, whatever the device's clock is set to ──
+export const SHOP_TZ = "Africa/Johannesburg";
+function tzOffsetMs(date: Date, tz: string): number {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(date).map((x) => [x.type, x.value]));
+  return Date.UTC(+p.year!, +p.month! - 1, +p.day!, +p.hour!, +p.minute!, +p.second!) - Math.floor(date.getTime() / 1000) * 1000;
+}
+/** The instant a shop-local day (YYYY-MM-DD) starts. */
+export function shopDayStart(ymd: string, tz = SHOP_TZ): Date {
+  const [y, m, d] = ymd.split("-").map(Number) as [number, number, number];
+  const guess = Date.UTC(y, m - 1, d);
+  let t = guess - tzOffsetMs(new Date(guess), tz);
+  const again = guess - tzOffsetMs(new Date(t), tz);
+  if (again !== t) t = again;
+  return new Date(t);
+}
+/** Today's (or a moment's) date in the shop's timezone, as YYYY-MM-DD. */
+export function shopYmd(date = new Date(), tz = SHOP_TZ): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+export function addDaysYmd(ymd: string, n: number): string {
+  const [y, m, d] = ymd.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+export const isYmd = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+
+/** A connection failure (the server may or may not have saved the request), as opposed to the server saying no. */
+export function isNetworkError(e: unknown): boolean {
+  const msg = typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
+  const code = typeof e === "object" && e && "code" in e ? String((e as { code: unknown }).code ?? "") : "";
+  return !code && /fetch|network|timeout|abort|load failed/i.test(msg);
 }

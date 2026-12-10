@@ -245,6 +245,7 @@ select pg_temp.check((public.create_sale(jsonb_build_object('till_id', current_s
   'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p1'), 'qty', 4)),
   'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 48000))))).id = current_setting('t.s1')::uuid, 'same sale sent twice is recorded once');
 select pg_temp.check((select count(*) from sales) = 1, 'only one sale stored');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L))$$, current_setting('t.till2'), current_setting('t.m1')), '%cart is empty%'), 'sale without lines rejected');
 select pg_temp.check((select sum(line_cents) from sale_lines where sale_id = current_setting('t.s1')::uuid) = 48000, 'line priced once across batches');
 select pg_temp.check((public.member_allowance(current_setting('t.m1')::uuid) ->> 'daily_left_g')::numeric = 1, 'allowance shows 1 g left today');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 2)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 24000))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p1')), '%daily limit: 1%'), 'daily limit enforced');
@@ -268,6 +269,9 @@ select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 
 select pg_temp.check((public.cash_up_till(current_setting('t.till2')::uuid, 0, 36000, null)).variance_cents = 0, 'cash-up balances (cash less cash refunds)');
 select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'sales_count')::int = 0, 'new period starts after cash-up');
 select pg_temp.check(pg_temp.fails(format($$select public.sales_report(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'budtender cannot see reports');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select set_config('t.till3', till_id::text, false) from public.register_till(current_setting('t.shop')::uuid, 'Till 03');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', '11111111-1111-1111-1111-111111111111', 'lines', '[]'::jsonb))$$, current_setting('t.till3')), '%already used%'), 'a sale reference cannot be replayed from another till');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select pg_temp.check((public.sales_report(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day') -> 'by_staff') -> 0 ->> 'staff_name' = 'Thandi', 'report per budtender');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');

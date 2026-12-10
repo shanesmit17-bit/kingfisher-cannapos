@@ -35,6 +35,7 @@ export interface Shop {
   code: string;
   address: string | null;
   vat_number: string | null;
+  timezone?: string;
 }
 
 export function friendlyError(e: unknown): string {

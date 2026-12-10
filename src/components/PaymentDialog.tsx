@@ -21,19 +21,22 @@ export default function PaymentDialog({ total, hasMember, busy, error, onPay, on
   const givenCents = given ? toCents(given) : total;
   const change = givenCents - total;
 
-  const splitCents = split.map((s) => (s.amount ? toCents(s.amount) : 0));
-  const splitPaid = splitCents.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
+  // Blank rows are unused; anything else must be a valid, positive amount. The balance and what is sent use the same rows.
+  const splitRows = split.map((s) => ({ method: s.method, blank: !s.amount.trim(), cents: s.amount.trim() ? toCents(s.amount) : 0 }));
+  const splitBad = splitRows.some((r) => !r.blank && (!Number.isFinite(r.cents) || r.cents <= 0));
+  const splitPaid = splitBad ? NaN : splitRows.reduce((a, r) => a + r.cents, 0);
   const splitLeft = total - splitPaid;
 
   const payments = useMemo<Payment[] | null>(() => {
     if (mode === "cash") return Number.isFinite(givenCents) && givenCents >= total ? [{ method: "cash", amount_cents: total, tendered_cents: givenCents }] : null;
     if (mode === "card") return [{ method: "card", amount_cents: total }];
     if (mode === "account") return hasMember ? [{ method: "account", amount_cents: total }] : null;
-    const rows = split.map((s, i) => ({ method: s.method, amount_cents: splitCents[i]! })).filter((p) => p.amount_cents > 0);
-    if (rows.some((p) => !Number.isFinite(p.amount_cents)) || splitLeft !== 0 || rows.length === 0) return null;
+    if (splitBad || splitLeft !== 0) return null;
+    const rows = splitRows.filter((r) => !r.blank).map((r) => ({ method: r.method, amount_cents: r.cents }));
+    if (rows.length === 0) return null;
     if (rows.some((p) => p.method === "account") && !hasMember) return null;
     return rows;
-  }, [mode, givenCents, total, hasMember, split, splitCents, splitLeft]);
+  }, [mode, givenCents, total, hasMember, splitRows, splitBad, splitLeft]);
 
   const fillRest = (i: number) => setSplit((cur) => {
     const others = cur.reduce((a, x, k) => a + (k === i || !x.amount || !Number.isFinite(toCents(x.amount)) ? 0 : toCents(x.amount)), 0);
@@ -86,7 +89,9 @@ export default function PaymentDialog({ total, hasMember, busy, error, onPay, on
               </div>
             ))}
             {split.length < 4 && <button className="linkbtn" onClick={() => setSplit((cur) => [...cur, { method: "cash", amount: "" }])}>+ Add another payment</button>}
-            <div className={`pay-change ${splitLeft !== 0 ? "short" : ""}`}><span>{splitLeft > 0 ? "Still to pay" : splitLeft < 0 ? "Too much by" : "All paid"}</span><span className="mono">{money(Math.abs(splitLeft))}</span></div>
+            {splitBad ? <div className="error small">Amounts must be numbers above zero. Leave a row empty if it isn't used.</div> : (
+              <div className={`pay-change ${splitLeft !== 0 ? "short" : ""}`}><span>{splitLeft > 0 ? "Still to pay" : splitLeft < 0 ? "Too much by" : "All paid"}</span><span className="mono">{money(Math.abs(splitLeft))}</span></div>
+            )}
             <p className="small muted">Cash in a split must be the exact amount. Give change before entering it.</p>
           </div>
         )}

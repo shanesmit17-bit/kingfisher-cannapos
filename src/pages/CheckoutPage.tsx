@@ -5,28 +5,41 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, per, qty as fmtQty, STRAIN_LABEL, type Category, type FoundProduct } from "../lib/products";
 import { fullName, STATUS_LABEL, type Member } from "../lib/members";
-import { cartTotals, grams, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt } from "../lib/checkout";
+import { cartTotals, grams, isNetworkError, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt } from "../lib/checkout";
 import CategoryIcon from "../components/CategoryIcon";
 import Scanner from "../components/Scanner";
 import PaymentDialog from "../components/PaymentDialog";
 import { PrintableReceipt, printReceipt } from "../components/Receipt";
 
 interface Extra { id: string; counts_to_limit: boolean; grams_per_unit: number | null; vat_rate: number }
-interface Saved { lines: CartLine[]; member: Member | null; ref: string }
+// The cart survives a page reload, but only for the same staff member on the same till.
+interface Saved { staffId: string; tillId: string; lines: CartLine[]; member: Member | null; ref: string }
+interface SaleDraft { ref: string; payload: Record<string, unknown> }
+interface Done { id: string; sale_no: string; total_cents: number; change_cents: number; receipt: Receipt | null; receiptError: string }
 const CART_KEY = "cannapos.cart";
 const WEIGHTS = [1, 2, 3.5, 5, 7, 14, 28];
 
-function loadSaved(): Saved | null {
-  try { const raw = sessionStorage.getItem(CART_KEY); return raw ? (JSON.parse(raw) as Saved) : null; } catch { return null; }
+function loadSaved(staffId: string, tillId: string): Saved | null {
+  try {
+    const raw = sessionStorage.getItem(CART_KEY);
+    const s = raw ? (JSON.parse(raw) as Saved) : null;
+    if (!s || s.staffId !== staffId || s.tillId !== tillId) { sessionStorage.removeItem(CART_KEY); return null; }
+    return s;
+  } catch { return null; }
 }
+// Only what's needed to show and sell to the member again.
+const slimMember = (m: Member) => ({ id: m.id, first_name: m.first_name, last_name: m.last_name, member_no: m.member_no, status: m.status }) as Member;
 
 export default function CheckoutPage() {
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";
   const till = getTill();
-  const saved = useMemo(loadSaved, []);
+  const staffId = state.status === "ready" ? state.staff.id : "";
+  const saved = useMemo(() => loadSaved(staffId, till?.tillId ?? ""), [staffId, till?.tillId]);
 
   const [products, setProducts] = useState<FoundProduct[]>([]);
+  const [results, setResults] = useState<FoundProduct[] | null>(null); // server search results (all products, not just the first 200)
+  const known = useRef(new Map<string, FoundProduct>());
   const [extra, setExtra] = useState<Record<string, Extra>>({});
   const [cats, setCats] = useState<Category[]>([]);
   const [cat, setCat] = useState<string | null>(null);
@@ -34,7 +47,9 @@ export default function CheckoutPage() {
   const [lines, setLines] = useState<CartLine[]>(saved?.lines ?? []);
   const [member, setMember] = useState<Member | null>(saved?.member ?? null);
   const [ref, setRef] = useState(saved?.ref ?? newRef());
-  const [allow, setAllow] = useState<Allowance | null>(null);
+  const [allow, setAllow] = useState<{ memberId: string; data: Allowance } | null>(null);
+  const [allowError, setAllowError] = useState("");
+  const [allowTry, setAllowTry] = useState(0);
   const [mq, setMq] = useState("");
   const [mResults, setMResults] = useState<Member[]>([]);
   const [scan, setScan] = useState<"member" | "product" | null>(null);
@@ -43,10 +58,15 @@ export default function CheckoutPage() {
   const [busy, setBusy] = useState(false);
   const [payError, setPayError] = useState("");
   const [error, setError] = useState("");
-  const [done, setDone] = useState<Receipt | null>(null);
+  const [done, setDone] = useState<Done | null>(null);
+  const [pending, setPending] = useState<SaleDraft | null>(null); // sent, but the answer was lost: retry exactly this
+  const [notice, setNotice] = useState("");
   const mSeq = useRef(0);
 
-  useEffect(() => { sessionStorage.setItem(CART_KEY, JSON.stringify({ lines, member, ref } satisfies Saved)); }, [lines, member, ref]);
+  useEffect(() => {
+    if (!staffId || !till) return;
+    sessionStorage.setItem(CART_KEY, JSON.stringify({ staffId, tillId: till.tillId, lines, member: member && slimMember(member), ref } satisfies Saved));
+  }, [lines, member, ref, staffId, till?.tillId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadProducts = useCallback(async () => {
     if (!till) return;
@@ -56,18 +76,56 @@ export default function CheckoutPage() {
       supabase.from("categories").select("*").is("archived_at", null).order("sort"),
     ]);
     if (f.error) setError(friendlyError(f.error));
-    setProducts(((f.data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) })));
-    setExtra(Object.fromEntries(((x.data ?? []) as Extra[]).map((e) => [e.id, { ...e, grams_per_unit: e.grams_per_unit === null ? null : Number(e.grams_per_unit), vat_rate: Number(e.vat_rate) }])));
+    const list = ((f.data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) }));
+    list.forEach((p) => known.current.set(p.id, p));
+    setProducts(list);
+    const ex: Record<string, Extra> = Object.fromEntries(((x.data ?? []) as Extra[]).map((e) => [e.id, { ...e, grams_per_unit: e.grams_per_unit === null ? null : Number(e.grams_per_unit), vat_rate: Number(e.vat_rate) }]));
+    setExtra(ex);
+    // Bring a saved cart up to date with today's prices and catalogue before any money is taken.
+    if (!f.error && !x.error) {
+      const changed: string[] = [];
+      setLines((cur) => cur.map((l) => {
+        const p = list.find((q) => q.id === l.productId) ?? known.current.get(l.productId);
+        if (!p || !ex[l.productId]) { if (!l.gone) changed.push(`${l.name} is no longer for sale`); return { ...l, gone: true }; }
+        if (p.price_cents !== l.priceCents) changed.push(`${l.name} is now ${money(p.price_cents)} ${per(p.sell_by)}`);
+        return { ...l, priceCents: p.price_cents, vatRate: ex[l.productId]!.vat_rate, onHand: p.on_hand, gone: false };
+      }));
+      if (changed.length) setNotice(`Cart updated: ${changed.join("; ")}.`);
+    }
     setCats((c.data ?? []) as Category[]);
   }, [till?.shopId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (token) void loadProducts(); }, [token, loadProducts]);
 
-  // Member's allowance (only matters when limits are set on the member).
+  // Member's allowance (only matters when limits are set on the member). Answers for an earlier member are ignored.
   useEffect(() => {
-    setAllow(null);
+    setAllowError("");
     if (!member || !token) return;
-    void supabase.rpc("member_allowance", { p_member_id: member.id }).then(({ data }) => { if (data) setAllow(data as Allowance); });
-  }, [member, token]);
+    let live = true;
+    const id = member.id;
+    void supabase.rpc("member_allowance", { p_member_id: id }).then(({ data, error: err }) => {
+      if (!live) return;
+      if (err || !data) setAllowError(err ? friendlyError(err) : "No answer");
+      else setAllow({ memberId: id, data: data as Allowance });
+    });
+    return () => { live = false; };
+  }, [member, token, allowTry]);
+
+  // Searching and category filters ask the server, so every product can be found, not only the first 200.
+  useEffect(() => {
+    if (!till || !token) return;
+    const text = q.trim();
+    if (!text && cat === null) { setResults(null); return; }
+    let live = true;
+    const t = setTimeout(async () => {
+      const { data, error: err } = await supabase.rpc("find_products", { p_shop_id: till.shopId, p_query: text, p_category_id: cat });
+      if (!live) return;
+      if (err) return setError(friendlyError(err));
+      const list = ((data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) }));
+      list.forEach((p) => known.current.set(p.id, p));
+      setResults(list);
+    }, 200);
+    return () => { live = false; clearTimeout(t); };
+  }, [q, cat, till?.shopId, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Member lookup as you type.
   useEffect(() => {
@@ -99,21 +157,26 @@ export default function CheckoutPage() {
   };
   const setQty = (p: FoundProduct, q: number) => {
     setError("");
+    if (pending) return;
     if (q > p.on_hand) { setError(`Only ${fmtQty(p.on_hand, p.sell_by)} of ${p.name} in stock.`); return; }
     setLines((cur) => {
       const i = cur.findIndex((l) => l.productId === p.id);
       if (q <= 0) return cur.filter((l) => l.productId !== p.id);
       if (i < 0) return [...cur, toLine(p, q)];
-      return cur.map((l, j) => (j === i ? { ...l, qty: q, onHand: p.on_hand } : l));
+      return cur.map((l, j) => (j === i ? { ...l, qty: q, onHand: p.on_hand, priceCents: p.price_cents } : l));
     });
   };
   const inCart = (id: string) => lines.find((l) => l.productId === id)?.qty ?? 0;
   const tap = (p: FoundProduct) => {
+    if (pending) return;
     if (p.on_hand <= 0) { setError(`${p.name} is out of stock.`); return; }
     if (p.sell_by === "gram") setWeigh({ p, current: inCart(p.id) || null });
     else setQty(p, inCart(p.id) + 1);
   };
-  const byId = (id: string) => products.find((p) => p.id === id);
+  const byId = (id: string) => known.current.get(id);
+  // Taking one off or removing a line never needs the catalogue, so a line that's no longer for sale can always go.
+  const lessOne = (id: string) => setLines((cur) => cur.flatMap((l) => (l.productId !== id ? [l] : l.qty > 1 ? [{ ...l, qty: l.qty - 1 }] : [])));
+  const removeLine = (id: string) => setLines((cur) => cur.filter((l) => l.productId !== id));
 
   const findByCode = useCallback(async (code: string) => {
     if (!till || !code.trim()) return;
@@ -125,35 +188,57 @@ export default function CheckoutPage() {
     if (pick) { setQ(""); tap(pick); } else if (!list.length) setError(`Nothing matches “${code}”.`);
   }, [till?.shopId, products, extra, lines]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const shown = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return products.filter((p) => (cat === null || p.category_id === cat) && (!t || [p.name, p.brand, p.strain].some((x) => x?.toLowerCase().includes(t))));
-  }, [products, q, cat]);
+  const shown = results ?? products;
 
   const totals = cartTotals(lines);
   const needsMember = lines.some((l) => extra[l.productId]?.counts_to_limit);
-  const dailyLeft = allow?.daily_left_g ?? null;
-  const monthlyLeft = allow?.monthly_left_g ?? null;
+  const allowance = member && allow?.memberId === member.id ? allow.data : null;
+  const allowanceReady = !member || !!allowance;
+  const dailyLeft = allowance?.daily_left_g ?? null;
+  const monthlyLeft = allowance?.monthly_left_g ?? null;
   const overDaily = dailyLeft !== null && totals.grams > Number(dailyLeft);
   const overMonthly = monthlyLeft !== null && totals.grams > Number(monthlyLeft);
-  const blocked = lines.length === 0 || (needsMember && !member) || overDaily || overMonthly;
+  const goneLines = lines.filter((l) => l.gone);
+  const blocked = lines.length === 0 || (needsMember && !member) || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || !!pending;
+  const rates = [...new Set(lines.map((l) => l.vatRate))];
+  const vatLabel = rates.length === 1 ? `VAT included (${rates[0]}%)` : "VAT included";
+  const modalOpen = paying || !!weigh || !!done || !!scan;
 
-  async function pay(payments: Payment[]) {
-    if (!till) return;
-    setBusy(true); setPayError("");
-    const { data, error: err } = await supabase.rpc("create_sale", {
-      p: { till_id: till.tillId, client_ref: ref, member_id: member?.id ?? null, lines: lines.map((l) => ({ product_id: l.productId, qty: l.qty })), payments },
-    });
-    if (err) { setBusy(false); setPayError(friendlyError(err)); return; }
-    const sale = data as { id: string };
-    const r = await supabase.rpc("sale_receipt", { p_sale_id: sale.id });
-    setBusy(false); setPaying(false);
-    setDone((r.data ?? null) as Receipt | null);
-    setLines([]); setMember(null); setRef(newRef());
+  async function send(draft: SaleDraft) {
+    setBusy(true); setPayError(""); setError("");
+    const { data, error: err } = await supabase.rpc("create_sale", { p: draft.payload });
+    if (err) {
+      setBusy(false);
+      if (isNetworkError(err)) {
+        // We can't tell whether the sale was saved. Freeze the cart and retry exactly this sale (same reference = never sold twice).
+        setPending(draft); setPaying(false);
+      } else { setPending(null); setPayError(friendlyError(err)); }
+      return;
+    }
+    const sale = data as { id: string; sale_no: string; total_cents: number; change_cents: number };
+    setBusy(false); setPaying(false); setPending(null);
+    setDone({ id: sale.id, sale_no: sale.sale_no, total_cents: Number(sale.total_cents), change_cents: Number(sale.change_cents), receipt: null, receiptError: "" });
+    setLines([]); setMember(null); setRef(newRef()); setNotice("");
+    void loadReceipt(sale.id);
     void loadProducts();
   }
 
+  async function loadReceipt(id: string) {
+    const r = await supabase.rpc("sale_receipt", { p_sale_id: id });
+    setDone((d) => (d && d.id === id ? { ...d, receipt: (r.data ?? null) as Receipt | null, receiptError: r.error ? friendlyError(r.error) : "" } : d));
+  }
+
+  function pay(payments: Payment[]) {
+    if (!till) return;
+    void send({ ref, payload: {
+      till_id: till.tillId, client_ref: ref, member_id: member?.id ?? null,
+      lines: lines.map((l) => ({ product_id: l.productId, qty: l.qty })),
+      payments: payments.filter((x) => x.amount_cents > 0),
+    } });
+  }
+
   function clearSale() {
+    if (pending) return;
     if (lines.length && !confirm("Clear this cart?")) return;
     setLines([]); setMember(null); setError(""); setRef(newRef());
   }
@@ -171,7 +256,7 @@ export default function CheckoutPage() {
 
   return (
     <div className="pos">
-      <section className="pos-main">
+      <section className="pos-main" inert={modalOpen}>
         <div className="pos-member card">
           {member ? (
             <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
@@ -184,13 +269,16 @@ export default function CheckoutPage() {
                 </div>
               </div>
               <div className="row" style={{ flexWrap: "wrap" }}>
-                {allow && (allow.daily_limit_g !== null || allow.monthly_limit_g !== null) ? (
+                {allowError && !allowance ? (
+                  <span className="badge danger">Allowance unavailable <button className="linkbtn" onClick={() => setAllowTry((n) => n + 1)}>Retry</button></span>
+                ) : !allowance ? <span className="badge">Checking allowance…</span>
+                  : allowance.daily_limit_g !== null || allowance.monthly_limit_g !== null ? (
                   <>
-                    {allow.daily_left_g !== null && <span className={`allow ${overDaily ? "over" : ""}`}><small>Left today</small><b className="mono">{grams(Number(allow.daily_left_g))}</b></span>}
-                    {allow.monthly_left_g !== null && <span className={`allow ${overMonthly ? "over" : ""}`}><small>Left this month</small><b className="mono">{grams(Number(allow.monthly_left_g))}</b></span>}
+                    {allowance.daily_left_g !== null && <span className={`allow ${overDaily ? "over" : ""}`}><small>Left today</small><b className="mono">{grams(Number(allowance.daily_left_g))}</b></span>}
+                    {allowance.monthly_left_g !== null && <span className={`allow ${overMonthly ? "over" : ""}`}><small>Left this month</small><b className="mono">{grams(Number(allowance.monthly_left_g))}</b></span>}
                   </>
                 ) : <span className="badge ok">No limits set</span>}
-                <button className="btn small ghost" onClick={() => setMember(null)}>Change</button>
+                <button className="btn small ghost" disabled={!!pending} onClick={() => setMember(null)}>Change</button>
               </div>
             </div>
           ) : (
@@ -231,6 +319,7 @@ export default function CheckoutPage() {
           ))}
         </div>
         {error && <div className="error" role="alert">{error}</div>}
+        {notice && <div className="notice-text small" role="status">{notice} <button className="linkbtn" onClick={() => setNotice("")}>OK</button></div>}
 
         {shown.length === 0 ? (
           <div className="card empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />{products.length ? `Nothing matches “${q}”.` : "No products yet. A manager adds them under Products."}</div>
@@ -258,7 +347,7 @@ export default function CheckoutPage() {
         )}
       </section>
 
-      <aside className="pos-cart card">
+      <aside className="pos-cart card" inert={modalOpen}>
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h3>Current sale</h3>
           {lines.length > 0 && <button className="linkbtn" onClick={clearSale}>Clear</button>}
@@ -271,17 +360,17 @@ export default function CheckoutPage() {
               const p = byId(l.productId);
               return (
                 <li key={l.productId}>
-                  <div className="cart-top"><b>{l.name}</b><span className="mono">{money(lineCents(l))}</span></div>
+                  <div className="cart-top"><b>{l.name}{l.gone && <span className="badge danger" style={{ marginLeft: 8 }}>No longer for sale</span>}</b><span className="mono">{money(lineCents(l))}</span></div>
                   <div className="cart-bottom">
                     <span className="small muted mono">{money(l.priceCents)} {per(l.sellBy)}</span>
                     {l.sellBy === "gram" ? (
                       <span className="row" style={{ gap: 6 }}>
-                        <button className="btn small" onClick={() => p && setWeigh({ p, current: l.qty })}>{grams(l.qty)} · change</button>
-                        <button className="qty-btn" aria-label="Remove" onClick={() => setLines((cur) => cur.filter((x) => x.productId !== l.productId))}>×</button>
+                        <button className="btn small" disabled={l.gone || !p} onClick={() => p && setWeigh({ p, current: l.qty })}>{grams(l.qty)} · change</button>
+                        <button className="qty-btn" aria-label="Remove" onClick={() => removeLine(l.productId)}>×</button>
                       </span>
                     ) : (
                       <span className="stepper">
-                        <button aria-label="One less" onClick={() => p && setQty(p, l.qty - 1)}>−</button>
+                        <button aria-label="One less" onClick={() => lessOne(l.productId)}>−</button>
                         <span className="mono">{l.qty}</span>
                         <button aria-label="One more" onClick={() => p && setQty(p, l.qty + 1)}>+</button>
                       </span>
@@ -294,10 +383,17 @@ export default function CheckoutPage() {
         )}
         <div className="cart-sum">
           {totals.grams > 0 && <div className="row-between"><span className="muted">Counts to limits</span><span className="mono">{grams(totals.grams)}</span></div>}
-          <div className="row-between"><span className="muted">VAT included (15%)</span><span className="mono">{money(totals.vat)}</span></div>
+          <div className="row-between"><span className="muted">{vatLabel}</span><span className="mono">{money(totals.vat)}</span></div>
           <div className="row-between cart-total"><span>Total</span><span className="mono">{money(totals.total)}</span></div>
           {needsMember && !member && <div className="notice-text small">Choose the member first: this sale has products that need a member.</div>}
           {(overDaily || overMonthly) && <div className="error small">Over the member's {overDaily ? "daily" : "monthly"} limit. Take some off.</div>}
+          {goneLines.length > 0 && <div className="error small">Remove items that are no longer for sale.</div>}
+          {pending && (
+            <div className="error small" role="alert">
+              The connection dropped while saving this sale, so we can't tell if it went through. Don't take money again yet.
+              <div className="row" style={{ marginTop: 8 }}><button className="btn small primary" disabled={busy} onClick={() => void send(pending)}>{busy ? "Checking…" : "Check and finish sale"}</button></div>
+            </div>
+          )}
           <button className="btn green block pay-go" disabled={blocked} onClick={() => { setPayError(""); setPaying(true); }}>Pay {lines.length ? money(totals.total) : ""}</button>
         </div>
       </aside>
@@ -315,12 +411,13 @@ export default function CheckoutPage() {
             {done.change_cents > 0 ? (
               <div className="pay-change big"><span>Change to give</span><span className="mono">{money(done.change_cents)}</span></div>
             ) : <div className="mono" style={{ fontSize: 28, fontWeight: 700 }}>{money(done.total_cents)}</div>}
+            {done.receiptError && <div className="error small">The sale is saved, but the receipt didn't load. <button className="linkbtn" onClick={() => void loadReceipt(done.id)}>Try again</button></div>}
             <div className="row" style={{ justifyContent: "center", flexWrap: "wrap" }}>
-              <button className="btn" onClick={printReceipt}>Print receipt</button>
+              <button className="btn" disabled={!done.receipt} onClick={printReceipt}>{done.receipt ? "Print receipt" : "Loading receipt…"}</button>
               <button className="btn green" autoFocus onClick={() => setDone(null)}>Next sale</button>
             </div>
           </div>
-          <PrintableReceipt r={done} />
+          {done.receipt && <PrintableReceipt r={done.receipt} />}
         </div>
       )}
     </div>

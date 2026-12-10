@@ -3,7 +3,7 @@ import { METHOD_LABEL, fmtTime, grams, randCents, type Receipt as R } from "../l
 // 80 mm till slip. Shown on screen as a preview; printed alone via #print-receipt.
 export function ReceiptSlip({ r, copy = false }: { r: R; copy?: boolean }) {
   const refunded = r.refunds.reduce((s, x) => s + x.amount_cents, 0);
-  const vatRate = r.lines[0]?.vat_rate ?? 15;
+  const rates = [...new Set(r.lines.map((l) => Number(l.vat_rate)))];
   return (
     <div className="slip">
       <img className="slip-logo" src="/brand/kingfisher-logo-light.webp" alt="" />
@@ -31,7 +31,7 @@ export function ReceiptSlip({ r, copy = false }: { r: R; copy?: boolean }) {
       ))}
       <hr />
       <div className="slip-row slip-total"><span>TOTAL</span><span>R {randCents(r.total_cents)}</span></div>
-      <div className="slip-row"><span>Incl. VAT {vatRate}%</span><span>{randCents(r.vat_cents)}</span></div>
+      <div className="slip-row"><span>Incl. VAT{rates.length === 1 ? ` ${rates[0]}%` : ""}</span><span>{randCents(r.vat_cents)}</span></div>
       <div className="slip-row"><span>Excl. VAT</span><span>{randCents(r.total_cents - r.vat_cents)}</span></div>
       <hr />
       {r.payments.map((p, i) => (
