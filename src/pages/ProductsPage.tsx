@@ -19,6 +19,7 @@ export default function ProductsPage() {
   const [error, setError] = useState("");
   const [scan, setScan] = useState(false);
   const seq = useRef(0);
+  const openNext = useRef(false); // a scan or Enter opens the product if exactly one code matches
 
   useEffect(() => {
     if (!token) return;
@@ -27,6 +28,7 @@ export default function ProductsPage() {
 
   const load = useCallback(async (text: string, openSingle = false) => {
     if (!shopId) return;
+    if (openSingle) openNext.current = true;
     const id = ++seq.current;
     const { data, error: err } = await supabase.rpc("find_products", { p_shop_id: shopId, p_query: text.trim(), p_category_id: cat });
     if (id !== seq.current) return;
@@ -34,7 +36,7 @@ export default function ProductsPage() {
     setError("");
     const list = (data ?? []) as FoundProduct[];
     setRows(list);
-    if (openSingle && list.length === 1 && list[0]!.matched_code) nav(`/products/${list[0]!.id}`);
+    if (openNext.current) { openNext.current = false; if (list.length === 1 && list[0]!.matched_code) nav(`/products/${list[0]!.id}`); }
   }, [shopId, cat, nav]);
 
   useEffect(() => {
@@ -43,7 +45,8 @@ export default function ProductsPage() {
     return () => clearTimeout(t);
   }, [q, load, token]);
 
-  const onScan = useCallback((text: string) => { setScan(false); setQ(text); void load(text, true); }, [load]);
+  // The search box's own (debounced) lookup runs the scan; it just remembers to open the match.
+  const onScan = useCallback((text: string) => { setScan(false); openNext.current = true; setQ(text); }, []);
   const count = (id: string | null) => (rows ?? []).filter((r) => id === null || r.category_id === id).length;
 
   return (

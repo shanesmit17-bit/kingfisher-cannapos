@@ -100,7 +100,7 @@ select pg_temp.check(pg_temp.fails(format($$select public.approve_member(%L)$$, 
 select pg_temp.check(pg_temp.fails(format($$select public.set_member_limits(%L, 5, 50)$$, current_setting('t.m1'))), 'budtender cannot set limits');
 select pg_temp.check(public.member_file_target(current_setting('t.m1')::uuid, 'id_photo') like '%/id_photo-%.jpg', 'upload path issued');
 select pg_temp.check(pg_temp.fails('select public.log_event($$PIN_ACCEPTED$$, null, null)'), 'app cannot write fake audit events');
-select pg_temp.check(pg_temp.fails('select public.reveal_member_id_number(gen_random_uuid())'), 'full ID number cannot be revealed');
+select pg_temp.check(not exists (select 1 from pg_proc where proname = 'reveal_member_id_number'), 'full ID number cannot be revealed (function removed)');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select pg_temp.check(pg_temp.fails_with(format($$select public.approve_member(%L)$$, current_setting('t.m1')), '%ID photo, selfie and signature%'), 'approver cannot approve without ID files');
 reset role;
@@ -177,6 +177,9 @@ select pg_temp.check(public.adjust_stock(current_setting('t.b1')::uuid, 'waste',
 select pg_temp.check(public.adjust_stock(current_setting('t.b1')::uuid, 'count', 409, 'weekly count') = 409, 'count sets stock to what was counted');
 select pg_temp.check(pg_temp.fails(format($$select public.adjust_stock(%L, 'waste', 1000, 'too much')$$, current_setting('t.b1'))), 'stock cannot go below zero');
 select pg_temp.check((select on_hand from public.shop_stock(current_setting('t.shop')::uuid) where product_id = current_setting('t.p1')::uuid) = 409, 'shop stock adds up');
+select pg_temp.check(pg_temp.fails_with(format($$select public.save_product(null, jsonb_build_object('category_id', %L, 'name', 'Joint', 'price_cents', 5000), null)$$,
+  (select id from categories where name = 'Pre-rolls')), '%grams per unit%'), 'counted pre-roll needs grams per unit');
+select pg_temp.check(pg_temp.fails_with(format($$select public.adjust_stock(%L, 'count', 1.0005, 'too precise')$$, current_setting('t.b1')), '%3 decimals%'), 'quantities limited to 3 decimals');
 reset role;
 select pg_temp.check(pg_temp.fails('update stock_moves set qty_delta = 1'), 'stock ledger cannot be edited');
 
@@ -242,6 +245,7 @@ select pg_temp.check((public.create_sale(jsonb_build_object('till_id', current_s
   'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p1'), 'qty', 4)),
   'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 48000))))).id = current_setting('t.s1')::uuid, 'same sale sent twice is recorded once');
 select pg_temp.check((select count(*) from sales) = 1, 'only one sale stored');
+select pg_temp.check((select sum(line_cents) from sale_lines where sale_id = current_setting('t.s1')::uuid) = 48000, 'line priced once across batches');
 select pg_temp.check((public.member_allowance(current_setting('t.m1')::uuid) ->> 'daily_left_g')::numeric = 1, 'allowance shows 1 g left today');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 2)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 24000))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p1')), '%daily limit: 1%'), 'daily limit enforced');
 select set_config('t.s2', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),

@@ -133,10 +133,10 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
     if (!till) return setError("Refunds are done on a till, so the cash drawer balances.");
     const lines = r.lines.map((l) => ({ sale_line_id: l.id, qty: Number((qty[l.id] ?? "").replace(",", ".")), restock })).filter((l) => l.qty > 0);
     setBusy(true); setError("");
-    const { error: err } = await supabase.rpc("refund_sale", { p_sale_id: r.id, p_till_id: till.tillId, p_lines: lines, p_method: method, p_reason: reason });
+    const { data, error: err } = await supabase.rpc("refund_sale", { p_sale_id: r.id, p_till_id: till.tillId, p_lines: lines, p_method: method, p_reason: reason });
     setBusy(false);
     if (err) return setError(friendlyError(err));
-    setMode("view"); setQty({}); setReason(""); onChanged(`Refund of ${money(refundTotal)} recorded.`);
+    setMode("view"); setQty({}); setReason(""); onChanged(`Refund of ${money(Number((data as { amount_cents: number } | null)?.amount_cents ?? refundTotal))} recorded.`);
   }
 
   return (
@@ -197,7 +197,7 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
             {error && <div className="error" role="alert">{error}</div>}
             <div className="row" style={{ justifyContent: "flex-end" }}>
               <button className="btn" onClick={() => setMode("view")}>Back</button>
-              <button className="btn ember" disabled={busy || refundTotal <= 0 || reason.trim().length < 3} onClick={() => void doRefund()}>{busy ? "Refunding…" : `Refund about ${money(refundTotal)}`}</button>
+              <button className="btn ember" disabled={busy || refundTotal <= 0 || reason.trim().length < 3} onClick={() => void doRefund()}>{busy ? "Refunding…" : `Refund ${money(refundTotal)}`}</button>
             </div>
           </>
         )}

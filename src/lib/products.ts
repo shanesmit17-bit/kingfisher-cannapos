@@ -37,7 +37,9 @@ export function useShopChoice() {
   const me = state.status === "ready" ? state.staff : null;
   const token = state.status === "ready" ? state.session.access_token : "";
   const [shops, setShops] = useState<Shop[]>([]);
-  const [shopId, setShopIdState] = useState<string>(me?.shop_id ?? getTill()?.shopId ?? localStorage.getItem(SHOP_KEY) ?? "");
+  // Owners keep the shop they last picked (across screens); everyone else stays on their own shop or this till's shop.
+  const [shopId, setShopIdState] = useState<string>(
+    (me?.role === "owner" ? localStorage.getItem(SHOP_KEY) ?? getTill()?.shopId : me?.shop_id ?? getTill()?.shopId ?? localStorage.getItem(SHOP_KEY)) ?? "");
   useEffect(() => {
     if (!token) return;
     void supabase.from("shops").select("*").is("archived_at", null).order("name").then(({ data }) => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
@@ -24,9 +24,12 @@ export default function StockPage() {
   const [receiving, setReceiving] = useState<Product | null>(null);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
+  const [historyError, setHistoryError] = useState("");
+  const gen = useRef(0);
 
   const load = useCallback(async () => {
     if (!shopId) return;
+    const mine = ++gen.current; // a slower answer for a previously chosen shop is thrown away
     const [p, c, b, m, s] = await Promise.all([
       supabase.from("products").select("*").is("archived_at", null).order("name"),
       supabase.from("categories").select("*").order("sort"),
@@ -34,7 +37,9 @@ export default function StockPage() {
       supabase.from("stock_moves").select("id,created_at,product_id,qty_delta,reason,note,created_by").eq("shop_id", shopId).order("created_at", { ascending: false }).limit(25),
       supabase.from("staff").select("id,full_name"),
     ]);
-    if (p.error || b.error) setError(friendlyError(p.error ?? b.error));
+    if (mine !== gen.current) return;
+    setError(p.error || b.error ? friendlyError(p.error ?? b.error) : "");
+    setHistoryError(m.error ? friendlyError(m.error) : "");
     setProducts((p.data ?? []) as Product[]);
     setCats((c.data ?? []) as Category[]);
     setBatches(((b.data ?? []) as Batch[]).map((x) => ({ ...x, on_hand: Number(x.on_hand), received_qty: Number(x.received_qty) })));
@@ -111,7 +116,7 @@ export default function StockPage() {
                 const c = cats.find((x) => x.id === p.category_id);
                 return (
                   <tr key={p.id} onClick={() => nav(`/products/${p.id}`)}>
-                    <td><div className="row"><span className="cat-ico sm"><CategoryIcon icon={c?.icon ?? "box"} size={18} /></span><div><b>{p.name}</b><div className="small muted">{[c?.name, p.size_label].filter(Boolean).join(" · ")}</div></div></div></td>
+                    <td><div className="row"><span className="cat-ico sm"><CategoryIcon icon={c?.icon ?? "box"} size={18} /></span><div><Link to={`/products/${p.id}`} onClick={(e) => e.stopPropagation()} style={{ color: "inherit", fontWeight: 700 }}>{p.name}</Link><div className="small muted">{[c?.name, p.size_label].filter(Boolean).join(" · ")}</div></div></div></td>
                     <td className="mono"><b>{qty(onHand, p.sell_by)}</b>{p.sell_by === "unit" ? " units" : ""}</td>
                     <td className="mono muted">{money(Math.round(value))}</td>
                     <td>
@@ -128,7 +133,7 @@ export default function StockPage() {
 
       <div className="card table-wrap">
         <h3 style={{ marginBottom: 8 }}>Latest stock history</h3>
-        {moves.length === 0 ? <div className="empty">Nothing yet. Deliveries, counts and losses show up here.</div> : (
+        {historyError ? <div className="error" role="alert">Stock history is unavailable right now: {historyError}</div> : moves.length === 0 ? <div className="empty">Nothing yet. Deliveries, counts and losses show up here.</div> : (
           <table>
             <thead><tr><th>When</th><th>Product</th><th>What</th><th>Change</th><th>Who</th><th>Note</th></tr></thead>
             <tbody>

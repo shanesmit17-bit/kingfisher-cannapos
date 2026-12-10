@@ -48,6 +48,8 @@ export default function ProductPage() {
       supabase.from("product_codes").select("id,code,kind").eq("product_id", id!).order("created_at"),
     ]);
     if (p.error || !p.data) return setError(friendlyError(p.error ?? "Product not found"));
+    // Without its codes a save would wipe the product's barcodes, so don't open it half-loaded.
+    if (pc.error) return setError(friendlyError(pc.error));
     const prod = p.data as Product;
     setProduct(prod);
     setCodes((pc.data ?? []) as Code[]);
@@ -63,10 +65,12 @@ export default function ProductPage() {
   const loadStock = useCallback(async () => {
     if (isNew || !shopId) return;
     const s = await supabase.rpc("shop_stock", { p_shop_id: shopId });
+    if (s.error) { setError(`Stock levels are unavailable right now: ${friendlyError(s.error)}`); return; }
     const row = ((s.data ?? []) as { product_id: string; on_hand: number }[]).find((r) => r.product_id === id);
     setOnHand(row ? Number(row.on_hand) : 0);
     if (lead) {
       const b = await supabase.rpc("shop_batches", { p_shop_id: shopId, p_product_id: id });
+      if (b.error) { setError(`Batches are unavailable right now: ${friendlyError(b.error)}`); return; }
       setBatches(((b.data ?? []) as Batch[]).map((x) => ({ ...x, on_hand: Number(x.on_hand), received_qty: Number(x.received_qty) })));
     }
   }, [id, isNew, shopId, lead]);

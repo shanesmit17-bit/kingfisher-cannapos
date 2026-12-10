@@ -5,8 +5,8 @@ import { money, qty, useShopChoice, type SellBy } from "../lib/products";
 
 interface Report {
   sales_count: number; sales_cents: number; vat_cents: number; refunds_cents: number; grams_sold: number; members_served: number;
-  by_till: { till_name: string; sales_count: number; sales_cents: number }[];
-  by_staff: { staff_name: string; role: string; sales_count: number; sales_cents: number; average_cents: number }[];
+  by_till: { till_id: string; till_name: string; sales_count: number; sales_cents: number }[];
+  by_staff: { staff_id: string; staff_name: string; role: string; sales_count: number; sales_cents: number; average_cents: number }[];
   top_products: { name: string; sell_by: SellBy; qty: number; sales_cents: number }[];
 }
 type Range = "today" | "yesterday" | "week" | "month";
@@ -21,12 +21,12 @@ function bounds(r: Range): [Date, Date] {
   return [new Date(start.getFullYear(), start.getMonth(), 1), new Date(start.getTime() + day)];
 }
 
-function Bars({ rows, label }: { rows: { name: string; sub: string; cents: number }[]; label: string }) {
+function Bars({ rows, label }: { rows: { key: string; name: string; sub: string; cents: number }[]; label: string }) {
   const max = Math.max(1, ...rows.map((r) => r.cents));
   return rows.length === 0 ? <div className="empty">No sales in this period.</div> : (
     <ul className="bars" aria-label={label}>
       {rows.map((r) => (
-        <li key={r.name}>
+        <li key={r.key}>
           <div className="row-between"><span><b>{r.name}</b> <span className="small muted">{r.sub}</span></span><span className="mono">{money(r.cents)}</span></div>
           <div className="bar"><span style={{ width: `${Math.max(2, (r.cents / max) * 100)}%` }} /></div>
         </li>
@@ -86,10 +86,10 @@ export default function ReportsPage() {
           </div>
           <div className="grid report-grid">
             <div className="card"><h3 style={{ marginBottom: 12 }}>Per budtender</h3>
-              <Bars label="Sales per budtender" rows={rep.by_staff.map((s) => ({ name: s.staff_name, sub: `${s.sales_count} sales · avg ${money(Number(s.average_cents))}`, cents: Number(s.sales_cents) }))} />
+              <Bars label="Sales per budtender" rows={rep.by_staff.map((s) => ({ key: s.staff_id, name: s.staff_name, sub: `${s.sales_count} sales · avg ${money(Number(s.average_cents))}`, cents: Number(s.sales_cents) }))} />
             </div>
             <div className="card"><h3 style={{ marginBottom: 12 }}>Per till</h3>
-              <Bars label="Sales per till" rows={rep.by_till.map((t) => ({ name: t.till_name, sub: `${t.sales_count} sales`, cents: Number(t.sales_cents) }))} />
+              <Bars label="Sales per till" rows={rep.by_till.map((t) => ({ key: t.till_id, name: t.till_name, sub: `${t.sales_count} sales`, cents: Number(t.sales_cents) }))} />
             </div>
           </div>
           <div className="card table-wrap">

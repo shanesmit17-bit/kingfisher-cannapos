@@ -67,6 +67,6 @@ export function cashSuggestions(total: number): number[] {
   return [...out].filter((x) => x >= total).sort((a, b) => a - b).slice(0, 5);
 }
 
-export function fmtTime(iso: string, withDate = false) {
-  return new Date(iso).toLocaleString("en-ZA", withDate ? { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+export function fmtTime(iso: string, withDate = false, timeZone?: string) {
+  return new Date(iso).toLocaleString("en-ZA", { ...(withDate ? { day: "numeric", month: "short", year: "numeric" } : {}), hour: "2-digit", minute: "2-digit", timeZone } as Intl.DateTimeFormatOptions);
 }

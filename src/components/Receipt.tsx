@@ -15,7 +15,7 @@ export function ReceiptSlip({ r, copy = false }: { r: R; copy?: boolean }) {
         <div className="slip-title">{r.status === "voided" ? "VOIDED" : r.shop.vat_number ? "TAX INVOICE" : "SALES SLIP"}{copy ? " · COPY" : ""}</div>
       </div>
       <div className="slip-row"><span>Sale</span><span>{r.sale_no}</span></div>
-      <div className="slip-row"><span>Date</span><span>{fmtTime(r.created_at, true)}</span></div>
+      <div className="slip-row"><span>Date</span><span>{fmtTime(r.created_at, true, r.shop.timezone)}</span></div>
       <div className="slip-row"><span>Till</span><span>{r.till_name}</span></div>
       <div className="slip-row"><span>Served by</span><span>{r.staff_name}</span></div>
       {r.member && <div className="slip-row"><span>Member</span><span>{r.member.member_no}</span></div>}
@@ -39,7 +39,7 @@ export function ReceiptSlip({ r, copy = false }: { r: R; copy?: boolean }) {
       ))}
       {r.change_cents > 0 && <div className="slip-row"><span>Change</span><span>{randCents(r.change_cents)}</span></div>}
       {refunded > 0 && <div className="slip-row"><span>Refunded</span><span>-{randCents(refunded)}</span></div>}
-      {r.status === "voided" && <div className="slip-center slip-void">Voided {r.voided_at ? fmtTime(r.voided_at, true) : ""}{r.voided_by_name ? ` by ${r.voided_by_name}` : ""}<br />{r.void_reason}</div>}
+      {r.status === "voided" && <div className="slip-center slip-void">Voided {r.voided_at ? fmtTime(r.voided_at, true, r.shop.timezone) : ""}{r.voided_by_name ? ` by ${r.voided_by_name}` : ""}<br />{r.void_reason}</div>}
       <hr />
       <div className="slip-center slip-foot">
         Thank you for visiting {r.shop.name}.<br />Keep this slip for returns.<br />

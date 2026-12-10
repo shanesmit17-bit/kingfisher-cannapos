@@ -4,7 +4,7 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { formatPhone } from "../lib/members";
 import type { Supplier } from "../lib/products";
 
-const EMPTY = { id: null as string | null, name: "", contact_name: "", phone: "", email: "", notes: "" };
+const EMPTY = { id: null as string | null, name: "", contact_name: "", phone: "", email: "", notes: "", archived: false };
 
 export default function SuppliersPage() {
   const { state } = useAuth();
@@ -14,6 +14,7 @@ export default function SuppliersPage() {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     const { data, error: err } = await supabase.from("suppliers").select("*").order("archived_at", { nullsFirst: true }).order("name");
@@ -22,13 +23,17 @@ export default function SuppliersPage() {
   }, []);
   useEffect(() => { if (token) void load(); }, [load, token]);
 
-  async function save(e: FormEvent, archived = false) {
+  async function save(e: FormEvent) {
     e.preventDefault();
-    setError("");
-    const { error: err } = await supabase.rpc("save_supplier", { p_id: f.id, p_name: f.name, p_contact_name: f.contact_name, p_phone: f.phone, p_email: f.email, p_notes: f.notes, p_archived: archived });
-    if (err) return setError(friendlyError(err));
-    setToast(f.id ? "Supplier saved" : "Supplier added"); setTimeout(() => setToast(""), 3000);
-    setOpen(false); setF(EMPTY); await load();
+    if (busy) return;
+    setError(""); setBusy(true);
+    try {
+      // Editing details keeps an archived supplier archived; only Restore brings it back.
+      const { error: err } = await supabase.rpc("save_supplier", { p_id: f.id, p_name: f.name, p_contact_name: f.contact_name, p_phone: f.phone, p_email: f.email, p_notes: f.notes, p_archived: f.archived });
+      if (err) return setError(friendlyError(err));
+      setToast(f.id ? "Supplier saved" : "Supplier added"); setTimeout(() => setToast(""), 3000);
+      setOpen(false); setF(EMPTY); await load();
+    } finally { setBusy(false); }
   }
 
   return (
@@ -53,7 +58,7 @@ export default function SuppliersPage() {
           </div>
           <div className="field"><label htmlFor="sno">Notes</label><textarea id="sno" className="input" rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Payment terms, delivery days…" /></div>
           {error && <div className="error" role="alert">{error}</div>}
-          <div className="row"><button className="btn primary">Save supplier</button><button type="button" className="btn ghost" style={{ marginLeft: "auto" }} onClick={() => setOpen(false)}>Cancel</button></div>
+          <div className="row"><button className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save supplier"}</button><button type="button" className="btn ghost" style={{ marginLeft: "auto" }} disabled={busy} onClick={() => setOpen(false)}>Cancel</button></div>
         </form>
       )}
       <div className="card table-wrap">
@@ -68,8 +73,8 @@ export default function SuppliersPage() {
                   <td className="mono">{s.phone ? formatPhone(s.phone) : "–"}</td>
                   <td>{s.email ?? "–"}</td>
                   <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                    <button className="btn small" onClick={() => { setF({ id: s.id, name: s.name, contact_name: s.contact_name ?? "", phone: s.phone ?? "", email: s.email ?? "", notes: s.notes ?? "" }); setOpen(true); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Edit</button>{" "}
-                    <button className="btn small ghost" onClick={async () => { const { error: err } = await supabase.rpc("save_supplier", { p_id: s.id, p_name: s.name, p_contact_name: s.contact_name ?? "", p_phone: s.phone ?? "", p_email: s.email ?? "", p_notes: s.notes ?? "", p_archived: !s.archived_at }); if (err) setError(friendlyError(err)); else void load(); }}>{s.archived_at ? "Restore" : "Archive"}</button>
+                    <button className="btn small" disabled={busy} onClick={() => { setF({ id: s.id, name: s.name, contact_name: s.contact_name ?? "", phone: s.phone ?? "", email: s.email ?? "", notes: s.notes ?? "", archived: !!s.archived_at }); setOpen(true); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Edit</button>{" "}
+                    <button className="btn small ghost" disabled={busy} onClick={async () => { const { error: err } = await supabase.rpc("save_supplier", { p_id: s.id, p_name: s.name, p_contact_name: s.contact_name ?? "", p_phone: s.phone ?? "", p_email: s.email ?? "", p_notes: s.notes ?? "", p_archived: !s.archived_at }); if (err) setError(friendlyError(err)); else void load(); }}>{s.archived_at ? "Restore" : "Archive"}</button>
                   </td>
                 </tr>
               ))}

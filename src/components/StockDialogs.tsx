@@ -37,7 +37,10 @@ export function ReceiveStock({ shopId, product, onDone, onClose }: ReceiveProps)
       if (supplierId === "new") {
         const { data, error: err } = await supabase.rpc("save_supplier", { p_id: null, p_name: f.new_supplier, p_contact_name: "", p_phone: "", p_email: "", p_notes: "", p_archived: false });
         if (err) throw err;
-        supplierId = (data as Supplier).id;
+        const created = data as Supplier;
+        supplierId = created.id;
+        setSuppliers((cur) => [...cur, created]);
+        setF((x) => ({ ...x, supplier_id: created.id, new_supplier: "" })); // a retry reuses it instead of creating it twice
       }
       const { error: err } = await supabase.rpc("receive_stock", {
         p_shop_id: shopId, p_product_id: product.id, p_supplier_id: supplierId, p_batch_code: f.batch, p_qty: amount,
@@ -79,7 +82,11 @@ export function ReceiveStock({ shopId, product, onDone, onClose }: ReceiveProps)
           <div className="field"><label htmlFor="ex">Expiry date (optional)</label><input id="ex" className="input" type="date" value={f.expiry} onChange={(e) => setF({ ...f, expiry: e.target.value })} /></div>
         </div>
         {amount > 0 && costCents > 0 && (
-          <div className="notice mono small">{qty(amount, product.sell_by)}{product.sell_by === "unit" ? " units" : ""} × {money(costCents)} = {money(Math.round(amount * costCents))} at cost</div>
+          <div className="notice mono small">{qty(amount, product.sell_by)}{product.sell_by === "unit" ? " units" : ""} × {money(costCents)} = {money(Math.round(amount * costCents))} at cost
+            {f.costMode === "total" && Math.round(amount * costCents) !== toCents(f.cost) && (
+              <div style={{ color: "var(--warning)", marginTop: 4 }}>Invoice says {money(toCents(f.cost))}. Cost is kept to the cent per {unit}, so the stock value differs by {money(Math.abs(Math.round(amount * costCents) - toCents(f.cost)))}.</div>
+            )}
+          </div>
         )}
         <div className="field"><label htmlFor="nt">Note (optional)</label><input id="nt" className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="Invoice number, condition…" /></div>
         {error && <div className="error" role="alert">{error}</div>}
