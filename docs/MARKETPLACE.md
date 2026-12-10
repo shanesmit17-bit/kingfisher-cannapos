@@ -19,12 +19,13 @@ order it straight into CannaPOS stock. No public or consumer sales. Never claim 
 Budtenders never see the marketplace. Suppliers never see shop sales/members or other suppliers.
 
 ## Supplier application (6 steps, save-and-continue)
-1. Business: trading + legal name, type (sole prop, Pty Ltd, co-op, private club), CIPC no., VAT no., year started, logo, bio
+1. Business: trading + legal name, type (individual grower, sole prop, Pty Ltd, co-op, private club), CIPC no. (optional), VAT no. (optional), year started, logo, bio
 2. Contact: contact person + role, email, mobile, WhatsApp, office no., website, Facebook, Instagram
 3. Location: physical + postal address, province, city, map pin, collection yes/no, delivery regions + fees
-4. Supply: types (flower, pre-rolls, edibles, oils THC/CBD, concentrates, vapes + refills, seeds/clones, CBD wellness, glass/accessories, packaging), grow method, monthly capacity, strains/lines
+4. Supply: types (flower, pre-rolls, edibles, oils THC/CBD, concentrates, vapes + refills, CBD wellness, glass/accessories, packaging), grow method, monthly capacity, strains/lines
 5. Trade terms: min order, price-break tiers, units (g, kg, unit, pack, case), lead time, payment terms, returns policy
-6. Documents + consent: director ID, CIPC, VAT cert, permits held, lab certs (COA), photos, bank details + bank letter, POPIA consent, terms
+6. Documents + consent: director ID, CIPC, VAT cert, permits held, lab certs (COA), photos, bank details + bank letter (ALL OPTIONAL: anyone can apply); POPIA consent + terms required.
+Uploading documents earns a free KingFisher Verified badge.
 Status: Submitted → Under review → More info needed → Approved / Declined (email each step). Docs in the private encrypted vault.
 
 ## Supplier portal
@@ -38,9 +39,10 @@ Browse/search/filter (price, THC/CBD, grow method, province, delivers to me, rat
 Base price per unit + optional price breaks, min order, order step, available qty, lead time; prices ex VAT, VAT shown.
 Ratings only from shops that received an order. Supplier scorecard (rating, on-time %, accuracy %, response time). Disputes within 48 h with photos. Audit log on every price/qty/status change.
 
-## Revenue (Shane to set numbers)
-Order commission (suggested 3–5%) · supplier plans (Free up to 10 listings / Pro) · featured listings · optional verification fee.
-Payments: launch = shop pays supplier directly (EFT/COD/account), KingFisher invoices suppliers monthly for fees.
+## Revenue
+Suppliers apply and list for FREE: no supplier plans, no featured listings, no verification fee.
+Only income stream: order commission (% of delivered orders, charged to supplier). Built in, launches at 0%; Shane sets the rate later.
+Payments: launch = shop pays supplier directly (EFT/COD/account); once commission is on, KingFisher invoices suppliers monthly.
 Phase 4 = in-app payments with automatic split via a SA gateway that accepts this category (to be confirmed).
 
 ## Data (new tables, all with RLS)
@@ -54,8 +56,12 @@ marketplace_disputes, marketplace_fees. Reuses categories, shops, stock batches,
 2. Supplier portal
 3. Shop marketplace browsing
 4. Ordering, receive into stock, ratings, disputes
-5. Fees/invoicing, payouts view, spend analytics, smart restock, featured listings
+5. Commission invoicing (0% at launch), payouts view, spend analytics, smart restock
 
-## Open decisions for Shane
-Commission %; free+Pro vs flat fee; businesses only or also home growers/clubs; open supplier sign-up early;
-CannaPOS shops only (recommended) or any shop; include seeds and clones.
+## Decisions (Shane, 10 Dec 2026)
+- Free to apply and list; no supplier plans, featured listings or verification fee.
+- Commission kept in the system, launches at 0%.
+- Anyone can apply; CIPC/ID/other documents optional.
+- No early waiting list; supplier sign-up opens with Phase 3.
+- Marketplace is for CannaPOS shops only.
+- No seeds and clones.
