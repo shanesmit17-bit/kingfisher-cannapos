@@ -30,9 +30,9 @@ till registration or staff changes. Data is never deleted.
 - RLS: only `is_platform_admin()` reads/writes these. Shop staff read their own org's licence status through a `my_licence()` function (status + ends_at only).
 
 ## Enforcement (database, not UI)
-- `bootstrap_organisation` changes from "first user ever" to "auth email has a granted, unused licence"; it links the licence to the new organisation.
+- `bootstrap_organisation` changes from "first user ever" to "auth email has a granted, unused licence"; it links the licence to the new organisation. Keep it inserting into `organisations` (an insert trigger seeds default product categories). Its `exists (select 1 from organisations)` check is the only one-organisation rule left; everything else is scoped by `organisation_id`, and staff/member numbers come from global sequences, so they don't clash between clients.
 - `licence_ok(org)` folded into the write policies / RPCs that sell, add members, change stock, register tills, add staff, and into `shops` insert (count ≤ `shops_allowed`).
-- `pin-login` edge function refuses till sign-in when locked/suspended. Offline tills keep the last status and re-check on sync.
+- `pin_login_check(code, pin, till_id, secret)` (used by the `pin-login` edge function) refuses till sign-in when locked/suspended. Offline tills keep the last status and re-check on sync.
 - Console actions run through a `licence-admin` edge function (checks platform admin + aal2, sends invite via `inviteUserByEmail`, writes `licence_events` and `audit_log`).
 - Privacy: console shows business-level data only (org, shops, staff counts, owner email). No member data.
 
