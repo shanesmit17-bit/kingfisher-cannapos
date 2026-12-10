@@ -138,4 +138,39 @@ select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check((select count(*) from staff_presence) = 0, 'stranger sees no presence');
 reset role;
 
+
+-- ───────────── Stage 3: products and stock ─────────────
+select pg_temp.check((select count(*) from categories) = 10, 'default categories seeded');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select set_config('t.flower', (select id::text from categories where name = 'Flower'), false);
+select set_config('t.papers', (select id::text from categories where name = 'Accessories'), false);
+select set_config('t.sup', (public.save_supplier(null, 'Cape Growers', 'Sipho', '0821112222', null, null, false)).id::text, false);
+select set_config('t.p1', (public.save_product(null, jsonb_build_object('category_id', current_setting('t.flower'), 'name', 'Durban Poison', 'price_cents', 12000, 'strain_type', 'sativa'), array['6001234567890'])).id::text, false);
+select set_config('t.p2', (public.save_product(null, jsonb_build_object('category_id', current_setting('t.papers'), 'name', 'King-size papers', 'price_cents', 2500), null)).id::text, false);
+select pg_temp.check((select sell_by from products where id = current_setting('t.p1')::uuid) = 'gram', 'flower sold by gram from category');
+select pg_temp.check((select count(*) from product_codes where product_id = current_setting('t.p1')::uuid) = 2, 'barcode plus label code');
+select pg_temp.check(pg_temp.fails(format($$select public.save_product(null, jsonb_build_object('category_id', %L, 'name', 'Clash', 'price_cents', 1), array['6001234567890'])$$, current_setting('t.papers'))), 'duplicate barcode blocked');
+select set_config('t.b1', (public.receive_stock(current_setting('t.shop')::uuid, current_setting('t.p1')::uuid, current_setting('t.sup')::uuid, 'dp-001', 412.5, 4500, null, 'first delivery')).id::text, false);
+select pg_temp.check(pg_temp.fails(format($$select public.receive_stock(%L, %L, %L, 'p-1', 2.5, 800, null, null)$$, current_setting('t.shop'), current_setting('t.p2'), current_setting('t.sup'))), 'unit product needs whole numbers');
+select public.receive_stock(current_setting('t.shop')::uuid, current_setting('t.p2')::uuid, current_setting('t.sup')::uuid, 'P-1', 50, 800, null, null);
+select pg_temp.check(public.adjust_stock(current_setting('t.b1')::uuid, 'waste', 2.5, 'dropped on floor') = 410, 'waste reduces stock');
+select pg_temp.check(public.adjust_stock(current_setting('t.b1')::uuid, 'count', 409, 'weekly count') = 409, 'count sets stock to what was counted');
+select pg_temp.check(pg_temp.fails(format($$select public.adjust_stock(%L, 'waste', 1000, 'too much')$$, current_setting('t.b1'))), 'stock cannot go below zero');
+select pg_temp.check((select on_hand from public.shop_stock(current_setting('t.shop')::uuid) where product_id = current_setting('t.p1')::uuid) = 409, 'shop stock adds up');
+reset role;
+select pg_temp.check(pg_temp.fails('update stock_moves set qty_delta = 1'), 'stock ledger cannot be edited');
+
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check((select count(*) from products) = 2, 'budtender sees products');
+select pg_temp.check((select count(*) from stock_batches) + (select count(*) from suppliers) + (select count(*) from stock_moves) = 0, 'budtender cannot see cost prices or suppliers');
+select pg_temp.check((select count(*) from public.find_products(current_setting('t.shop')::uuid, '6001234567890', null)) = 1, 'find product by barcode');
+select pg_temp.check((select on_hand from public.find_products(current_setting('t.shop')::uuid, 'durban', null)) = 409, 'find product by name with stock');
+select pg_temp.check(pg_temp.fails(format($$select public.receive_stock(%L, %L, %L, 'x', 1, 1, null, null)$$, current_setting('t.shop'), current_setting('t.p2'), current_setting('t.sup'))), 'budtender cannot receive stock');
+select pg_temp.check(pg_temp.fails(format($$select public.save_product(%L, jsonb_build_object('category_id', %L, 'name', 'Hack', 'price_cents', 1), null)$$, current_setting('t.p1'), current_setting('t.flower'))), 'budtender cannot change prices');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check((select count(*) from products) + (select count(*) from categories) = 0, 'stranger sees no catalogue');
+reset role;
+
 select 'ALL SECURITY TESTS PASSED' as result;
