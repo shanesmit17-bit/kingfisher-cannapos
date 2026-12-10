@@ -12,6 +12,10 @@ import StaffPage from "./pages/StaffPage";
 import TillsPage from "./pages/TillsPage";
 import ShopsPage from "./pages/ShopsPage";
 import AuditPage from "./pages/AuditPage";
+import MembersPage from "./pages/MembersPage";
+import NewMember from "./pages/NewMember";
+import MemberProfile from "./pages/MemberProfile";
+import ApprovalsPage from "./pages/ApprovalsPage";
 import { Loading, NoAccess, NotConfigured } from "./pages/Simple";
 
 function Gate() {
@@ -45,6 +49,10 @@ function Gate() {
           <Route path="/set-password" element={<SetPassword />} />
           <Route element={<Shell />}>
             <Route index element={<Today />} />
+            <Route path="members" element={<MembersPage />} />
+            <Route path="members/new" element={<NewMember />} />
+            <Route path="members/:id" element={<MemberProfile />} />
+            {state.canApproveMembers && <Route path="approvals" element={<ApprovalsPage />} />}
             {lead && <Route path="staff" element={<StaffPage />} />}
             {lead && <Route path="tills" element={<TillsPage />} />}
             {lead && <Route path="audit" element={<AuditPage />} />}

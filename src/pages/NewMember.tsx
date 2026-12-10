@@ -1,0 +1,188 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "../lib/auth";
+import { getTill } from "../lib/device";
+import { supabase, friendlyError, type Shop } from "../lib/supabase";
+import { ageOn, PRIVACY_VERSION, saIdBirthDate, uploadMemberFile, type Member } from "../lib/members";
+import PhotoCapture from "../components/PhotoCapture";
+import PrivacyNotice from "../components/PrivacyNotice";
+import SignaturePad, { type SignaturePadHandle } from "../components/SignaturePad";
+
+const STEPS = ["Details", "Privacy and signature", "ID document", "Member photo", "Done"];
+
+export default function NewMember() {
+  const { state } = useAuth();
+  const me = state.status === "ready" ? state.staff : null;
+  const token = state.status === "ready" ? state.session.access_token : "";
+  const nav = useNavigate();
+  const [step, setStep] = useState(0);
+  const [shops, setShops] = useState<Shop[]>([]);
+  const [business, setBusiness] = useState("our shop");
+  const [member, setMember] = useState<Member | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sigEmpty, setSigEmpty] = useState(true);
+  const [agree, setAgree] = useState(false);
+  const [marketing, setMarketing] = useState(false);
+  const [uploaded, setUploaded] = useState({ id_photo: false, selfie: false });
+  const sig = useRef<SignaturePadHandle>(null);
+  const [f, setF] = useState({
+    shop_id: getTill()?.shopId ?? me?.shop_id ?? "",
+    first_name: "", last_name: "", phone: "", email: "",
+    id_type: "sa_id" as "sa_id" | "passport", id_number: "", dob: "", country: "",
+  });
+
+  useEffect(() => {
+    if (!token) return;
+    void (async () => {
+      const [sh, org] = await Promise.all([
+        supabase.from("shops").select("*").is("archived_at", null).order("name"),
+        supabase.from("organisations").select("name").maybeSingle(),
+      ]);
+      const list = (sh.data ?? []) as Shop[];
+      setShops(list);
+      if (org.data?.name) setBusiness(org.data.name as string);
+      setF((x) => ({ ...x, shop_id: list.some((s) => s.id === x.shop_id) ? x.shop_id : list[0]?.id ?? "" }));
+    })();
+  }, [token]);
+
+  const idCheck = useMemo(() => {
+    const n = f.id_number.replace(/\s/g, "");
+    if (f.id_type !== "sa_id" || n.length === 0) return null;
+    if (n.length < 13) return { ok: false, text: `${13 - n.length} more digit${n.length === 12 ? "" : "s"}` };
+    const dob = saIdBirthDate(n);
+    if (!dob) return { ok: false, text: "This isn't a valid SA ID number. Check each digit." };
+    const age = ageOn(dob);
+    if (age < 18) return { ok: false, text: `Under 18 (${age}). Can't be signed up.` };
+    return { ok: true, text: `Valid · born ${dob.toLocaleDateString("en-ZA", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })} · age ${age}` };
+  }, [f.id_number, f.id_type]);
+
+  function details(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    if (f.id_type === "sa_id" && !idCheck?.ok) return setError(idCheck?.text ?? "Enter the SA ID number");
+    if (f.id_type === "passport" && f.dob && ageOn(new Date(f.dob + "T00:00:00Z")) < 18) return setError("Members must be 18 or older");
+    setStep(1);
+  }
+
+  async function register() {
+    setError("");
+    if (!agree) return setError("The member must read and accept the privacy notice");
+    if (sigEmpty) return setError("Ask the member to sign in the box");
+    setBusy(true);
+    try {
+      const { data, error: err } = await supabase.rpc("register_member", {
+        p_shop_id: f.shop_id, p_first_name: f.first_name, p_last_name: f.last_name, p_phone: f.phone, p_email: f.email,
+        p_id_type: f.id_type, p_id_number: f.id_number, p_date_of_birth: f.id_type === "passport" ? f.dob : null,
+        p_id_country: f.id_type === "passport" ? f.country : null, p_consent_version: PRIVACY_VERSION, p_marketing_opt_in: marketing,
+      });
+      if (err) throw err;
+      const m = data as Member;
+      setMember(m);
+      const blob = await sig.current!.toBlob();
+      if (blob) await uploadMemberFile(m.id, "signature", blob);
+      setStep(2);
+    } catch (e) { setError(friendlyError(e)); } finally { setBusy(false); }
+  }
+
+  return (
+    <>
+      <div>
+        <div className="eyebrow">Members</div>
+        <h1 style={{ marginTop: 8 }}>New member</h1>
+        <p className="muted" style={{ marginTop: 6 }}>About two minutes with the member at the counter. A manager approves them before their first purchase.</p>
+      </div>
+
+      <ol className="steps" aria-label="Progress">
+        {STEPS.map((s, i) => <li key={s} className={i < step ? "done" : i === step ? "now" : ""}><span>{i < step ? "✓" : i + 1}</span>{s}</li>)}
+      </ol>
+
+      {step === 0 && (
+        <form className="card form" onSubmit={details}>
+          <h3>Member details</h3>
+          <div className="form-row">
+            <div className="field"><label htmlFor="fn">First name</label><input id="fn" className="input" autoComplete="off" value={f.first_name} onChange={(e) => setF({ ...f, first_name: e.target.value })} required /></div>
+            <div className="field"><label htmlFor="ln">Surname</label><input id="ln" className="input" autoComplete="off" value={f.last_name} onChange={(e) => setF({ ...f, last_name: e.target.value })} required /></div>
+          </div>
+          <div className="form-row">
+            <div className="field"><label htmlFor="ph">Cell number</label><input id="ph" className="input mono" inputMode="tel" placeholder="082 123 4567" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} required minLength={9} /></div>
+            <div className="field"><label htmlFor="em">Email (optional)</label><input id="em" className="input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
+          </div>
+          <div className="segmented" role="radiogroup" aria-label="ID type">
+            {(["sa_id", "passport"] as const).map((t) => (
+              <button type="button" key={t} role="radio" aria-checked={f.id_type === t} onClick={() => setF({ ...f, id_type: t, id_number: "" })}>
+                {t === "sa_id" ? "South African ID" : "Passport"}
+              </button>
+            ))}
+          </div>
+          {f.id_type === "sa_id" ? (
+            <div className="field">
+              <label htmlFor="id">SA ID number</label>
+              <input id="id" className="input mono id-input" inputMode="numeric" maxLength={13} autoComplete="off" placeholder="13 digits"
+                value={f.id_number} onChange={(e) => setF({ ...f, id_number: e.target.value.replace(/\D/g, "") })} required />
+              {idCheck && <span className={`small ${idCheck.ok ? "online" : "offline"}`}>{idCheck.text}</span>}
+            </div>
+          ) : (
+            <div className="form-row">
+              <div className="field"><label htmlFor="pp">Passport number</label><input id="pp" className="input mono" autoComplete="off" value={f.id_number} onChange={(e) => setF({ ...f, id_number: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") })} required minLength={6} maxLength={12} /></div>
+              <div className="field"><label htmlFor="co">Country</label><input id="co" className="input" value={f.country} onChange={(e) => setF({ ...f, country: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="db">Date of birth</label><input id="db" className="input" type="date" value={f.dob} onChange={(e) => setF({ ...f, dob: e.target.value })} required /></div>
+            </div>
+          )}
+          {shops.length > 1 && me?.role === "owner" && (
+            <div className="field"><label htmlFor="sh">Home shop</label>
+              <select id="sh" className="input" value={f.shop_id} onChange={(e) => setF({ ...f, shop_id: e.target.value })}>
+                {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select></div>
+          )}
+          {error && <div className="error" role="alert">{error}</div>}
+          <div className="row"><button className="btn primary">Next: privacy and signature</button><Link className="btn ghost" to="/members">Cancel</Link></div>
+        </form>
+      )}
+
+      {step === 1 && (
+        <div className="card form">
+          <h3>Hand the tablet to the member</h3>
+          <PrivacyNotice business={business} />
+          <label className="check"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> I have read this and agree that {business} may keep my information as described.</label>
+          <label className="check"><input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} /> Send me specials and news (optional).</label>
+          <SignaturePad ref={sig} onChange={setSigEmpty} />
+          {error && <div className="error" role="alert">{error}</div>}
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <button className="btn primary" onClick={() => void register()} disabled={busy}>{busy ? "Saving securely…" : "Agree and continue"}</button>
+            <button className="btn ghost" onClick={() => sig.current?.clear()} disabled={busy}>Clear signature</button>
+            <button className="btn ghost" onClick={() => setStep(0)} disabled={busy}>Back</button>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && member && (
+        <div className="card form">
+          <h3>Photograph the ID document</h3>
+          <PhotoCapture memberId={member.id} kind="id_photo" onUploaded={() => setUploaded((u) => ({ ...u, id_photo: true }))} />
+          <div><button className="btn primary" disabled={!uploaded.id_photo} onClick={() => setStep(3)}>Next: member photo</button></div>
+        </div>
+      )}
+
+      {step === 3 && member && (
+        <div className="card form">
+          <h3>Take the member's photo</h3>
+          <PhotoCapture memberId={member.id} kind="selfie" onUploaded={() => setUploaded((u) => ({ ...u, selfie: true }))} />
+          <div><button className="btn primary" disabled={!uploaded.selfie} onClick={() => setStep(4)}>Finish</button></div>
+        </div>
+      )}
+
+      {step === 4 && member && (
+        <div className="card success-card">
+          <div className="success-mark" aria-hidden>✓</div>
+          <h2>{member.first_name} is signed up</h2>
+          <p className="muted">Member number <b className="mono" style={{ color: "var(--ink)" }}>{member.member_no}</b>. They're now waiting for approval. Once approved, their member card with QR code is ready to print or show on their phone.</p>
+          <div className="row" style={{ justifyContent: "center", flexWrap: "wrap" }}>
+            <button className="btn primary" onClick={() => nav(`/members/${member.id}`)}>Open member</button>
+            <button className="btn" onClick={() => { setMember(null); setStep(0); setAgree(false); setMarketing(false); setUploaded({ id_photo: false, selfie: false }); setF((x) => ({ ...x, first_name: "", last_name: "", phone: "", email: "", id_number: "", dob: "", country: "" })); }}>Sign up another</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
