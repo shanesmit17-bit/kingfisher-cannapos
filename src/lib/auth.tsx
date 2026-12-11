@@ -113,7 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // "Still here" signal for the owner's and manager's live staff view.
   useEffect(() => {
     if (!ready) return;
-    const beat = () => { void supabase.rpc("staff_heartbeat", { p_till_id: getTill()?.tillId ?? null }); };
+    const beat = () => { void supabase.rpc("staff_heartbeat", { p_till_id: getTill()?.tillId ?? null }).then(() => undefined, () => undefined); }; // .then() is what actually sends it
     beat();
     const t = window.setInterval(beat, 60_000);
     const onVisible = () => { if (document.visibilityState === "visible") beat(); };
