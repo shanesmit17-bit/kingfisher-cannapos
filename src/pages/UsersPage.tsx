@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import Icon from "../components/Icon";
 import { useAuth } from "../lib/auth";
 import { staffAdmin } from "../lib/api";
 import { supabase, friendlyError, type Role, type Shop, type Staff } from "../lib/supabase";
@@ -57,7 +58,7 @@ export default function UsersPage() {
   return (
     <>
       <div>
-        <div className="eyebrow">Admin · Super user</div>
+        <div className="row" style={{ gap: 10 }}><span className="su-badge"><Icon name="crown" size={13} />Super user</span><span className="eyebrow">Admin</span></div>
         <h1 style={{ marginTop: 8 }}>Users &amp; access</h1>
         <p className="muted" style={{ marginTop: 6 }}>Edit any account, change roles and shops, and reset sign-in details. Every change is recorded in the audit log.</p>
       </div>

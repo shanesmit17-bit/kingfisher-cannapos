@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import Icon from "../components/Icon";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, toCents } from "../lib/products";
 import { fmtTime } from "../lib/checkout";
@@ -80,7 +81,7 @@ export default function ConsolePage() {
     <>
       <div className="console-hero">
         <div>
-          <div className="eyebrow">KingFisher Console · system admin</div>
+          <div className="row" style={{ gap: 10 }}><span className="su-badge"><Icon name="crown" size={13} />Super user</span><span className="eyebrow">KingFisher Console · system admin</span></div>
           <h1 style={{ marginTop: 8 }}>Licences</h1>
           <p className="muted" style={{ marginTop: 6, maxWidth: 640 }}>
             Who may use CannaPOS. Grant after your invoice is paid, extend when they renew. Nothing locks by itself: only Suspend does,
