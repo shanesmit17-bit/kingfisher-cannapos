@@ -29,6 +29,7 @@ import CashUpPage from "./pages/CashUpPage";
 import ReportsPage from "./pages/ReportsPage";
 import PinLock from "./pages/PinLock";
 import ConsolePage from "./pages/ConsolePage";
+import Launcher from "./pages/Launcher";
 import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
 
 // A fresh profile for every member, so nothing from the previous member can be shown or acted on.
@@ -70,8 +71,11 @@ function Gate() {
       return (
         <Routes>
           <Route path="/set-password" element={<SetPassword />} />
+          {/* Owners and managers start on the workspace launcher; budtenders go straight to their shop. */}
+          {lead && <Route path="/start" element={<Launcher />} />}
+          <Route index element={lead ? <Navigate to="/start" replace /> : <Navigate to="/today" replace />} />
           <Route element={<Shell />}>
-            <Route index element={<Today />} />
+            <Route path="today" element={<Today />} />
             <Route path="checkout" element={<CheckoutPage />} />
             <Route path="sales" element={<SalesPage />} />
             <Route path="cash-up" element={<CashUpPage />} />

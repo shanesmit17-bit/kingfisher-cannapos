@@ -1,51 +1,19 @@
-import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Logo } from "./Brand";
-import Icon, { type IconName } from "./Icon";
+import Icon from "./Icon";
 import { OnlineStatus } from "./Online";
 import OutboxBanner from "./OutboxBanner";
+import QuickSearch from "./QuickSearch";
 import { useOutbox } from "../lib/offline";
 import { useNet } from "../lib/net";
 import { useMyLicence } from "../lib/licence";
 import { initials, useAuth } from "../lib/auth";
 import { getTill } from "../lib/device";
-import type { Role } from "../lib/supabase";
+import { chooseShop, useShopChoice } from "../lib/products";
+import { supabase, type Role } from "../lib/supabase";
+import { getWorkspace, HQ_MENU, HQ_ONLY, SHOP_MENU, SHOP_ONLY, setWorkspace, type MenuItem, type Workspace } from "../lib/workspace";
 
-interface Item { to: string; label: string; icon: IconName; roles: Role[]; approvers?: boolean; superuser?: boolean }
-interface Group { label: string | null; items: Item[] }
-const ALL: Role[] = ["owner", "manager", "budtender"];
-const LEAD: Role[] = ["owner", "manager"];
-// Menu grouped by job (Shane, 11 Dec): sell, run the shop, see the numbers, admin.
-const GROUPS: Group[] = [
-  { label: null, items: [{ to: "/", label: "Today", icon: "home", roles: ALL }] },
-  { label: "Sell", items: [
-    { to: "/checkout", label: "Checkout", icon: "checkout", roles: ALL },
-    { to: "/cash-up", label: "Cash-up", icon: "cash", roles: ALL },
-  ] },
-  { label: "Shop", items: [
-    { to: "/products", label: "Products", icon: "products", roles: ALL },
-    { to: "/stock", label: "Stock", icon: "stock", roles: LEAD },
-    { to: "/stock-take", label: "Stock take", icon: "target", roles: ALL },
-    { to: "/suppliers", label: "Suppliers", icon: "supplier", roles: LEAD },
-    { to: "/members", label: "Members", icon: "members", roles: ALL },
-    { to: "/approvals", label: "Approvals", icon: "idcard", roles: ALL, approvers: true },
-  ] },
-  { label: "Reports", items: [
-    { to: "/reports", label: "Reports", icon: "analytics", roles: LEAD },
-    { to: "/sales", label: "Sales", icon: "receipt", roles: ALL },
-  ] },
-  { label: "Admin", items: [
-    { to: "/shops", label: "Shops", icon: "shops", roles: ["owner"] },
-    { to: "/tills", label: "Tills", icon: "checkout", roles: LEAD },
-    { to: "/staff", label: "Staff", icon: "staff", roles: LEAD },
-    { to: "/users", label: "Users & access", icon: "key", roles: ["owner"], superuser: true },
-    { to: "/audit", label: "Audit log", icon: "shield", roles: LEAD },
-  ] },
-  { label: "KingFisher", items: [
-    { to: "/console", label: "Licence console", icon: "crown", roles: ["owner"], superuser: true },
-  ] },
-];
-const SOON: string[] = [];
 const ROLE_NAME: Record<Role, string> = { owner: "Owner", manager: "Manager", budtender: "Budtender", support: "Support" };
 
 export default function Shell() {
@@ -54,7 +22,18 @@ export default function Shell() {
   const online = useNet();
   const licence = useMyLicence();
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState(false);
   const loc = useLocation();
+  const { shops, shopId } = useShopChoice();
+  const isOwner = state.status === "ready" && state.staff.role === "owner";
+  // The menu follows the workspace: HQ-only screens switch to HQ, shop-only screens to the shop.
+  const [ws, setWs] = useState<Workspace>(() => (isOwner ? getWorkspace() : "shop"));
+  useEffect(() => {
+    if (!isOwner) return;
+    const p = loc.pathname;
+    const next: Workspace | null = HQ_ONLY.some((x) => p.startsWith(x)) ? "hq" : SHOP_ONLY.some((x) => p.startsWith(x)) ? "shop" : null;
+    if (next && next !== ws) { setWs(next); setWorkspace(next); }
+  }, [loc.pathname, isOwner, ws]);
   useEffect(() => { setOpen(false); }, [loc.pathname]);
   useEffect(() => {
     if (!open) return;
@@ -62,37 +41,52 @@ export default function Shell() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearch(true); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const [pending, setPending] = useState(0);
+  const token = state.status === "ready" ? state.session.access_token : "";
+  const approver = state.status === "ready" && state.canApproveMembers;
+  useEffect(() => {
+    if (!token || !approver) return;
+    void supabase.from("members").select("id", { count: "exact", head: true }).eq("status", "pending").then(({ count }) => setPending(count ?? 0));
+  }, [token, approver, loc.pathname]);
   if (state.status !== "ready") return null;
   const { staff } = state;
-  const allowed = (i: Item) => i.roles.includes(staff.role) && (!i.approvers || state.canApproveMembers) && (!i.superuser || !!staff.is_superuser);
-  const groups = GROUPS.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
+  const allowed = (i: MenuItem) => i.roles.includes(staff.role) && (!i.approvers || state.canApproveMembers) && (!i.superuser || !!staff.is_superuser);
+  const source = ws === "hq" && isOwner ? HQ_MENU : SHOP_MENU;
+  const groups = source.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
   const till = getTill();
   const lockLabel = staff.role === "budtender" ? "Lock till" : "Sign out";
-  // Counter look (brand revamp): at the till the menu shrinks to an icon rail so products get the room.
+  // Counter look: at the till the menu shrinks to an icon rail so products get the room.
   const counter = loc.pathname.startsWith("/checkout");
+  const shop = shops.find((x) => x.id === shopId);
+  const current = [...HQ_MENU, ...SHOP_MENU].flatMap((g) => g.items).find((i) => !i.soon && (loc.pathname === i.to || loc.pathname.startsWith(i.to + "/")));
+  const place = ws === "hq" && isOwner ? "Owner HQ" : shop?.name ?? till?.shopName ?? "Shop";
 
   const menu = (
     <>
+      <WorkspaceCard ws={isOwner ? ws : "shop"} shops={shops} shopId={shopId} role={staff.role}
+        onPick={(next, id) => { setWs(next); setWorkspace(next); if (id) chooseShop(id); }} />
       <nav className="nav" aria-label="Main">
         {groups.map((g, n) => (
           <div key={g.label ?? n} className="nav-group">
             {g.label && <div className="nav-label">{g.label}</div>}
-            {g.items.map((i) => <NavLink key={i.to} to={i.to} end={i.to === "/"} title={i.label}><Icon name={i.icon} size={19} /><span>{i.label}</span></NavLink>)}
+            {g.items.map((i) => i.soon
+              ? <span key={i.to} className="soon"><Icon name={i.icon} size={19} /><span>{i.label}</span><span className="soon-tag">SOON</span></span>
+              : <NavLink key={i.to} to={i.to} end={i.to === "/today"} title={i.label}><Icon name={i.icon} size={19} /><span>{i.label}</span>
+                  {i.count === "approvals" && pending > 0 && <span className="nav-count">{pending}</span>}</NavLink>)}
           </div>
         ))}
-        {SOON.length > 0 && (
-          <div className="nav-group">
-            <div className="nav-label">Coming next</div>
-            {SOON.map((s) => <span key={s} className="soon">{s}<small>Soon</small></span>)}
-          </div>
-        )}
       </nav>
       <div className="who">
         <div className="row">
           <span className="avatar">{initials(staff.full_name)}</span>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 600 }}>{staff.full_name}</div>
-            <div className="small muted mono">{staff.staff_code} · {ROLE_NAME[staff.role]}{staff.is_superuser ? " · Super user" : ""}</div>
+            <div className="small muted">{ROLE_NAME[staff.role]}{staff.is_superuser ? " · Super user" : ""}</div>
           </div>
         </div>
         <button className="btn small block lock-btn" title={lockLabel} onClick={() => {
@@ -105,7 +99,7 @@ export default function Shell() {
   );
 
   return (
-    <div className={`shell${counter ? " counter" : ""}`}>
+    <div className={`shell${counter ? " counter" : " office"}`}>
       <aside className="side"><Logo /><img className="side-mark" src="/brand/kingfisher-mark-hd.webp" alt="KingFisher" width={1400} height={1309} />{menu}</aside>
       <div>
         <header className="mobile-bar">
@@ -137,9 +131,10 @@ export default function Shell() {
               </span>
             </div>
           ) : (
-            <div className="topbar">
-              <span className="small muted row" style={{ gap: 8 }}>{till && <Icon name="checkout" size={15} />}{till ? `${till.tillName} · ${till.shopName}` : "Not a till device"}</span>
-              <span className="row desk-only" style={{ gap: 8 }}><OutboxBanner /><span className="pill"><OnlineStatus /></span></span>
+            <div className="office-bar">
+              <span className="crumbs">{place}{current && <> / <b>{current.label}</b></>}</span>
+              <button className="qs-btn" onClick={() => setSearch(true)} aria-label="Quick search"><Icon name="search" size={17} /><span className="qs-label">Search products, members, screens</span><kbd>Ctrl K</kbd></button>
+              <span className="row desk-only" style={{ gap: 8 }}><OutboxBanner />{till && <span className="pill"><Icon name="checkout" size={15} />{till.tillName}</span>}<span className="pill"><OnlineStatus /></span></span>
             </div>
           )}
           <LicenceBanner />
@@ -152,6 +147,46 @@ export default function Shell() {
           ) : <Outlet />}
         </main>
       </div>
+      {search && <QuickSearch onClose={() => setSearch(false)} shopId={shopId} items={[...HQ_MENU, ...SHOP_MENU].flatMap((g) => g.items).filter((i) => !i.soon && allowed(i) && (isOwner || !HQ_ONLY.includes(i.to)))} />}
+    </div>
+  );
+}
+
+// The card at the top of the menu: where you are, and a quick switch to another workspace or branch.
+function WorkspaceCard({ ws, shops, shopId, role, onPick }: {
+  ws: Workspace; shops: { id: string; name: string; code: string }[]; shopId: string; role: Role; onPick: (ws: Workspace, shopId?: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const nav = useNavigate();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", off); window.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", off); window.removeEventListener("keydown", esc); };
+  }, [open]);
+  const shop = shops.find((s) => s.id === shopId);
+  const lead = role === "owner" || role === "manager";
+  const hq = ws === "hq";
+  const badge = hq ? "HQ" : (shop?.code || shop?.name || "").slice(0, 2).toUpperCase() || "KF";
+  const title = hq ? "Owner HQ" : shop?.name ?? "Your shop";
+  const sub = hq ? `${shops.length} ${shops.length === 1 ? "branch" : "branches"}` : role === "owner" && shops.length > 1 ? `Branch ${Math.max(1, shops.findIndex((s) => s.id === shopId) + 1)} of ${shops.length}` : "Your branch";
+  const body = <><span className="ws-badge">{badge}</span><span style={{ minWidth: 0 }}><b>{title}</b><small>{sub}</small></span></>;
+  if (!lead) return <div className="ws"><div className="ws-btn" style={{ cursor: "default" }}>{body}</div></div>;
+  return (
+    <div className="ws" ref={ref}>
+      <button className="ws-btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((v) => !v)}>{body}<Icon name="chev" size={16} /></button>
+      {open && (
+        <div className="ws-menu" role="menu">
+          {role === "owner" && <button role="menuitem" className={hq ? "on" : ""} onClick={() => { onPick("hq"); setOpen(false); nav("/shops"); }}><Icon name="analytics" size={17} />Owner HQ</button>}
+          {role === "owner" && shops.map((s) => (
+            <button key={s.id} role="menuitem" className={!hq && s.id === shopId ? "on" : ""} onClick={() => { onPick("shop", s.id); setOpen(false); nav("/today"); }}><Icon name="shops" size={17} />{s.name}</button>
+          ))}
+          {role === "owner" && <div className="sep" />}
+          <Link role="menuitem" to="/start" onClick={() => setOpen(false)}><Icon name="home" size={17} />All workspaces</Link>
+        </div>
+      )}
     </div>
   );
 }

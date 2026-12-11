@@ -26,6 +26,19 @@ const ICONS = {
   scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 9v6M10 9v6M13 9v6M16 9v6"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   alert: '<path d="M12 4 21 19.5H3z"/><path d="M12 10v4M12 17h.01"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  chev: '<path d="m8 10 4 4 4-4"/>',
+  right: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  down: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  transfer: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
+  truck: '<path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/>',
+  leaf: '<path d="M12 21v-7M12 14c-1-4-4-6-8-6 1 4 4 6 8 6zm0 0c1-4 4-6 8-6-1 4-4 6-8 6zm0 0c-2-3-2-7 0-11 2 4 2 8 0 11z"/>',
+  filter: '<path d="M4 5h16l-6 7v6l-4 2v-8z"/>',
+  arrowup: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  arrowdn: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  user: '<circle cx="12" cy="8" r="3.4"/><path d="M5 20c0-3.7 3.1-6 7-6s7 2.3 7 6"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
 } as const;
 export type IconName = keyof typeof ICONS;
 

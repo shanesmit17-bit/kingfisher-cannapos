@@ -65,8 +65,8 @@ export function HoursChart({ now, before, liveHour }: { now: Insights["by_hour"]
         <defs><linearGradient id="kfbar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#2ee6f0" /><stop offset="1" stopColor="#0a8fb8" /></linearGradient></defs>
         {ticks.map((t, i) => (
           <g key={t}>
-            <line x1={pl} x2={w} y1={y(t)} y2={y(t)} stroke="#1e4650" strokeDasharray={i ? "2 4" : undefined} />
-            <text x={pl - 10} y={y(t) + 4} textAnchor="end" fill="#6b8990" fontFamily="JetBrains Mono, monospace" fontSize="11">{short(t)}</text>
+            <line x1={pl} x2={w} y1={y(t)} y2={y(t)} stroke="#d5e4e7" strokeDasharray={i ? "2 4" : undefined} />
+            <text x={pl - 10} y={y(t) + 4} textAnchor="end" fill="#6b8990" fontFamily="Inter, sans-serif" fontSize="11">{short(t)}</text>
           </g>
         ))}
         {hours.map((h, i) => {
@@ -74,17 +74,17 @@ export function HoursChart({ now, before, liveHour }: { now: Insights["by_hour"]
           const v = nowMap.get(h);
           return (
             <g key={h}>
-              {i % every === 0 && <text x={x + bw / 2} y={H - 6} textAnchor="middle" fill="#6b8990" fontFamily="JetBrains Mono, monospace" fontSize="11">{label(h)}</text>}
+              {i % every === 0 && <text x={x + bw / 2} y={H - 6} textAnchor="middle" fill="#6b8990" fontFamily="Inter, sans-serif" fontSize="11">{label(h)}</text>}
               {v ? <rect x={x + bw * 0.2} y={y(v)} width={bw * 0.6} height={Math.max(2, H - pb - y(v))} rx={Math.min(5, bw * 0.15)} fill="url(#kfbar)"><title>{`${label(h)}: ${money(v)}`}</title></rect>
-                : <rect x={x + bw * 0.2} y={H - pb - 3} width={bw * 0.6} height={3} rx={1.5} fill="#12303a" />}
+                : <rect x={x + bw * 0.2} y={H - pb - 3} width={bw * 0.6} height={3} rx={1.5} fill="#dbe7ea" />}
             </g>
           );
         })}
         {line && <path d={line} fill="none" stroke="#ff8a2a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" opacity=".9" />}
         {liveHour !== null && liveHour >= first && liveHour <= last && (
           <g>
-            <line x1={pl + (liveHour - first + 1) * bw} x2={pl + (liveHour - first + 1) * bw} y1={pt} y2={H - pb} stroke="#1fd1e0" strokeOpacity=".35" strokeDasharray="3 3" />
-            <text x={pl + (liveHour - first + 1) * bw + 6} y={pt + 10} fill="#1fd1e0" fontSize="11" fontWeight="600" fontFamily="Inter, sans-serif">Now</text>
+            <line x1={pl + (liveHour - first + 1) * bw} x2={pl + (liveHour - first + 1) * bw} y1={pt} y2={H - pb} stroke="#0a8fb8" strokeOpacity=".45" strokeDasharray="3 3" />
+            <text x={pl + (liveHour - first + 1) * bw + 6} y={pt + 10} fill="#0a8fb8" fontSize="11" fontWeight="600" fontFamily="Inter, sans-serif">Now</text>
           </g>
         )}
       </svg>

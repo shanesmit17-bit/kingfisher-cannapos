@@ -1,107 +1,166 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import Icon, { type IconName } from "../components/Icon";
 import { useAuth } from "../lib/auth";
-import { supabase, type Staff } from "../lib/supabase";
-import { describe, loadPresence, type Presence } from "../lib/presence";
+import { supabase } from "../lib/supabase";
+import { money, qty, useShopChoice, type SellBy } from "../lib/products";
+
+interface Recent { sale_no: string; total_cents: number; created_at: string; staff_name: string; member_name: string | null; top_item: string | null; lines: number; paid_by: string | null }
+interface Low { product_id: string; name: string; sell_by: SellBy; on_hand: number; low_stock_at: number }
+interface ShopToday {
+  timezone: string; sales_cents: number; sales_count: number; members_served: number; last_week_cents: number; grams_sold: number; by_hour: number[];
+  members_active: number; members_new: number; pending_members: number; recent: Recent[]; low_stock: Low[]; low_stock_count: number;
+}
 
 function greeting(): string {
   const h = new Date().getHours();
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
+const initialsOf = (n: string) => n.split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
+const PAID: Record<string, string> = { cash: "Cash", card: "Card", account: "Account" };
 
+// The shop's "Today" page (restructure Phase A, mockups v2): four figure blocks, quick actions, live sales and stock watch.
 export default function Today() {
   const { state } = useAuth();
-  const [counts, setCounts] = useState<{ staff: number | null; tills: number | null; events: number | null } | null>(null);
+  const { shops, shopId } = useShopChoice();
   const isLead = state.status === "ready" && state.staff.role !== "budtender";
-  const [members, setMembers] = useState<{ active: number | null; pending: number | null } | null>(null);
   const token = state.status === "ready" ? state.session.access_token : "";
-  const [team, setTeam] = useState<{ staff: Staff[]; presence: Presence[]; tills: { id: string; name: string }[] } | null>(null);
+  const [t, setT] = useState<ShopToday | null>(null);
+  const [members, setMembers] = useState<{ active: number | null; pending: number | null } | null>(null);
 
   useEffect(() => {
-    if (!isLead || !token) return;
-    const pull = () => void Promise.all([supabase.from("staff").select("*").eq("active", true).neq("role", "owner").order("full_name"), loadPresence()])
-      .then(([s, p]) => setTeam({ staff: (s.data ?? []) as Staff[], presence: p.presence, tills: p.tills }));
+    if (!isLead || !token || !shopId) return;
+    let live = true;
+    const pull = () => void supabase.rpc("shop_today", { p_shop_id: shopId }).then(({ data }) => { if (live && data) setT(data as ShopToday); });
     pull();
-    const t = window.setInterval(pull, 30_000);
-    return () => window.clearInterval(t);
-  }, [isLead, token]);
+    const timer = window.setInterval(pull, 60_000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [isLead, token, shopId]);
 
   useEffect(() => {
-    if (!token) return;
+    if (isLead || !token) return;
     Promise.all([
       supabase.from("members").select("id", { count: "exact", head: true }).eq("status", "active"),
       supabase.from("members").select("id", { count: "exact", head: true }).eq("status", "pending"),
     ]).then(([a, p]) => setMembers({ active: a.error ? null : a.count ?? 0, pending: p.error ? null : p.count ?? 0 }));
-  }, [token]);
-
-  useEffect(() => {
-    if (!isLead || !token) return;
-    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    Promise.all([
-      supabase.from("staff").select("id", { count: "exact", head: true }).eq("active", true),
-      supabase.from("tills").select("id", { count: "exact", head: true }).is("revoked_at", null),
-      supabase.from("audit_log").select("id", { count: "exact", head: true }).gte("created_at", since),
-    ]).then(([s, t, a]) => setCounts({ staff: s.error ? null : s.count ?? 0, tills: t.error ? null : t.count ?? 0, events: a.error ? null : a.count ?? 0 }));
   }, [isLead, token]);
 
   if (state.status !== "ready") return null;
   const first = state.staff.full_name.split(" ")[0];
+  const shop = shops.find((s) => s.id === shopId);
+  const change = t && t.last_week_cents > 0 ? ((t.sales_cents - t.last_week_cents) / t.last_week_cents) * 100 : null;
+  const pending = isLead ? t?.pending_members : members?.pending;
+  const approvals = state.canApproveMembers ? "/approvals" : "/members";
 
   return (
     <>
-      <div>
-        <div className="eyebrow">Today</div>
-        <h1 style={{ marginTop: 8 }}>{greeting()}, {first}</h1>
-        <p className="muted" style={{ marginTop: 6 }}>Calm counter, sharp numbers. Members, stock and checkout are live, and the till keeps selling through load-shedding.</p>
-      </div>
-      <div className="grid tiles">
-        <Link to="/members/new" className="card tile action"><div className="small muted">Counter</div><div className="action-title">+ New member</div></Link>
-        <Link to="/members" className="card tile action"><div className="small muted">Find or scan</div><div className="action-title">Members</div></Link>
-        <div className="card tile"><div className="small muted">Active members</div><div className="figure">{members?.active ?? "–"}</div></div>
-        <Link to={state.canApproveMembers ? "/approvals" : "/members"} className="card tile action"><div className="small muted">Waiting for approval</div><div className="figure" style={{ color: members?.pending ? "var(--ember)" : undefined }}>{members?.pending ?? "–"}</div></Link>
-      </div>
-      {isLead && (
-        <div className="grid tiles">
-          <div className="card tile"><div className="small muted">Active staff</div><div className="figure">{counts?.staff ?? "–"}</div></div>
-          <div className="card tile"><div className="small muted">Registered tills</div><div className="figure">{counts?.tills ?? "–"}</div></div>
-          <div className="card tile"><div className="small muted">Logged actions, last 24 h</div><div className="figure">{counts?.events ?? "–"}</div></div>
+      <div className="ph">
+        <div><h1>{greeting()}, {first}</h1><p>{shop?.name ?? "Your shop"}</p></div>
+        <div className="ph-actions">
+          <Link to="/checkout" className="btn ember"><Icon name="checkout" size={18} />Open till</Link>
         </div>
-      )}
-      {isLead && team && (() => {
-        const tillName = (id: string | null) => (id ? team.tills.find((t) => t.id === id)?.name ?? null : null);
-        const rows = team.staff.filter((s) => s.id !== state.staff.id).map((s) => ({ s, v: describe(team.presence.find((p) => p.staff_id === s.id), tillName) }))
-          .sort((a, b) => Number(b.v.online) - Number(a.v.online));
-        const on = rows.filter((r) => r.v.online).length;
-        return (
+      </div>
+
+      <div className="stats">
+        {isLead ? (
+          <>
+            <Stat tone="" icon="analytics" label="Today's sales" value={t ? money(t.sales_cents) : "–"}
+              note={change !== null ? <><b>{change >= 0 ? "▲" : "▼"} {Math.abs(change).toFixed(1)}%</b>vs last week</> : t ? <>{t.sales_count} {t.sales_count === 1 ? "sale" : "sales"}</> : null}
+              spark={t && t.by_hour.length > 1 ? t.by_hour : undefined} />
+            <Stat tone="dark" icon="members" label="Active members" value={t ? t.members_active.toLocaleString("en-ZA") : "–"}
+              note={t && t.members_new > 0 ? <><b>+{t.members_new}</b>joined today</> : null} />
+            <Stat tone="ember" icon="idcard" label="Waiting for approval" value={pending ?? "–"} to={approvals} note={<>tap to review</>} />
+            <Stat tone="green" icon="products" label="Flower sold" value={t ? qty(t.grams_sold, "gram") : "–"}
+              note={t && t.low_stock_count > 0 ? <><b>{t.low_stock_count}</b>running low</> : t ? <>stock looks good</> : null} />
+          </>
+        ) : (
+          <>
+            <Stat tone="dark" icon="members" label="Active members" value={members?.active ?? "–"} />
+            <Stat tone="ember" icon="idcard" label="Waiting for approval" value={members?.pending ?? "–"} to={approvals} note={<>tap to review</>} />
+          </>
+        )}
+      </div>
+
+      <div className="acts">
+        <Act to="/members/new" icon="plus" tone="">New member</Act>
+        {isLead ? <Act to="/stock" icon="truck" tone="dark">Receive stock</Act> : <Act to="/members" icon="search" tone="dark">Find a member</Act>}
+        <Act to="/stock-take" icon="target" tone="ember">Stock take</Act>
+        <Act to="/cash-up" icon="cash" tone="green">Cash-up</Act>
+      </div>
+
+      {isLead && (
+        <div className="split2">
           <div className="card">
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <h3>On shift now</h3>
-              <Link to="/staff" className="small">All staff →</Link>
-            </div>
-            <p className="small muted" style={{ marginTop: 4 }}>{on === 0 ? "Nobody else is signed in right now." : `${on} of ${rows.length} signed in. Updates every 30 seconds.`}</p>
-            <ul className="shift">
-              {rows.map(({ s, v }) => (
-                <li key={s.id} className={v.online ? "" : "off"}>
-                  <span className="avatar">{s.full_name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</span>
-                  <div><b>{s.full_name}</b><div className="small muted">{s.role === "manager" ? "Manager" : "Budtender"} · {v.detail || v.label}</div></div>
-                  <span className={`badge ${v.online ? "ok" : "off"}`}><span className={`dot ${v.online ? "on" : "idle"}`} />{v.label}</span>
+            <div className="row-between"><h3>Live sales</h3><span className="live-chip"><i />Live</span></div>
+            {t && t.recent.length === 0 && <div className="empty-note">No sales yet today.</div>}
+            <ul className="feed">
+              {t?.recent.map((r) => (
+                <li key={r.sale_no}>
+                  <span className="av-sm">{initialsOf(r.staff_name)}</span>
+                  <span style={{ minWidth: 0 }}>
+                    <b>{r.member_name ?? "Walk-in"} · {r.top_item ?? "Sale"}{r.lines > 1 ? ` +${r.lines - 1}` : ""}</b>
+                    <small>{r.staff_name.split(" ")[0]} · {new Date(r.created_at).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: t.timezone })}{r.paid_by ? ` · ${r.paid_by.split("+").map((m) => PAID[m] ?? m).join(" + ")}` : ""}</small>
+                  </span>
+                  <span className="amt">{money(r.total_cents)}</span>
                 </li>
               ))}
             </ul>
+            <div style={{ marginTop: 10 }}><Link to="/sales" className="small">All sales →</Link></div>
           </div>
-        );
-      })()}
-
-      <div className="card">
-        <h3>Your access</h3>
-        <ul className="muted" style={{ margin: "10px 0 0", paddingLeft: 18, display: "grid", gap: 6 }}>
-          {state.staff.role === "owner" && <li>Everything across all shops, including staff rights and shop settings.</li>}
-          {state.staff.role === "manager" && <li>Your shop's staff, tills and audit log. You can add budtenders and reset their PINs.</li>}
-          {state.staff.role === "budtender" && <li>Member sign-ups and look-ups. Selling arrives with Checkout.</li>}
-          <li>Member approvals: {state.canApproveMembers ? <b className="online">allowed</b> : "not allowed"}.</li>
-          <li>This screen locks itself after 15 quiet minutes.</li>
-        </ul>
-      </div>
+          <div className="card">
+            <div className="row-between"><h3>Stock watch</h3><Link to="/products" className="small">Inventory →</Link></div>
+            {t && t.low_stock.length === 0 && <div className="empty-note">Nothing is running low.</div>}
+            {t && t.low_stock.length > 0 && (
+              <div className="table-wrap" style={{ marginTop: 10 }}>
+                <table>
+                  <thead><tr><th>Product</th><th className="num">Left</th><th>Level</th></tr></thead>
+                  <tbody>
+                    {t.low_stock.map((l) => {
+                      const pct = Math.max(3, Math.min(100, (l.on_hand / Math.max(1, l.low_stock_at * 2)) * 100));
+                      const col = l.on_hand <= 0 ? "#c93636" : pct < 25 ? "#f26a1b" : "#ffb347";
+                      return (
+                        <tr key={l.product_id}>
+                          <td><Link to={`/products/${l.product_id}`} style={{ color: "inherit", textDecoration: "none", fontWeight: 600 }}>{l.name}</Link></td>
+                          <td className="num" style={{ color: l.on_hand <= 0 ? "#c93636" : "#a8560c", fontWeight: 600 }}>{qty(l.on_hand, l.sell_by)}</td>
+                          <td><span className="lvl"><i style={{ width: `${pct}%`, background: col }} /></span></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="row" style={{ marginTop: 14 }}><Link to="/stock" className="btn primary small"><Icon name="truck" size={16} />Receive stock</Link></div>
+          </div>
+        </div>
+      )}
     </>
   );
+}
+
+function Stat({ tone, icon, label, value, note, spark, to }: { tone: string; icon: IconName; label: string; value: ReactNode; note?: ReactNode; spark?: number[]; to?: string }) {
+  const inner = (
+    <>
+      <div className="stat-k"><span><Icon name={icon} size={18} /></span>{label}</div>
+      <div className="stat-v">{value}</div>
+      {note && <div className="stat-d">{note}</div>}
+      {spark && <StatSpark values={spark} />}
+    </>
+  );
+  return to ? <Link to={to} className={`stat ${tone}`}>{inner}</Link> : <div className={`stat ${tone}`}>{inner}</div>;
+}
+
+function StatSpark({ values }: { values: number[] }) {
+  const max = Math.max(...values), min = Math.min(...values);
+  const d = values.map((v, i) => `${i ? "L" : "M"}${((i / (values.length - 1)) * 100).toFixed(2)} ${(40 - ((v - min) / (max - min || 1)) * 30).toFixed(2)}`).join(" ");
+  return (
+    <svg className="stat-spark" viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden>
+      <path d={`${d} L100 44 L0 44Z`} fill="rgba(255,255,255,.18)" />
+      <path d={d} fill="none" stroke="#fff" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+function Act({ to, icon, tone, children }: { to: string; icon: IconName; tone: string; children: ReactNode }) {
+  return <Link to={to} className="act"><span className={`act-ic ${tone}`}><Icon name={icon} size={24} /></span>{children}</Link>;
 }

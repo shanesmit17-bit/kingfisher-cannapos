@@ -12,6 +12,7 @@ import "@fontsource/jetbrains-mono/700.css";
 import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/brand.css";
+import "./styles/office.css";
 import App from "./App";
 
 createRoot(document.getElementById("root")!).render(
