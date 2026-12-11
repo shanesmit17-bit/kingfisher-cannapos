@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Logo } from "./Brand";
 import { OnlineStatus } from "./Online";
+import OutboxBanner from "./OutboxBanner";
+import { useOutbox } from "../lib/offline";
+import { useNet } from "../lib/net";
 import { initials, useAuth } from "../lib/auth";
 import { getTill } from "../lib/device";
 import type { Role } from "../lib/supabase";
@@ -37,11 +40,13 @@ const GROUPS: Group[] = [
     { to: "/audit", label: "Audit log", roles: LEAD },
   ] },
 ];
-const SOON = ["Offline mode"];
+const SOON: string[] = [];
 const ROLE_NAME: Record<Role, string> = { owner: "Owner", manager: "Manager", budtender: "Budtender", support: "Support" };
 
 export default function Shell() {
-  const { state, signOut } = useAuth();
+  const { state, lock } = useAuth();
+  const outbox = useOutbox();
+  const online = useNet();
   const [open, setOpen] = useState(false);
   const loc = useLocation();
   useEffect(() => { setOpen(false); }, [loc.pathname]);
@@ -67,10 +72,12 @@ export default function Shell() {
             {g.items.map((i) => <NavLink key={i.to} to={i.to} end={i.to === "/"}>{i.label}</NavLink>)}
           </div>
         ))}
-        <div className="nav-group">
-          <div className="nav-label">Coming next</div>
-          {SOON.map((s) => <span key={s} className="soon">{s}<small>Soon</small></span>)}
-        </div>
+        {SOON.length > 0 && (
+          <div className="nav-group">
+            <div className="nav-label">Coming next</div>
+            {SOON.map((s) => <span key={s} className="soon">{s}<small>Soon</small></span>)}
+          </div>
+        )}
       </nav>
       <div className="who">
         <div className="row">
@@ -80,7 +87,11 @@ export default function Shell() {
             <div className="small muted mono">{staff.staff_code} · {ROLE_NAME[staff.role]}{staff.is_superuser ? " · Super user" : ""}</div>
           </div>
         </div>
-        <button className="btn small block" onClick={() => void signOut()}>{lockLabel}</button>
+        <button className="btn small block" onClick={() => {
+          const mine = outbox.filter((o) => o.staffId === staff.id && o.tillId === till?.tillId).length;
+          if (mine && !online && !confirm(`${mine} offline ${mine === 1 ? "sale is" : "sales are"} still waiting. ${lockLabel} anyway? They send next time you sign in on this till.`)) return;
+          void lock();
+        }}>{lockLabel}</button>
       </div>
     </>
   );
@@ -96,6 +107,7 @@ export default function Shell() {
           <Logo />
           <span className="pill"><OnlineStatus /></span>
         </header>
+        <div className="mobile-outbox"><OutboxBanner /></div>
         {open && (
           <div className="drawer-wrap" onClick={() => setOpen(false)}>
             <aside className="drawer" role="dialog" aria-modal="true" aria-label="Menu" onClick={(e) => e.stopPropagation()}>
@@ -107,7 +119,7 @@ export default function Shell() {
         <main className="main">
           <div className="topbar">
             <span className="small muted">{till ? `${till.tillName} · ${till.shopName}` : "Not a till device"}</span>
-            <span className="pill desk-only"><OnlineStatus /></span>
+            <span className="row desk-only" style={{ gap: 8 }}><OutboxBanner /><span className="pill"><OnlineStatus /></span></span>
           </div>
           <Outlet />
         </main>

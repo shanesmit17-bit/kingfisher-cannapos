@@ -6,6 +6,7 @@ import { OnlineStatus } from "../components/Online";
 import { getTill } from "../lib/device";
 import { supabase, friendlyError } from "../lib/supabase";
 import { useClock } from "../lib/useOnline";
+import { rememberPin } from "../lib/offline";
 
 import { SUPABASE_KEY, SUPABASE_URL } from "../lib/supabase";
 
@@ -32,6 +33,8 @@ export default function TillSignIn() {
       });
       const body = (await res.json().catch(() => ({}))) as { token_hash?: string; error?: string };
       if (!res.ok || !body.token_hash) throw new Error(body.error ?? "Sign-in failed. Try again.");
+      // The PIN was right: keep a slow salted hash so the till can be unlocked during load-shedding.
+      await rememberPin(code, pin);
       const { error: otpErr } = await supabase.auth.verifyOtp({ token_hash: body.token_hash, type: "magiclink" });
       if (otpErr) throw otpErr;
     } catch (err) {
@@ -73,7 +76,7 @@ export default function TillSignIn() {
             </div>
           )}
           <div className="status">
-            <OnlineStatus />
+            <OnlineStatus signIn />
             <Link to="/manager">Manager or owner sign-in</Link>
           </div>
         </div>

@@ -15,6 +15,7 @@ export function ReceiptSlip({ r, copy = false }: { r: R; copy?: boolean }) {
         {r.shop.phone && <div>Tel {r.shop.phone}</div>}
         {r.shop.vat_number && <div>VAT no. {r.shop.vat_number}</div>}
         <div className="slip-title">{r.status === "voided" ? "VOIDED" : r.shop.vat_number ? "TAX INVOICE" : "SALES SLIP"}{copy ? " · COPY" : ""}</div>
+        {r.offline && <div className="slip-title">OFFLINE SALE</div>}
       </div>
       <div className="slip-row"><span>Sale</span><span>{r.sale_no}</span></div>
       <div className="slip-row"><span>Date</span><span>{fmtTime(r.created_at, true, r.shop.timezone)}</span></div>
@@ -26,7 +27,7 @@ export function ReceiptSlip({ r, copy = false }: { r: R; copy?: boolean }) {
         <div key={l.id} className="slip-line">
           <div className="slip-row"><b>{l.name}</b><span>{randCents(l.line_cents)}</span></div>
           <div className="slip-sub">
-            {l.sell_by === "gram" ? grams(l.qty) : `${Number(l.qty)} ×`} @ {randCents(l.unit_price_cents)}{l.sell_by === "gram" ? "/g" : ""} · Batch {l.batch_code}
+            {l.sell_by === "gram" ? grams(l.qty) : `${Number(l.qty)} ×`} @ {randCents(l.unit_price_cents)}{l.sell_by === "gram" ? "/g" : ""}{l.batch_code ? ` · Batch ${l.batch_code}` : ""}
             {Number(l.refunded_qty) > 0 && <> · returned {l.sell_by === "gram" ? grams(l.refunded_qty) : Number(l.refunded_qty)}</>}
           </div>
         </div>
@@ -44,6 +45,8 @@ export function ReceiptSlip({ r, copy = false }: { r: R; copy?: boolean }) {
       {r.status === "voided" && <div className="slip-center slip-void">Voided {r.voided_at ? fmtTime(r.voided_at, true, r.shop.timezone) : ""}{r.voided_by_name ? <> by <span className="nowrap">{r.voided_by_name}</span></> : ""}<br />{r.void_reason}</div>}
       <hr />
       <div className="slip-center slip-foot">
+        {r.offline && <>Made during a power or internet outage. The final sale number is issued when the till reconnects; quote the reference above.<br /></>}
+        {!r.offline && r.offline_at && <>Sold offline at {fmtTime(r.offline_at, true, r.shop.timezone)}.<br /></>}
         Thank you for visiting {r.shop.name}.<br />Keep this slip for returns.<br />
         <span>CannaPOS · KingFisher Retail Solutions</span>
       </div>

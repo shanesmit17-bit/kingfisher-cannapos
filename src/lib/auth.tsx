@@ -2,6 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Session } from "@supabase/supabase-js";
 import { getTill } from "./device";
 import { supabase, type Staff } from "./supabase";
+import { isNetworkError } from "./checkout";
+import { isOnline, onNetChange, reachable, reportNetwork } from "./net";
+import { canPinUnlock, refreshSnapshot, syncOutbox } from "./offline";
 
 export type AuthState =
   | { status: "loading" }
@@ -14,8 +17,13 @@ export type AuthState =
 
 interface AuthApi {
   state: AuthState;
+  /** Offline lock: the screen is locked and only this staff member's PIN (checked on the device) opens it. */
+  locked: boolean;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
+  /** Lock the till: signs out when online; when the internet is down, locks with the PIN instead. */
+  lock: () => Promise<void>;
+  unlock: () => void;
 }
 
 const Ctx = createContext<AuthApi | null>(null);
@@ -27,6 +35,13 @@ const ACTIVE_KEY = "cannapos.lastActive";
 const markActive = () => { try { localStorage.setItem(ACTIVE_KEY, String(Date.now())); } catch { /* private mode */ } };
 const lastActiveAt = () => Number(localStorage.getItem(ACTIVE_KEY) ?? Date.now());
 
+// Who was signed in last on this device, so the till keeps working when the internet drops (load-shedding).
+const STAFF_KEY = "cannapos.staffCache";
+interface StaffCache { userId: string; staff: Staff; canApprove: boolean }
+function cachedStaff(userId: string): StaffCache | null {
+  try { const c = JSON.parse(localStorage.getItem(STAFF_KEY) ?? "null") as StaffCache | null; return c?.userId === userId ? c : null; } catch { return null; }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: "loading" });
 
@@ -34,17 +49,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // put a signed-out screen back into a signed-in state.
   const gen = useRef(0);
 
+  const [locked, setLocked] = useState(false);
+
   const resolve = useCallback(async (session: Session | null, fresh = false) => {
     const mine = ++gen.current;
     const set = (s: AuthState) => { if (mine === gen.current) setState(s); };
     if (!session) return set({ status: "signed-out" });
     // The idle lock also counts time the browser was closed.
     if (fresh) markActive();
-    else if (Date.now() - lastActiveAt() >= IDLE_MS.other) {
+    const expired = !fresh && Date.now() - lastActiveAt() >= IDLE_MS.other;
+    const { data: staff, error: staffErr } = await supabase.rpc("current_staff").single<Staff>();
+    if (staffErr && isNetworkError(staffErr)) {
+      // No internet: carry on as the person who was signed in, if we know them. Locked with their PIN if they were idle.
+      reportNetwork(false);
+      const c = cachedStaff(session.user.id);
+      if (!c) return set({ status: "error", message: "Can't reach CannaPOS right now." });
+      if (expired) {
+        if (!canPinUnlock(c.staff.staff_code)) { await supabase.auth.signOut({ scope: "local" }); return set({ status: "signed-out" }); }
+        if (mine === gen.current) setLocked(true);
+      }
+      return set({ status: "ready", session, staff: c.staff, canApproveMembers: c.canApprove });
+    }
+    if (expired) {
       await supabase.auth.signOut({ scope: "local" });
       return set({ status: "signed-out" });
     }
-    const { data: staff, error: staffErr } = await supabase.rpc("current_staff").single<Staff>();
     if (staffErr) return set({ status: "error", message: "Can't reach CannaPOS right now." });
     if (!staff?.id) {
       const { data: setUp, error: setUpErr } = await supabase.rpc("is_system_set_up");
@@ -62,13 +91,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
     const { data: canApprove } = await supabase.rpc("has_right", { p_right: "approve_members" });
+    if (mine === gen.current) {
+      try { localStorage.setItem(STAFF_KEY, JSON.stringify({ userId: session.user.id, staff, canApprove: Boolean(canApprove) } satisfies StaffCache)); } catch { /* private mode */ }
+      setLocked(false);
+    }
     set({ status: "ready", session, staff, canApproveMembers: Boolean(canApprove) });
   }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => resolve(data.session));
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_OUT") { gen.current++; setState({ status: "signed-out" }); }
+      if (event === "SIGNED_OUT") { gen.current++; setLocked(false); setState({ status: "signed-out" }); }
       else if (event === "SIGNED_IN" || event === "MFA_CHALLENGE_VERIFIED" || event === "USER_UPDATED") {
         // Defer: supabase-js warns against awaiting other calls inside this callback.
         setTimeout(() => resolve(session, true), 0);
@@ -79,10 +112,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     gen.current++;
-    try { await supabase.rpc("staff_signed_out"); } catch { /* offline: drops off after 3 minutes anyway */ }
+    try { await supabase.rpc("staff_signed_out").then(() => undefined, () => undefined); } catch { /* offline: drops off after 3 minutes anyway */ }
     await supabase.auth.signOut({ scope: "local" });
+    setLocked(false);
     setState({ status: "signed-out" });
   }, []);
+
+  const staffCode = state.status === "ready" ? state.staff.staff_code : "";
+  const staffId = state.status === "ready" ? state.staff.id : "";
+  const lock = useCallback(async () => {
+    // Signing out without internet would leave nobody able to sign back in, so lock with the PIN instead.
+    if (staffCode && canPinUnlock(staffCode) && !(await reachable())) { setLocked(true); return; }
+    const till = getTill();
+    if (staffId && till) await syncOutbox(staffId, till.tillId).catch(() => 0);
+    await signOut();
+  }, [staffCode, staffId, signOut]);
+  const unlock = useCallback(() => { markActive(); setLocked(false); }, []);
 
   const refresh = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
@@ -99,7 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     markActive();
     let last = 0;
     const mark = () => { const now = Date.now(); if (now - last > 5_000) { last = now; markActive(); } };
-    const check = () => { if (Date.now() - lastActiveAt() >= limit) void signOut(); };
+    const check = () => { if (!locked && Date.now() - lastActiveAt() >= limit) void lock(); };
     const events = ["pointerdown", "pointermove", "keydown", "touchstart", "scroll", "wheel", "input"] as const;
     events.forEach((e) => window.addEventListener(e, mark, { passive: true }));
     const onVisible = () => { if (document.visibilityState === "visible") check(); };
@@ -110,7 +155,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", onVisible);
       events.forEach((e) => window.removeEventListener(e, mark));
     };
-  }, [ready, role, signOut]);
+  }, [ready, role, lock, locked]);
+
+  // Locked offline and the internet is back: send this person's waiting sales, then a normal sign-out (PIN sign-in works again).
+  useEffect(() => {
+    if (!ready || !locked) return;
+    const go = () => { if (isOnline()) void lock(); };
+    go();
+    return onNetChange(go);
+  }, [ready, locked, lock]);
+
+  // Offline mode: keep the till's copy of products and members fresh, and send waiting sales when the internet is back.
+  useEffect(() => {
+    const till = getTill();
+    if (!ready || !staffId || !till) return;
+    let stopped = false;
+    const sync = async () => {
+      if (stopped || !isOnline()) return;
+      const sent = await syncOutbox(staffId, till.tillId);
+      if (sent > 0 && !stopped) void refreshSnapshot(till.tillId);
+    };
+    void refreshSnapshot(till.tillId).then(sync);
+    const t1 = window.setInterval(() => void sync(), 30_000);
+    const t2 = window.setInterval(() => { if (isOnline()) void refreshSnapshot(till.tillId); }, 10 * 60_000);
+    const off = onNetChange(() => { if (isOnline()) void sync(); });
+    return () => { stopped = true; window.clearInterval(t1); window.clearInterval(t2); off(); };
+  }, [ready, staffId]);
 
   // "Still here" signal for the owner's and manager's live staff view.
   useEffect(() => {
@@ -123,7 +193,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", onVisible); };
   }, [ready]);
 
-  const api = useMemo(() => ({ state, refresh, signOut }), [state, refresh, signOut]);
+  const api = useMemo(() => ({ state, locked, refresh, signOut, lock, unlock }), [state, locked, refresh, signOut, lock, unlock]);
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
 }
 

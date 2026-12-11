@@ -364,6 +364,30 @@ select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check(pg_temp.fails(format($$select * from public.stock_take_sheet(%L)$$, current_setting('t.st'))), 'stranger cannot see a stock take');
 reset role;
 
+-- ───────────── Offline mode ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select set_config('t.snap', public.offline_snapshot(current_setting('t.till2')::uuid)::text, false);
+select pg_temp.check(jsonb_array_length(current_setting('t.snap')::jsonb -> 'products') >= 2, 'snapshot has products');
+select pg_temp.check(exists (select 1 from jsonb_array_elements(current_setting('t.snap')::jsonb -> 'members') m where m ->> 'id' = current_setting('t.m1') and (m ->> 'today_g')::numeric = 3), 'snapshot has members with today''s grams');
+select pg_temp.check(current_setting('t.snap') !~* 'id_number|date_of_birth|id_last4|selfie', 'snapshot never carries ID details');
+select pg_temp.check(pg_temp.fails(format($$select public.offline_snapshot(%L)$$, current_setting('t.till'))), 'budtender cannot pull another till''s snapshot');
+select set_config('t.os1', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'member_id', current_setting('t.m1'),
+  'offline_at', now() - interval '2 hours',
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p1'), 'qty', 500, 'unit_price_cents', 12000)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 6000000))))).id::text, false);
+select pg_temp.check((select offline_flags @> array['over_limit','stock_short'] and offline_at is not null from sales where id = current_setting('t.os1')::uuid), 'offline sale over stock and limit is kept and flagged');
+select pg_temp.check((select sum(qty) from sale_lines where sale_id = current_setting('t.os1')::uuid) = 500, 'offline sale books every gram');
+select set_config('t.os2', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+  'offline_at', now() - interval '1 hour',
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2000)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2000))))).id::text, false);
+select pg_temp.check((select total_cents = 2000 and offline_flags = array['price_changed'] from sales where id = current_setting('t.os2')::uuid), 'offline sale keeps the cached price and flags it');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'offline_at', now() - interval '20 days', 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%impossible time%'), 'offline time sanity check');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'offline_at', now(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%need the internet%'), 'no on-account sales offline');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1, 'unit_price_cents', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 1))))$$, current_setting('t.till2'), current_setting('t.p2')), '%must add up%'), 'online sales ignore a price sent by the till');
+reset role;
+
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');

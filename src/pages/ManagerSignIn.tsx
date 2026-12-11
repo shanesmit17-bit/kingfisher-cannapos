@@ -52,7 +52,7 @@ export default function ManagerSignIn() {
             <button className="btn primary block" disabled={busy}>{busy ? "Signing in…" : "Continue"}</button>
           </form>
           <div className="status">
-            <OnlineStatus />
+            <OnlineStatus signIn />
             <span><button type="button" className="btn ghost small" onClick={reset}>Forgot password</button> <Link to="/signin">Till sign-in</Link></span>
           </div>
         </div>

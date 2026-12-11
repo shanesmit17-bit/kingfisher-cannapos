@@ -33,6 +33,9 @@ export interface Receipt {
   lines: ReceiptLine[];
   payments: { method: PayMethod; amount_cents: number; tendered_cents: number | null }[];
   refunds: { amount_cents: number; method: PayMethod; reason: string; created_at: string; staff_name: string }[];
+  /** Made on this till without internet: not on the server yet, so no final sale number. */
+  offline?: boolean;
+  offline_at?: string | null; offline_flags?: string[] | null;
 }
 
 export const lineCents = (l: Pick<CartLine, "qty" | "priceCents">) => Math.round(l.qty * l.priceCents);

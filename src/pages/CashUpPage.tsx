@@ -5,6 +5,7 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, toCents } from "../lib/products";
 import { fmtTime } from "../lib/checkout";
+import { useOutbox } from "../lib/offline";
 
 interface Summary { till_id: string; till_name: string; since: string; sales_count: number; sales_cents: number; vat_cents: number; cash_cents: number; card_cents: number; account_cents: number; cash_refunds_cents: number; refunds_cents: number; voids_count: number; last_sale_at: string | null }
 interface CashUp { id: string; till_id: string; staff_id: string; period_start: string; period_end: string; float_cents: number; expected_cash_cents: number; counted_cash_cents: number; variance_cents: number; card_cents: number; sales_count: number; sales_cents: number; notes: string | null }
@@ -28,6 +29,8 @@ export default function CashUpPage() {
   const [result, setResult] = useState<CashUp | null>(null);
   const [historyError, setHistoryError] = useState("");
   const gen = useRef(0);
+  // Offline sales not yet on the server would make the drawer look over: send them first.
+  const waiting = useOutbox().filter((o) => o.tillId === tillId).length;
 
   useEffect(() => {
     if (!token || !lead) return;
@@ -93,6 +96,7 @@ export default function CashUpPage() {
         )}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
+      {waiting > 0 && <div className="error" role="alert">{waiting} offline {waiting === 1 ? "sale from this till hasn't" : "sales from this till haven't"} reached the server yet. Their cash is in the drawer, so cash-up waits until they've sent (tap the "waiting to send" button at the top).</div>}
 
       {sumOk && sum && (
         <>
@@ -116,7 +120,7 @@ export default function CashUpPage() {
               <div className={`pay-change ${variance === 0 ? "" : "short"}`}><span>{variance === 0 ? "Balances exactly" : variance > 0 ? "Over by" : "Short by"}</span><span className="mono">{money(Math.abs(variance))}</span></div>
             )}
             <div className="field"><label htmlFor="nt">Notes (optional)</label><input id="nt" className="input" placeholder="e.g. R20 note torn, kept in drawer" value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
-            <button className="btn primary" disabled={busy || variance === null} onClick={() => void submit()}>{busy ? "Saving…" : "Finish cash-up"}</button>
+            <button className="btn primary" disabled={busy || variance === null || waiting > 0} onClick={() => void submit()}>{busy ? "Saving…" : "Finish cash-up"}</button>
             <p className="small muted">After cash-up a new period starts on this till. Sales before it can only be refunded, not voided.</p>
           </div>
         </>

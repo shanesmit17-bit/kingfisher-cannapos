@@ -6,7 +6,16 @@ import { money, useShopChoice } from "../lib/products";
 import { METHOD_LABEL, SHOP_TZ, addDaysYmd, fmtTime, grams, isYmd, shopDayStart, shopYmd, type PayMethod, type Receipt } from "../lib/checkout";
 import { PrintableReceipt, ReceiptSlip, printReceipt } from "../components/Receipt";
 
-interface SaleRow { id: string; sale_no: string; created_at: string; total_cents: number; status: "completed" | "voided"; staff_id: string; member_id: string | null; till_id: string }
+interface SaleRow { id: string; sale_no: string; created_at: string; total_cents: number; status: "completed" | "voided"; staff_id: string; member_id: string | null; till_id: string; offline_at: string | null; offline_flags: string[] | null }
+// Why an offline sale needs a manager's eye (the sale is recorded either way: it already happened at the counter).
+const FLAG_LABEL: Record<string, string> = {
+  stock_short: "sold more than the system had: count the stock",
+  over_limit: "member went over a limit",
+  price_changed: "price changed while offline: sold at the old price",
+  product_not_for_sale: "a product was taken off sale while offline",
+  member_suspended: "member was suspended", member_pending: "member wasn't approved", member_declined: "member was declined", member_archived: "member was archived",
+};
+export const flagText = (f: string[] | null | undefined) => (f ?? []).map((x) => FLAG_LABEL[x] ?? x.replace(/_/g, " ")).join("; ");
 
 export default function SalesPage() {
   const { state } = useAuth();
@@ -34,7 +43,7 @@ export default function SalesPage() {
     const all: SaleRow[] = [];
     let err: unknown = null;
     for (let page = 0; page < 50; page++) {
-      const r = await supabase.from("sales").select("id,sale_no,created_at,total_cents,status,staff_id,member_id,till_id").eq("shop_id", shopId)
+      const r = await supabase.from("sales").select("id,sale_no,created_at,total_cents,status,staff_id,member_id,till_id,offline_at,offline_flags").eq("shop_id", shopId)
         .gte("created_at", from).lt("created_at", to).order("created_at", { ascending: false }).range(page * 1000, page * 1000 + 999);
       if (r.error) { err = r.error; break; }
       all.push(...((r.data ?? []) as SaleRow[]));
@@ -105,8 +114,8 @@ export default function SalesPage() {
             <tbody>
               {shown.map((r) => (
                 <tr key={r.id} style={loading ? { opacity: .5, pointerEvents: "none" } : undefined} onClick={() => void openSale(r.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") void openSale(r.id); }}>
-                  <td className="mono muted">{fmtTime(r.created_at)}</td>
-                  <td className="mono">{r.sale_no}</td>
+                  <td className="mono muted">{fmtTime(r.offline_at ?? r.created_at)}</td>
+                  <td className="mono">{r.sale_no}{r.offline_at && <span className={`badge ${r.offline_flags ? "warn" : ""}`} title={flagText(r.offline_flags) || "Sold during an outage"} style={{ marginLeft: 6 }}>Offline{r.offline_flags ? " · check" : ""}</span>}</td>
                   <td>{names[r.staff_id] ?? "–"}</td>
                   <td className="mono"><b>{money(Number(r.total_cents))}</b></td>
                   <td>{r.status === "voided" ? <span className="badge danger">Voided</span> : refunded[r.id] ? <span className="badge warn">Refund {money(refunded[r.id]!)}</span> : <span className="badge ok">Paid</span>}</td>
@@ -167,6 +176,7 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
 
         {mode === "view" && (
           <>
+            {r.offline_flags && r.offline_flags.length > 0 && <div className="notice small">Sold offline. Please check: {flagText(r.offline_flags)}.</div>}
             <div className="slip-preview"><ReceiptSlip r={r} /></div>
             <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
               <button className="btn" onClick={printReceipt}>Reprint</button>

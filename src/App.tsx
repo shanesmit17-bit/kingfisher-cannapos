@@ -27,6 +27,7 @@ import CheckoutPage from "./pages/CheckoutPage";
 import SalesPage from "./pages/SalesPage";
 import CashUpPage from "./pages/CashUpPage";
 import ReportsPage from "./pages/ReportsPage";
+import PinLock from "./pages/PinLock";
 import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
 
 // A fresh profile for every member, so nothing from the previous member can be shown or acted on.
@@ -36,7 +37,8 @@ function KeyedMemberProfile() {
 }
 
 function Gate() {
-  const { state } = useAuth();
+  const { state, locked } = useAuth();
+  if (state.status === "ready" && locked) return <PinLock />;
   switch (state.status) {
     case "loading":
       return <Loading />;

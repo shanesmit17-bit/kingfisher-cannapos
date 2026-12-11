@@ -52,7 +52,7 @@ export default function Today() {
       <div>
         <div className="eyebrow">Today</div>
         <h1 style={{ marginTop: 8 }}>{greeting()}, {first}</h1>
-        <p className="muted" style={{ marginTop: 6 }}>Calm counter, sharp numbers. Members, stock and checkout are live. Offline mode is next.</p>
+        <p className="muted" style={{ marginTop: 6 }}>Calm counter, sharp numbers. Members, stock and checkout are live, and the till keeps selling through load-shedding.</p>
       </div>
       <div className="grid tiles">
         <Link to="/members/new" className="card tile action"><div className="small muted">Counter</div><div className="action-title">+ New member</div></Link>
