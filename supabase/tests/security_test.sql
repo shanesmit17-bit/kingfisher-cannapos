@@ -344,6 +344,26 @@ select public.admin_update_staff(current_setting('t.owner')::uuid, current_setti
 select pg_temp.check(exists (select 1 from audit_log where action = 'PIN_RESET' and record_id = current_setting('t.owner')), 'super user resets an owner PIN');
 reset role;
 
+-- ───────────── Stock take ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select set_config('t.st', (public.start_stock_take(current_setting('t.shop')::uuid, null, 'Friday count')).id::text, false);
+select pg_temp.check(pg_temp.fails_with(format($$select public.start_stock_take(%L, null, null)$$, current_setting('t.shop')), '%already open%'), 'one open stock take per shop');
+select set_config('t.onhand', (select on_hand::text from public.shop_stock(current_setting('t.shop')::uuid) where product_id = current_setting('t.p1')::uuid), false);
+select public.count_stock_take_line(current_setting('t.st')::uuid, current_setting('t.p1')::uuid, current_setting('t.onhand')::numeric - 2, 'two short');
+select pg_temp.check((select system_qty is null and counted_qty = current_setting('t.onhand')::numeric - 2 from public.stock_take_sheet(current_setting('t.st')::uuid) where product_id = current_setting('t.p1')::uuid), 'budtender counts blind');
+select pg_temp.check(pg_temp.fails(format($$select * from stock_take_lines where take_id = %L$$, current_setting('t.st'))), 'lines not readable directly');
+select public.submit_stock_take(current_setting('t.st')::uuid, false);
+select pg_temp.check(pg_temp.fails_with(format($$select public.approve_stock_take(%L)$$, current_setting('t.st')), '%manager or owner%'), 'budtender cannot approve');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check((select system_qty from public.stock_take_sheet(current_setting('t.st')::uuid) where product_id = current_setting('t.p1')::uuid) = current_setting('t.onhand')::numeric, 'manager sees expected');
+select pg_temp.check((public.approve_stock_take(current_setting('t.st')::uuid) ->> 'changed')::int = 1, 'manager approves');
+select pg_temp.check((select on_hand from public.shop_stock(current_setting('t.shop')::uuid) where product_id = current_setting('t.p1')::uuid) = current_setting('t.onhand')::numeric - 2, 'stock corrected to the count');
+select pg_temp.check(pg_temp.fails_with(format($$select public.count_stock_take_line(%L, %L, 1, null)$$, current_setting('t.st'), current_setting('t.p1')), '%no longer open%'), 'closed stock take cannot be changed');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check(pg_temp.fails(format($$select * from public.stock_take_sheet(%L)$$, current_setting('t.st'))), 'stranger cannot see a stock take');
+reset role;
+
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');

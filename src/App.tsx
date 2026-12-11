@@ -13,6 +13,7 @@ import TillsPage from "./pages/TillsPage";
 import ShopsPage from "./pages/ShopsPage";
 import ShopPage from "./pages/ShopPage";
 import UsersPage from "./pages/UsersPage";
+import StockTakePage from "./pages/StockTakePage";
 import AuditPage from "./pages/AuditPage";
 import MembersPage from "./pages/MembersPage";
 import NewMember from "./pages/NewMember";
@@ -80,6 +81,7 @@ function Gate() {
             <Route path="products/new" element={lead ? <ProductPage /> : <Navigate to="/products" replace />} />
             <Route path="products/:id" element={<ProductPage />} />
             {lead && <Route path="stock" element={<StockPage />} />}
+            <Route path="stock-take" element={<StockTakePage />} />
             {lead && <Route path="suppliers" element={<SuppliersPage />} />}
             {lead && <Route path="staff" element={<StaffPage />} />}
             {lead && <Route path="tills" element={<TillsPage />} />}

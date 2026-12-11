@@ -20,6 +20,7 @@ const GROUPS: Group[] = [
   { label: "Shop", items: [
     { to: "/products", label: "Products", roles: ALL },
     { to: "/stock", label: "Stock", roles: LEAD },
+    { to: "/stock-take", label: "Stock take", roles: ALL },
     { to: "/suppliers", label: "Suppliers", roles: LEAD },
     { to: "/members", label: "Members", roles: ALL },
     { to: "/approvals", label: "Approvals", roles: ALL, approvers: true },
