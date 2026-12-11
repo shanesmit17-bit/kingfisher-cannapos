@@ -206,7 +206,7 @@ th.num, td.num { text-align: right; }
 .mix li > span:last-child { display: flex; align-items: baseline; white-space: nowrap; }
 .nav a { min-height: 37px; }
 .nav { gap: 10px; }
-.strain-dot.indica { color: #7fc8ff; } .strain-dot.cbd { color: #c9d8db; } .badge.strain.cbd { color: #c9d8db; }
+.badge.strain.cbd { color: #c9d8db; }
 /* With the icon rail the till keeps the sale ticket beside the products on a landscape tablet. */
 @media (min-width: 961px) and (max-width: 1100px) {
   .shell.counter .pos { grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; }

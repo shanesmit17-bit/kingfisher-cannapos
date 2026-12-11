@@ -1,160 +1,214 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
-import { isLow, money, qty, useShopChoice, type Batch, type Category, type Product } from "../lib/products";
-import ProductThumb from "../components/ProductThumb";
-import { ReceiveStock } from "../components/StockDialogs";
+import { money, qty, useShopChoice, type Batch, type SellBy } from "../lib/products";
+import Icon from "../components/Icon";
+import { AdjustStock, PickProduct, REASON_CODE, ReceiveStock, type PickedProduct } from "../components/StockDialogs";
 
-interface Move { id: number; created_at: string; product_id: string; qty_delta: number; reason: string; note: string | null; created_by: string | null }
-const REASON: Record<string, string> = { receive: "Received", sale: "Sold", refund: "Refund", count: "Stock count", waste: "Waste", correction: "Correction", transfer_in: "Transfer in", transfer_out: "Transfer out" };
+// Stock movements: every gram in and out, with the balance before and after. Replaces the old Stock page.
+interface Move {
+  id: number; product_id: string; created_at: string; reason: string; reason_code: string | null; note: string | null; qty_delta: number;
+  before_qty: number; after_qty: number; product_name: string; sell_by: SellBy; batch_code: string; value_cents: number | null; staff_name: string | null; sale_no: string | null;
+}
+interface Ledger {
+  totals: { in_grams: number; in_units: number; in_count: number; sold_grams: number; sold_units: number; adjust_grams: number; adjust_units: number; adjust_value_cents: number; transfer_grams: number; net_grams: number; net_units: number; moves: number };
+  moves: Move[];
+  flags: { count_gaps: { name: string; sell_by: SellBy; qty: number }[]; expiring: { name: string; batch_code: string; expiry_date: string; sell_by: SellBy; left_qty: number }[] };
+}
+type Period = "today" | "7" | "30";
+type Kind = "all" | "in" | "sold" | "adjust" | "transfer";
+
+const KIND: Record<string, Kind> = { receive: "in", sale: "sold", refund: "sold", count: "adjust", waste: "adjust", correction: "adjust", transfer_in: "transfer", transfer_out: "transfer" };
+const CHIP: Record<string, [string, string]> = {
+  receive: ["Received", "ok"], sale: ["Sold", "blue"], refund: ["Refund", "ok"], count: ["Count", "warn"], waste: ["Waste", "bad"], correction: ["Correction", "warn"],
+  transfer_in: ["Transfer in", "violet"], transfer_out: ["Transfer out", "violet"],
+};
+const DOT: Record<Kind, string> = { all: "", in: "#2bb5d0", sold: "#5a5fd6", adjust: "#ef6a28", transfer: "#8f6bf0" };
+
+const n = (v: number) => Number(v).toLocaleString("en-ZA", { minimumFractionDigits: 1, maximumFractionDigits: 3 });
+const signed = (v: number, sellBy: SellBy) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${qty(Math.abs(v), sellBy)}${sellBy === "unit" ? (Math.abs(v) === 1 ? " unit" : " units") : ""}`;
+const initials = (name: string | null) => (name ?? "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+const dayLabel = (d: Date) => {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((today.getTime() - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  const date = d.toLocaleDateString("en-ZA", { weekday: "short", day: "numeric", month: "short" });
+  return diff === 0 ? `Today · ${date}` : diff === 1 ? `Yesterday · ${date}` : date;
+};
+
+function reasonText(m: Move) {
+  const code = m.reason_code ? REASON_CODE[m.reason_code] : null;
+  const base = m.reason === "sale" ? "Sale" : m.reason === "refund" ? "Refund" : m.reason === "receive" ? `Delivery · ${m.batch_code}` : code ?? (m.reason === "count" ? "Stock count" : "");
+  return [base, m.note].filter(Boolean).join(" · ");
+}
 
 export default function StockPage() {
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";
-  const nav = useNavigate();
   const { shops, shopId, setShopId, canSwitch } = useShopChoice();
-  const [products, setProducts] = useState<Product[]>([]);
-  const [cats, setCats] = useState<Category[]>([]);
-  const [batches, setBatches] = useState<Batch[]>([]);
-  const [moves, setMoves] = useState<Move[]>([]);
-  const [staff, setStaff] = useState<Record<string, string>>({});
-  const [filter, setFilter] = useState<"all" | "low" | "out" | "expiring">("all");
-  const [pick, setPick] = useState("");
-  const [receiving, setReceiving] = useState<Product | null>(null);
+  const [period, setPeriod] = useState<Period>("7");
+  const [kind, setKind] = useState<Kind>("all");
+  const [data, setData] = useState<Ledger | null>(null);
   const [error, setError] = useState("");
+  const [picking, setPicking] = useState<"receive" | "adjust" | null>(null);
+  const [receiving, setReceiving] = useState<PickedProduct | null>(null);
+  const [adjustFor, setAdjustFor] = useState<{ p: PickedProduct; batches: Batch[] } | null>(null);
+  const [adjust, setAdjust] = useState<{ b: Batch; sellBy: SellBy } | null>(null);
   const [toast, setToast] = useState("");
-  const [historyError, setHistoryError] = useState("");
   const gen = useRef(0);
 
   const load = useCallback(async () => {
     if (!shopId) return;
-    const mine = ++gen.current; // a slower answer for a previously chosen shop is thrown away
-    const [p, c, b, m, s] = await Promise.all([
-      supabase.from("products").select("*").is("archived_at", null).order("name"),
-      supabase.from("categories").select("*").order("sort"),
-      supabase.rpc("shop_batches", { p_shop_id: shopId, p_product_id: null }),
-      supabase.from("stock_moves").select("id,created_at,product_id,qty_delta,reason,note,created_by").eq("shop_id", shopId).order("created_at", { ascending: false }).limit(25),
-      supabase.from("staff").select("id,full_name"),
-    ]);
+    const mine = ++gen.current;
+    const to = new Date(Date.now() + 60_000);
+    const from = new Date(); from.setHours(0, 0, 0, 0);
+    if (period !== "today") from.setDate(from.getDate() - (Number(period) - 1));
+    const { data: d, error: err } = await supabase.rpc("stock_movements", { p_shop_id: shopId, p_from: from.toISOString(), p_to: to.toISOString() });
     if (mine !== gen.current) return;
-    setError(p.error || b.error ? friendlyError(p.error ?? b.error) : "");
-    setHistoryError(m.error ? friendlyError(m.error) : "");
-    setProducts((p.data ?? []) as Product[]);
-    setCats((c.data ?? []) as Category[]);
-    setBatches(((b.data ?? []) as Batch[]).map((x) => ({ ...x, on_hand: Number(x.on_hand), received_qty: Number(x.received_qty) })));
-    setMoves((m.data ?? []) as Move[]);
-    setStaff(Object.fromEntries(((s.data ?? []) as { id: string; full_name: string }[]).map((x) => [x.id, x.full_name])));
-  }, [shopId]);
+    if (err) { setError(friendlyError(err)); return; }
+    setError("");
+    setData(d as Ledger);
+  }, [shopId, period]);
   useEffect(() => { if (token) void load(); }, [load, token]);
 
-  const soon = Date.now() + 30 * 864e5;
-  const rows = useMemo(() => products.map((p) => {
-    const bs = batches.filter((b) => b.product_id === p.id);
-    const onHand = bs.reduce((s, b) => s + b.on_hand, 0);
-    const value = bs.reduce((s, b) => s + b.on_hand * b.cost_cents, 0);
-    const expiring = bs.some((b) => b.on_hand > 0 && b.expiry_date && new Date(b.expiry_date).getTime() < soon);
-    return { p, onHand, value, expiring, low: isLow(onHand, p.low_stock_at) };
-  }), [products, batches, soon]);
-  const shown = rows.filter((r) => filter === "all" || (filter === "low" && r.low && r.onHand > 0) || (filter === "out" && r.onHand <= 0) || (filter === "expiring" && r.expiring));
-  const totalValue = rows.reduce((s, r) => s + r.value, 0);
-  const counts = { low: rows.filter((r) => r.low && r.onHand > 0).length, out: rows.filter((r) => r.onHand <= 0).length, expiring: rows.filter((r) => r.expiring).length };
-  const pname = (id: string) => products.find((p) => p.id === id);
+  const done = (m: string) => { setReceiving(null); setAdjust(null); setToast(m); setTimeout(() => setToast(""), 3500); void load(); };
+
+  async function pickedForAdjust(p: PickedProduct) {
+    setPicking(null);
+    const { data: b, error: err } = await supabase.rpc("shop_batches", { p_shop_id: shopId, p_product_id: p.id });
+    if (err) return setError(friendlyError(err));
+    const list = ((b ?? []) as Batch[]).map((x) => ({ ...x, on_hand: Number(x.on_hand), received_qty: Number(x.received_qty) }))
+      .sort((a, c) => (c.on_hand > 0 ? 1 : 0) - (a.on_hand > 0 ? 1 : 0) || a.received_at.localeCompare(c.received_at));
+    if (list.length === 0) return setError(`${p.name} has no stock batches yet. Receive stock first.`);
+    if (list.length === 1) return setAdjust({ b: list[0]!, sellBy: p.sell_by });
+    setAdjustFor({ p, batches: list });
+  }
+
+  const t = data?.totals;
+  const moves = (data?.moves ?? []).filter((m) => kind === "all" || KIND[m.reason] === kind);
+  const counts: Record<Kind, number> = { all: data?.moves.length ?? 0, in: 0, sold: 0, adjust: 0, transfer: 0 };
+  (data?.moves ?? []).forEach((m) => { counts[KIND[m.reason] ?? "adjust"]++; });
+  const groups: { label: string; list: Move[] }[] = [];
+  moves.forEach((m) => {
+    const label = dayLabel(new Date(m.created_at));
+    const g = groups[groups.length - 1];
+    if (g && g.label === label) g.list.push(m); else groups.push({ label, list: [m] });
+  });
+  const units = (g: number, u: number) => {
+    const sg = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "");
+    const gs = `${sg(g)}${n(Math.abs(g))} g`, us = `${sg(u)}${Math.abs(u).toLocaleString("en-ZA")} units`;
+    return g || !u ? { main: gs, sub: u ? us : "" } : { main: us, sub: "" };
+  };
+  const shopName = shops.find((s) => s.id === shopId)?.name ?? "";
+  const periodText = period === "today" ? "today" : `last ${period} days`;
+  const gaps = data?.flags.count_gaps ?? [], expiring = data?.flags.expiring ?? [];
+
+  const inn = units(t?.in_grams ?? 0, t?.in_units ?? 0);
+  const sold = units(-(t?.sold_grams ?? 0), -(t?.sold_units ?? 0));
+  const adj = units(t?.adjust_grams ?? 0, t?.adjust_units ?? 0);
+  const net = units(t?.net_grams ?? 0, t?.net_units ?? 0);
 
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", alignItems: "flex-end" }}>
+      <div className="ph">
         <div>
-          <div className="eyebrow">CannaPOS Stock</div>
-          <h1 style={{ marginTop: 8 }}>Stock</h1>
-          <p className="muted" style={{ marginTop: 6 }}>Live levels, value at cost, and every delivery, count and loss on record.</p>
+          <h1>Stock movements</h1>
+          <p>{shopName} · {periodText}</p>
         </div>
-        {canSwitch && (
-          <select className="input" style={{ width: "auto", minHeight: 44 }} value={shopId} onChange={(e) => setShopId(e.target.value)} aria-label="Shop">
-            {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        )}
-      </div>
-
-      <div className="grid tiles">
-        <div className="card tile"><div className="small muted">Stock value at cost</div><div className="figure">{money(Math.round(totalValue))}</div></div>
-        <button className="card tile action" onClick={() => setFilter("low")}><div className="small muted">Running low</div><div className="figure" style={{ color: counts.low ? "var(--warning)" : undefined }}>{counts.low}</div></button>
-        <button className="card tile action" onClick={() => setFilter("out")}><div className="small muted">Out of stock</div><div className="figure" style={{ color: counts.out ? "var(--danger)" : undefined }}>{counts.out}</div></button>
-        <button className="card tile action" onClick={() => setFilter("expiring")}><div className="small muted">Expiring within 30 days</div><div className="figure" style={{ color: counts.expiring ? "var(--ember)" : undefined }}>{counts.expiring}</div></button>
-      </div>
-
-      <div className="card receive-bar">
-        <div><h3>Delivery arrived?</h3><p className="small muted" style={{ marginTop: 4 }}>Choose the product, then enter supplier, batch, amount and cost.</p></div>
         <div className="row" style={{ flexWrap: "wrap" }}>
-          <select className="input" style={{ minWidth: 260 }} value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Product">
-            <option value="">Choose a product…</option>
-            {cats.map((c) => {
-              const list = products.filter((p) => p.category_id === c.id);
-              return list.length ? <optgroup key={c.id} label={c.name}>{list.map((p) => <option key={p.id} value={p.id}>{p.name}{p.size_label ? ` (${p.size_label})` : ""}</option>)}</optgroup> : null;
-            })}
-          </select>
-          <button className="btn primary" disabled={!pick} onClick={() => setReceiving(products.find((p) => p.id === pick) ?? null)}>Receive stock</button>
-          <Link className="btn ghost" to="/products/new">+ New product</Link>
+          {canSwitch && (
+            <select className="input" style={{ width: "auto", minHeight: 44 }} value={shopId} onChange={(e) => setShopId(e.target.value)} aria-label="Shop">
+              {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          )}
+          <div className="segmented" role="radiogroup" aria-label="Period">
+            {(["today", "7", "30"] as const).map((k) => <button key={k} role="radio" aria-checked={period === k} onClick={() => setPeriod(k)}>{k === "today" ? "Today" : `${k} days`}</button>)}
+          </div>
+          <button className="btn" onClick={() => setPicking("adjust")}><Icon name="stock" size={18} /> Adjust stock</button>
+          <button className="btn primary" onClick={() => setPicking("receive")}><Icon name="truck" size={18} /> Receive stock</button>
         </div>
       </div>
+
+      <div className="fstats">
+        <div className="fstat"><div className="k"><span><Icon name="arrowdn" size={16} /></span>Stock in</div><div className="v">{t ? inn.main : "–"}</div><div className="u">{inn.sub || `${t?.in_count ?? 0} deliveries`}</div></div>
+        <div className="fstat sold"><div className="k"><span><Icon name="receipt" size={16} /></span>Sold</div><div className="v">{t ? sold.main : "–"}</div><div className="u">{sold.sub || "less refunds"}</div></div>
+        <div className="fstat adj"><div className="k"><span><Icon name="alert" size={16} /></span>Adjusted &amp; waste</div><div className="v">{t ? adj.main : "–"}</div><div className="u">{adj.sub || (t ? `${money(Math.abs(t.adjust_value_cents))} at cost` : "")}</div></div>
+        <div className="fstat net"><div className="k"><span><Icon name="stock" size={16} /></span>Net change</div><div className="v">{t ? net.main : "–"}</div><div className="u">{net.sub || `${t?.moves ?? 0} movements`}</div></div>
+      </div>
+
       {error && <div className="error" role="alert">{error}</div>}
 
-      <div className="card table-wrap">
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 8, flexWrap: "wrap" }}>
-          <h3>Levels at {shops.find((s) => s.id === shopId)?.name}</h3>
-          <div className="segmented" role="radiogroup" aria-label="Filter">
-            {(["all", "low", "out", "expiring"] as const).map((k) => (
-              <button key={k} role="radio" aria-checked={filter === k} onClick={() => setFilter(k)}>{k === "all" ? "All" : k === "low" ? "Low" : k === "out" ? "Out" : "Expiring"}</button>
-            ))}
+      <div className={`inv-wrap moves ${gaps.length + expiring.length ? "" : "nopanel"}`}>
+        <div className="inv-card">
+          <div className="inv-top">
+            <div className="ptabs" role="group" aria-label="Show">
+              {(["all", "in", "sold", "adjust", "transfer"] as const).map((k) => (
+                <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
+                  {k !== "all" && <span className="dot" style={{ background: DOT[k] }} />}
+                  {k === "all" ? "All" : k === "in" ? "In" : k === "sold" ? "Sold" : k === "adjust" ? "Adjust & waste" : "Transfers"} <i>{counts[k]}</i>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-        {shown.length === 0 ? <div className="empty">{products.length === 0 ? <>No products yet. <Link to="/products/new">Add your first product</Link>.</> : "Nothing here. Nice."}</div> : (
-          <table className="clickable">
-            <thead><tr><th>Product</th><th>On hand</th><th>Value at cost</th><th>Status</th></tr></thead>
-            <tbody>
-              {shown.map(({ p, onHand, value, low, expiring }) => {
-                const c = cats.find((x) => x.id === p.category_id);
+          <div className="inv-head mv-grid mv-head" aria-hidden><span>Type</span><span>Product</span><span className="r">Qty</span><span>Before → after</span><span>Reason</span><span>By</span></div>
+          {data && moves.length === 0 && <div className="inv-foot">No movements {periodText}{kind !== "all" ? " of this type" : ""}.</div>}
+          {groups.map((g) => (
+            <div key={g.label}>
+              <div className="mv-day">{g.label}</div>
+              {g.list.map((m) => {
+                const [label, tone] = CHIP[m.reason] ?? [m.reason, "grey"];
                 return (
-                  <tr key={p.id} onClick={() => nav(`/products/${p.id}`)}>
-                    <td><div className="row"><ProductThumb path={p.image_path} icon={c?.icon ?? "box"} size="sm" /><div><Link to={`/products/${p.id}`} onClick={(e) => e.stopPropagation()} style={{ color: "inherit", fontWeight: 700 }}>{p.name}</Link><div className="small muted">{[c?.name, p.size_label].filter(Boolean).join(" · ")}</div></div></div></td>
-                    <td className="mono"><b>{qty(onHand, p.sell_by)}</b>{p.sell_by === "unit" ? " units" : ""}</td>
-                    <td className="mono muted">{money(Math.round(value))}</td>
-                    <td>
-                      {onHand <= 0 ? <span className="badge danger">Out</span> : low ? <span className="badge warn">Low</span> : <span className="badge ok">OK</span>}{" "}
-                      {expiring && <span className="badge" style={{ color: "var(--ember)" }}>Expiring</span>}
-                    </td>
-                  </tr>
+                  <div key={m.id} className="mv-row mv-grid">
+                    <span className="t"><span className={`pill ${tone}`}>{label}</span></span>
+                    <b>{m.product_name}</b>
+                    <span className={`q ${m.qty_delta > 0 ? "up" : "dn"}`}>{signed(Number(m.qty_delta), m.sell_by)}</span>
+                    <span className="ba">{n(m.before_qty)} → <b>{n(m.after_qty)}</b></span>
+                    <span className="rs" title={[reasonText(m), m.sale_no].filter(Boolean).join(" · ")}>{reasonText(m) || "—"}</span>
+                    <span className="by"><span className="av-sm" title={m.staff_name ?? ""}>{initials(m.staff_name)}</span>{new Date(m.created_at).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })}</span>
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
+            </div>
+          ))}
+          {data && data.moves.length >= 400 && <div className="inv-foot">Showing the latest 400 movements. Choose a shorter period to see older ones.</div>}
+        </div>
+
+        {gaps.length + expiring.length > 0 && (
+          <aside className="look">
+            <h3>Needs a look</h3>
+            <ul>
+              {gaps.map((g) => (
+                <li key={`g${g.name}`}><span><Icon name="alert" size={16} /></span><div><b>{g.name} {signed(Number(g.qty), g.sell_by)}</b><small>Missing at stock count</small></div></li>
+              ))}
+              {expiring.map((e) => (
+                <li key={`e${e.batch_code}${e.name}`} className="exp"><span><Icon name="clock" size={16} /></span>
+                  <div><b>{e.name} · {e.batch_code}</b><small>{qty(Number(e.left_qty), e.sell_by)} left, expires {new Date(e.expiry_date).toLocaleDateString("en-ZA", { day: "numeric", month: "short" })}</small></div></li>
+              ))}
+            </ul>
+          </aside>
         )}
       </div>
 
-      <div className="card table-wrap">
-        <h3 style={{ marginBottom: 8 }}>Latest stock history</h3>
-        {historyError ? <div className="error" role="alert">Stock history is unavailable right now: {historyError}</div> : moves.length === 0 ? <div className="empty">Nothing yet. Deliveries, counts and losses show up here.</div> : (
-          <table>
-            <thead><tr><th>When</th><th>Product</th><th>What</th><th>Change</th><th>Who</th><th>Note</th></tr></thead>
-            <tbody>
-              {moves.map((m) => {
-                const p = pname(m.product_id);
-                return (
-                  <tr key={m.id}>
-                    <td className="small muted" style={{ whiteSpace: "nowrap" }}>{new Date(m.created_at).toLocaleString("en-ZA", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
-                    <td>{p?.name ?? "–"}</td>
-                    <td>{REASON[m.reason] ?? m.reason}</td>
-                    <td className="mono" style={{ color: m.qty_delta > 0 ? "var(--green)" : "var(--danger)" }}>{m.qty_delta > 0 ? "+" : ""}{p ? qty(m.qty_delta, p.sell_by) : m.qty_delta}</td>
-                    <td className="muted">{m.created_by ? staff[m.created_by] ?? "–" : "–"}</td>
-                    <td className="small muted">{m.note}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
-      {receiving && <ReceiveStock shopId={shopId} product={receiving} onClose={() => setReceiving(null)} onDone={(m) => { setReceiving(null); setPick(""); setToast(m); setTimeout(() => setToast(""), 3500); void load(); }} />}
+      {picking && <PickProduct shopId={shopId} title={picking === "receive" ? "Receive stock" : "Adjust stock"} onClose={() => setPicking(null)}
+        onPick={(p) => { if (picking === "receive") { setPicking(null); setReceiving(p); } else void pickedForAdjust(p); }} />}
+      {adjustFor && (
+        <div className="modal" role="dialog" aria-modal="true" aria-label="Choose a batch">
+          <div className="modal-card form">
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <div><div className="eyebrow">Adjust stock · {adjustFor.p.name}</div><h3 style={{ marginTop: 6 }}>Which batch?</h3></div>
+              <button type="button" className="btn small ghost" onClick={() => setAdjustFor(null)}>Close</button>
+            </div>
+            <div className="grid" style={{ gap: 8 }}>
+              {adjustFor.batches.map((b) => (
+                <button key={b.id} className="btn" style={{ justifyContent: "space-between" }} onClick={() => { setAdjust({ b, sellBy: adjustFor.p.sell_by }); setAdjustFor(null); }}>
+                  <span><b>{b.batch_code}</b> · {b.supplier_name}</span><span className="mono">{qty(b.on_hand, adjustFor.p.sell_by)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {adjust && <AdjustStock batch={adjust.b} sellBy={adjust.sellBy} onClose={() => setAdjust(null)} onDone={done} />}
+      {receiving && <ReceiveStock shopId={shopId} product={receiving} onClose={() => setReceiving(null)} onDone={done} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
   );
