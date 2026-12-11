@@ -10,7 +10,7 @@ h2 { font-size: 22px; font-weight: 700; }
 h3 { font-size: 17px; font-weight: 700; }
 p { margin: 0; }
 a { color: var(--turquoise); }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--turquoise); outline-offset: 2px; }
 .mono { font-family: var(--font-mono); }
 .muted { color: var(--ink-muted); }
@@ -177,8 +177,8 @@ table.clickable tbody tr:hover, table.clickable tbody tr:focus-visible { backgro
 .capture-busy { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(6, 20, 24, .75); font-weight: 600; }
 .success-card { text-align: center; display: grid; gap: 14px; justify-items: center; padding: 40px 24px; }
 .success-mark { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; font-size: 34px; color: var(--on-accent); background: var(--green); box-shadow: 0 0 40px rgba(91, 227, 58, .35); }
-.modal { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(3, 10, 12, .78); backdrop-filter: blur(6px); }
-.modal-card { width: 100%; max-width: 520px; display: grid; gap: 14px; padding: 20px; border-radius: var(--radius-lg); background: var(--surface-1); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.modal { position: fixed; inset: 0; z-index: 60; display: flex; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 16px; background: rgba(3, 10, 12, .78); backdrop-filter: blur(6px); }
+.modal-card { margin: auto; flex-shrink: 0; width: 100%; max-width: 520px; display: grid; gap: 14px; padding: 20px; border-radius: var(--radius-lg); background: var(--surface-1); border: 1px solid var(--line); box-shadow: var(--shadow); }
 .scanner { position: relative; aspect-ratio: 4 / 3; border-radius: var(--radius); overflow: hidden; background: #000; }
 .scanner video { width: 100%; height: 100%; object-fit: cover; }
 .scanner-frame { position: absolute; inset: 18% 24%; border-radius: 16px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45); border: 2px solid var(--turquoise); }
@@ -376,3 +376,5 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
   .pos { grid-template-columns: 1fr; }
   .pos-cart { position: static; max-height: none; }
 }
+
+.nowrap { white-space: nowrap; }

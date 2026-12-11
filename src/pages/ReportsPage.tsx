@@ -89,7 +89,7 @@ export default function ReportsPage() {
       {rep && (
         <>
           <div className="grid tiles">
-            <div className="card tile"><div className="small muted">Takings after refunds</div><div className="figure">{money(net)}</div><div className="small muted">VAT on sales (before refunds) {money(Number(rep.vat_cents))}</div></div>
+            <div className="card tile"><div className="small muted">Takings after refunds</div><div className="figure">{money(net)}</div><div className="small muted">VAT on sales (before refunds) <span className="nowrap">{money(Number(rep.vat_cents))}</span></div></div>
             <div className="card tile"><div className="small muted">Sales</div><div className="figure">{rep.sales_count}</div><div className="small muted">Average {money(avg)}</div></div>
             <div className="card tile"><div className="small muted">Flower sold</div><div className="figure">{qty(Number(rep.grams_sold), "gram")}</div></div>
             <div className="card tile"><div className="small muted">Members served</div><div className="figure">{rep.members_served}</div><div className="small muted">Refunds {money(Number(rep.refunds_cents))}</div></div>

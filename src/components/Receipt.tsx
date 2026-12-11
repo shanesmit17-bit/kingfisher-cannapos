@@ -39,7 +39,7 @@ export function ReceiptSlip({ r, copy = false }: { r: R; copy?: boolean }) {
       ))}
       {r.change_cents > 0 && <div className="slip-row"><span>Change</span><span>{randCents(r.change_cents)}</span></div>}
       {refunded > 0 && <div className="slip-row"><span>Refunded</span><span>-{randCents(refunded)}</span></div>}
-      {r.status === "voided" && <div className="slip-center slip-void">Voided {r.voided_at ? fmtTime(r.voided_at, true, r.shop.timezone) : ""}{r.voided_by_name ? ` by ${r.voided_by_name}` : ""}<br />{r.void_reason}</div>}
+      {r.status === "voided" && <div className="slip-center slip-void">Voided {r.voided_at ? fmtTime(r.voided_at, true, r.shop.timezone) : ""}{r.voided_by_name ? <> by <span className="nowrap">{r.voided_by_name}</span></> : ""}<br />{r.void_reason}</div>}
       <hr />
       <div className="slip-center slip-foot">
         Thank you for visiting {r.shop.name}.<br />Keep this slip for returns.<br />

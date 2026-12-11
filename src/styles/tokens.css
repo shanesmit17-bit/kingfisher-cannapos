@@ -1,5 +1,6 @@
 /* KingFisher CannaPOS design tokens (brand v2.0, system typography v1.1). */
 :root {
+  color-scheme: dark;
   --bg: #061418;
   --surface-1: #0b1f24;
   --surface-2: #12303a;
