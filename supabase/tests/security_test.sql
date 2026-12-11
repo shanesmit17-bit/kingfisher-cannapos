@@ -258,6 +258,12 @@ select set_config('t.s2', (public.create_sale(jsonb_build_object('till_id', curr
   'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2000), jsonb_build_object('method', 'cash', 'amount_cents', 3000))))).id::text, false);
 select pg_temp.check((select count(*) from sale_payments where sale_id = current_setting('t.s2')::uuid) = 2, 'split payment, no member for accessories');
 select pg_temp.check(jsonb_array_length(public.sale_receipt(current_setting('t.s1')::uuid) -> 'lines') = 2, 'receipt has lines with batches');
+-- Phase D: till lookups (budtender at the till)
+select pg_temp.check((public.member_usuals(current_setting('t.m1')::uuid) ->> 'visits')::int = 1, 'till: member visits counted');
+select pg_temp.check((public.member_usuals(current_setting('t.m1')::uuid) -> 'usuals' -> 0 ->> 'name') = 'Durban Poison', 'till: usually buys');
+select pg_temp.check((public.member_usuals(current_setting('t.m1')::uuid) ->> 'avg_basket_cents')::bigint = 48000, 'till: average basket');
+select pg_temp.check((public.my_shift_sales(current_setting('t.shop')::uuid) ->> 'sales_count')::int = 2
+  and (public.my_shift_sales(current_setting('t.shop')::uuid) ->> 'sales_cents')::bigint = 53000, 'till: shift sales for the signed-in budtender');
 -- Voids and refunds: any signed-in staff, with a reason, no manager PIN.
 select pg_temp.check(pg_temp.fails(format($$select public.void_sale(%L, '')$$, current_setting('t.s2'))), 'void needs a reason');
 select pg_temp.check((public.void_sale(current_setting('t.s2')::uuid, 'Rang up wrong item')).status = 'voided', 'budtender voids a sale');
@@ -339,6 +345,8 @@ select pg_temp.check((select count(*) from sales) + (select count(*) from refund
 select pg_temp.check(pg_temp.fails(format($$select public.sales_report_insights(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'stranger cannot see report insights');
 select pg_temp.check(pg_temp.fails(format($$select public.shop_today(%L)$$, current_setting('t.shop'))), 'stranger cannot see shop today figures');
 select pg_temp.check(pg_temp.fails($$select public.hq_dashboard('today')$$), 'stranger cannot see the HQ dashboard');
+select pg_temp.check(pg_temp.fails(format($$select public.member_usuals(%L)$$, current_setting('t.m1'))), 'stranger cannot see member usuals');
+select pg_temp.check(pg_temp.fails(format($$select public.my_shift_sales(%L)$$, current_setting('t.shop'))), 'stranger cannot see shift sales of another business');
 reset role;
 select pg_temp.check(pg_temp.fails('delete from sales'), 'sales cannot be deleted');
 select pg_temp.check(pg_temp.fails('update sales set total_cents = 1'), 'sale totals cannot be changed later');
