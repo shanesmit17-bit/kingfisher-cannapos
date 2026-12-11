@@ -3,12 +3,12 @@ import { CenterCard } from "../components/Brand";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 
-// First run only: the first signed-in person creates the business and becomes the owner.
+// A new client's first sign-in: KingFisher granted their email a licence, now they create the business and become its owner.
 export default function Setup() {
   const { refresh, signOut } = useAuth();
   const [org, setOrg] = useState("");
-  const [shop, setShop] = useState("Green Street Brits");
-  const [code, setCode] = useState("GS");
+  const [shop, setShop] = useState("");
+  const [code, setCode] = useState("");
   const [owner, setOwner] = useState("");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
@@ -35,9 +35,9 @@ export default function Setup() {
   return (
     <CenterCard>
       <div>
-        <div className="eyebrow">First-time set-up</div>
+        <div className="eyebrow">Welcome to CannaPOS</div>
         <h2 style={{ marginTop: 8 }}>Set up your business</h2>
-        <p className="muted small" style={{ marginTop: 6 }}>You'll be the owner. You can add more shops and staff afterwards.</p>
+        <p className="muted small" style={{ marginTop: 6 }}>Your licence is ready. You'll be the owner, and you can add more shops and staff afterwards.</p>
       </div>
       <form className="form" onSubmit={submit}>
         <div className="field"><label htmlFor="org">Business name</label><input id="org" className="input" value={org} onChange={(e) => setOrg(e.target.value)} required minLength={2} /></div>

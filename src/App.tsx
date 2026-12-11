@@ -28,6 +28,7 @@ import SalesPage from "./pages/SalesPage";
 import CashUpPage from "./pages/CashUpPage";
 import ReportsPage from "./pages/ReportsPage";
 import PinLock from "./pages/PinLock";
+import ConsolePage from "./pages/ConsolePage";
 import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
 
 // A fresh profile for every member, so nothing from the previous member can be shown or acted on.
@@ -91,6 +92,7 @@ function Gate() {
             {state.staff.role === "owner" && <Route path="shops" element={<ShopsPage />} />}
             {state.staff.role === "owner" && <Route path="shops/:id" element={<ShopPage />} />}
             {state.staff.is_superuser && <Route path="users" element={<UsersPage />} />}
+            {state.staff.is_superuser && <Route path="console" element={<ConsolePage />} />}
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

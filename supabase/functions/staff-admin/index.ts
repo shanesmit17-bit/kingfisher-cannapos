@@ -32,6 +32,9 @@ Deno.serve(async (req) => {
   if (meErr || !me?.id || !sessionOk || !["owner", "manager"].includes(me.role)) {
     return json(req, { error: "Only a verified owner or manager can manage staff" }, 403);
   }
+  // A suspended licence means view and export only (checked before any account or email is created).
+  const { data: licenceOk } = await caller.rpc("my_licence_ok");
+  if (licenceOk !== true) return json(req, { error: "This business's CannaPOS licence is suspended. Please contact KingFisher." }, 403);
 
   const body = await readObject(req);
   if (!body) return json(req, { error: "Bad request" }, 400);
@@ -60,6 +63,10 @@ Deno.serve(async (req) => {
 
     // Create the sign-in account. Managers get an invite email that lands on "choose your password";
     // budtenders get a hidden account used only via PIN.
+    if (role === "manager") {
+      const { data: reserved } = await admin.rpc("licence_email_reserved", { p_email: email });
+      if (reserved !== false) return json(req, { error: "That email is waiting to set up its own CannaPOS business. Use another email." }, 400);
+    }
     const origin = req.headers.get("origin") ?? "";
     const loginEmail = role === "manager" ? email : `bt-${crypto.randomUUID()}@${STAFF_EMAIL_DOMAIN}`;
     const created = role === "manager"

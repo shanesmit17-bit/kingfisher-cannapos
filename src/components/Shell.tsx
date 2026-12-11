@@ -5,6 +5,7 @@ import { OnlineStatus } from "./Online";
 import OutboxBanner from "./OutboxBanner";
 import { useOutbox } from "../lib/offline";
 import { useNet } from "../lib/net";
+import { useMyLicence } from "../lib/licence";
 import { initials, useAuth } from "../lib/auth";
 import { getTill } from "../lib/device";
 import type { Role } from "../lib/supabase";
@@ -39,6 +40,9 @@ const GROUPS: Group[] = [
     { to: "/users", label: "Users & access", roles: ["owner"], superuser: true },
     { to: "/audit", label: "Audit log", roles: LEAD },
   ] },
+  { label: "KingFisher", items: [
+    { to: "/console", label: "Licence console", roles: ["owner"], superuser: true },
+  ] },
 ];
 const SOON: string[] = [];
 const ROLE_NAME: Record<Role, string> = { owner: "Owner", manager: "Manager", budtender: "Budtender", support: "Support" };
@@ -47,6 +51,7 @@ export default function Shell() {
   const { state, lock } = useAuth();
   const outbox = useOutbox();
   const online = useNet();
+  const licence = useMyLicence();
   const [open, setOpen] = useState(false);
   const loc = useLocation();
   useEffect(() => { setOpen(false); }, [loc.pathname]);
@@ -121,9 +126,36 @@ export default function Shell() {
             <span className="small muted">{till ? `${till.tillName} · ${till.shopName}` : "Not a till device"}</span>
             <span className="row desk-only" style={{ gap: 8 }}><OutboxBanner /><span className="pill"><OnlineStatus /></span></span>
           </div>
-          <Outlet />
+          <LicenceBanner />
+          {licence?.state === "suspended" && staff.role === "budtender" ? (
+            <div className="card center-card">
+              <img src="/brand/kingfisher-mark-hd.webp" alt="" width={72} />
+              <h2>Till locked</h2>
+              <p className="muted">This shop's CannaPOS licence is on hold. Please ask your manager.</p>
+            </div>
+          ) : <Outlet />}
         </main>
       </div>
     </div>
   );
+}
+
+const dateOnly = (iso: string) => new Date(iso).toLocaleDateString("en-ZA", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Johannesburg" });
+
+// Owners and managers: a reminder from 14 days before the licence ends, red once it has ended or is suspended.
+function LicenceBanner() {
+  const { state } = useAuth();
+  const lic = useMyLicence();
+  if (state.status !== "ready" || state.staff.role === "budtender" || !lic) return null;
+  const days = lic.ends_at ? Math.ceil((Date.parse(lic.ends_at) - Date.now()) / 86_400_000) : null;
+  if (lic.state === "suspended") {
+    return <div className="licence-banner red" role="alert"><span><b>Licence on hold.</b> You can view and export, but tills can't sell and nothing can be changed{lic.suspended_reason ? `: ${lic.suspended_reason}` : ""}. Please contact KingFisher.</span></div>;
+  }
+  if (lic.state === "overdue" && lic.ends_at) {
+    return <div className="licence-banner red" role="status"><span><b>Your CannaPOS licence ended on {dateOnly(lic.ends_at)}.</b> Everything still works for now. Please contact KingFisher to renew.</span></div>;
+  }
+  if (lic.state === "due_soon" && lic.ends_at && days !== null) {
+    return <div className="licence-banner" role="status"><span>Your CannaPOS {lic.package === "trial" ? "trial" : "licence"} ends on <b>{dateOnly(lic.ends_at)}</b> ({days} {days === 1 ? "day" : "days"}). Contact KingFisher to renew.</span></div>;
+  }
+  return null;
 }

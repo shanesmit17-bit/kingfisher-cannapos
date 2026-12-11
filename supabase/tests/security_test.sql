@@ -16,13 +16,17 @@ insert into auth.users values
   ('00000000-0000-0000-0000-0000000000b1','bt@staff.example'),
   ('00000000-0000-0000-0000-0000000000c1','mgr@example.com'),
   ('00000000-0000-0000-0000-0000000000d1','stranger@example.com'),
-  ('00000000-0000-0000-0000-0000000000e1','second@example.com');
+  ('00000000-0000-0000-0000-0000000000e1','second@example.com'),
+  ('00000000-0000-0000-0000-0000000000f1','admin@kingfisher.example');
+-- Shane (system admin) has granted the first business a licence.
+insert into platform_admins (user_id) values ('00000000-0000-0000-0000-0000000000f1');
+insert into licences (owner_email, business_name, package, shops_allowed) values ('owner@example.com', 'Green Street Holdings', 'lifetime', 5);
 
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal1');
 select pg_temp.check(public.bootstrap_organisation('Green Street Holdings','Green Street Brits','GS','Owner') is not null, 'owner can set up');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1', 'aal1');
-select pg_temp.check(pg_temp.fails_with($$select public.bootstrap_organisation('Second Business','Second Shop','SB','Second Owner')$$, '%already set up%'), 'set-up only once');
+select pg_temp.check(pg_temp.fails_with($$select public.bootstrap_organisation('Second Business','Second Shop','SB','Second Owner')$$, '%no CannaPOS licence%'), 'no set-up without a licence');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal1');
 select pg_temp.check((select count(*) from organisations) = 0, 'owner without two-step sees no business data');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
@@ -387,6 +391,50 @@ select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'offline_at', now(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%need the internet%'), 'no on-account sales offline');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1, 'unit_price_cents', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 1))))$$, current_setting('t.till2'), current_setting('t.p2')), '%must add up%'), 'online sales ignore a price sent by the till');
 reset role;
+
+-- ───────────── Licences & KingFisher Console ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(not public.is_platform_admin(), 'a shop owner is not the system admin');
+select pg_temp.check(pg_temp.fails('select public.console_overview()'), 'owner cannot open the console');
+select pg_temp.check(pg_temp.fails('select * from licences'), 'licences not readable directly');
+select pg_temp.check(public.my_licence() ->> 'state' = 'active', 'owner sees own licence status');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal1');
+select pg_temp.check(pg_temp.fails('select public.console_overview()'), 'console needs two-step');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal2');
+select pg_temp.check(jsonb_array_length(public.console_overview() -> 'clients') = 1, 'admin sees clients');
+select pg_temp.check(pg_temp.fails_with($$select public.console_grant('{"email":"owner@example.com","business_name":"Again","package":"monthly"}')$$, '%already belongs%'), 'cannot grant an email already in a business');
+select set_config('t.lic2', (public.console_grant('{"email":"Second@Example.com","business_name":"Second Business","package":"monthly","shops_allowed":1,"amount_cents":150000,"invoice_ref":"INV-002"}')).id::text, false);
+select pg_temp.check(pg_temp.fails_with($$select public.console_grant('{"email":"second@example.com","business_name":"Dup","package":"trial"}')$$, '%waiting%'), 'one waiting licence per email');
+select pg_temp.check((public.console_client(current_setting('t.lic2')::uuid) ->> 'state') = 'invited', 'new licence waits for set-up');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1', 'aal2');
+select pg_temp.check(public.can_set_up(), 'licensed email may set up');
+select set_config('t.org2', public.bootstrap_organisation('Second Business','Second Shop','SB','Second Owner')::text, false);
+select pg_temp.check(not public.can_set_up(), 'licence used once');
+select pg_temp.check((select count(*) from organisations) = 1, 'second owner sees only own business');
+select pg_temp.check(pg_temp.fails_with($$insert into shops (organisation_id, name, code) values (current_setting('t.org2')::uuid, 'Shop Two', 'SC')$$, '%covers 1 shop%'), 'shop count limited by licence');
+select set_config('t.sup2', (public.save_supplier(null, 'Second Supplier', null, null, null, null, false)).id::text, false);
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal2');
+select pg_temp.check((public.console_action(current_setting('t.lic2')::uuid, 'extend', '{"periods":2,"amount_cents":300000}')).ends_at > now() + interval '2 months', 'extend adds periods');
+select pg_temp.check(pg_temp.fails_with(format($$select public.console_action(%L, 'suspend', '{}')$$, current_setting('t.lic2')), '%reason%'), 'suspend needs a reason');
+select public.console_action(current_setting('t.lic2')::uuid, 'suspend', '{"reason":"Invoice INV-002 unpaid"}');
+select pg_temp.check(jsonb_array_length(public.console_overview() -> 'income') >= 1, 'income log per month');
+select pg_temp.check(public.console_client(current_setting('t.lic2')::uuid)::text !~* 'member_no|first_name|id_number', 'console shows no member data');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1', 'aal2');
+select pg_temp.check(public.my_licence() ->> 'state' = 'suspended' and not public.my_licence_ok(), 'owner sees suspension');
+select pg_temp.check(pg_temp.fails_with($$select public.save_supplier(null, 'Blocked Supplier', null, null, null, null, false)$$, '%suspended%'), 'suspended business cannot change data');
+select pg_temp.check((select count(*) from suppliers) = 1, 'suspended business can still view');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check((public.save_supplier(null, 'Other Biz Supplier', null, null, null, null, false)).id is not null, 'other businesses unaffected');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal2');
+select public.console_action(current_setting('t.lic2')::uuid, 'restore', '{}');
+select public.console_action(current_setting('t.lic2')::uuid, 'change_shops', '{"shops_allowed":2}');
+select pg_temp.check(pg_temp.fails_with(format($$select public.console_action(%L, 'change_email', '{"email":"x@example.com"}')$$, current_setting('t.lic2')), '%set up already%'), 'owner email of a set-up business changes elsewhere');
+select pg_temp.check((public.console_action(current_setting('t.lic2')::uuid, 'change_package', '{"package":"lifetime"}')).ends_at is null, 'lifetime has no end');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1', 'aal2');
+select pg_temp.check((public.save_supplier(null, 'Back In Business', null, null, null, null, false)).id is not null, 'restored business can change data');
+reset role;
+select pg_temp.check(pg_temp.fails('delete from licence_events'), 'licence history cannot be deleted');
 
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;

@@ -63,6 +63,9 @@ Deno.serve(async (req) => {
 
   // ── Upload ──
   if (type.startsWith("multipart/form-data")) {
+    // A suspended licence means view only: no new ID photos.
+    const { data: licenceOk } = await caller.rpc("my_licence_ok");
+    if (licenceOk !== true) return json(req, { error: "This business's CannaPOS licence is suspended. Please contact KingFisher." }, 403);
     const form = await req.formData().catch(() => null);
     const memberId = String(form?.get("member_id") ?? "");
     const kind = String(form?.get("kind") ?? "");

@@ -381,7 +381,7 @@ export default function CheckoutPage() {
             <div className="pos-member-find">
               <div className="searchbar" style={{ margin: 0 }}>
                 <svg viewBox="0 0 24 24" aria-hidden><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg>
-                <input className="input" placeholder={offline ? "Member: name, cell or member number (ID search needs internet)" : "Member: name, cell, ID or member number"} value={mq} onChange={(e) => setMq(e.target.value)} aria-label="Find member" />
+                <input className="input" placeholder={offline ? "Member: name, cell or number (offline)" : "Member: name, cell, ID or member number"} value={mq} onChange={(e) => setMq(e.target.value)} aria-label="Find member" />
                 <button className="btn primary" onClick={() => setScan("member")}>Scan card</button>
               </div>
               {mResults.length > 0 && (

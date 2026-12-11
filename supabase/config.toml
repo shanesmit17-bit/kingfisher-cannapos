@@ -21,3 +21,7 @@ verify_jwt = false
 [functions.member-files]
 # The function checks the caller itself and logs every ID view through the database.
 verify_jwt = false
+
+[functions.licence-admin]
+# The function checks the caller itself (KingFisher system admin with two-step, through is_platform_admin).
+verify_jwt = false

@@ -76,9 +76,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     if (staffErr) return set({ status: "error", message: "Can't reach CannaPOS right now." });
     if (!staff?.id) {
-      const { data: setUp, error: setUpErr } = await supabase.rpc("is_system_set_up");
-      if (setUpErr || typeof setUp !== "boolean") return set({ status: "error", message: "Can't reach CannaPOS right now." });
-      return set(setUp ? { status: "no-access", session } : { status: "needs-setup", session });
+      // Only an email Shane granted a licence to may set up a business (KingFisher Console).
+      const { data: canSetUp, error: setUpErr } = await supabase.rpc("can_set_up");
+      if (setUpErr || typeof canSetUp !== "boolean") return set({ status: "error", message: "Can't reach CannaPOS right now." });
+      return set(canSetUp ? { status: "needs-setup", session } : { status: "no-access", session });
     }
     if (staff.role !== "budtender") {
       const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();

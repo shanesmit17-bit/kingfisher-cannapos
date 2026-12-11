@@ -6,7 +6,7 @@ export function NoAccess() {
   return (
     <CenterCard>
       <h2>No staff access yet</h2>
-      <p className="muted">You're signed in, but this account isn't linked to an active staff member. Ask the owner to add you, or to switch your account back on.</p>
+      <p className="muted">You're signed in, but this account isn't linked to an active staff member. Ask the owner to add you, or to switch your account back on. New business? KingFisher sets up your licence first, then you sign in from the invite email.</p>
       <button className="btn block" onClick={() => void signOut()}>Sign out</button>
     </CenterCard>
   );
