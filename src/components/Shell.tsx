@@ -120,15 +120,21 @@ export default function Shell() {
         )}
         <main className="main">
           {counter ? (
-            <div className="topbar counter-bar">
-              <span className="counter-title">Checkout{till && <small>{till.shopName}</small>}</span>
-              <span className="row counter-pills">
-                <span className="desk-only"><OutboxBanner /></span>
-                <span className="pill"><Icon name="checkout" size={15} /><b>{till ? till.tillName : "Not a till"}</b></span>
-                <span className="pill desk-only"><OnlineStatus /></span>
-                <Clock />
-                <span className="pill who-pill"><span className="avatar xs">{initials(staff.full_name)}</span><b>{staff.full_name.split(" ")[0]}</b><span className="muted">{ROLE_NAME[staff.role]}</span></span>
-              </span>
+            <div className="till-bar">
+              <button className="tb-menu" onClick={() => setOpen(true)} aria-label="Open menu" aria-expanded={open}><span aria-hidden>☰</span></button>
+              <Logo />
+              <span className="tb-pill"><Icon name="checkout" size={16} />{till ? `${till.tillName} · ${till.shopName}` : "Not a till"}</span>
+              <span className="tb-pill desk-only"><OnlineStatus /></span>
+              <Clock />
+              <span className="tb-gap" />
+              <span className="desk-only"><OutboxBanner /></span>
+              {till && <ShiftPill shopId={till.shopId} />}
+              <span className="tb-who"><span className="avatar">{initials(staff.full_name)}</span><span className="desk-only"><b>{staff.full_name.split(" ").map((w, i) => (i ? `${w[0]}.` : w)).join(" ")}</b><small>{ROLE_NAME[staff.role]}</small></span></span>
+              <button className="tb-lock" title={lockLabel} aria-label={lockLabel} onClick={() => {
+                const mine = outbox.filter((o) => o.staffId === staff.id && o.tillId === till?.tillId).length;
+                if (mine && !online && !confirm(`${mine} offline ${mine === 1 ? "sale is" : "sales are"} still waiting. ${lockLabel} anyway? They send next time you sign in on this till.`)) return;
+                void lock();
+              }}><Icon name="lock" size={18} /></button>
             </div>
           ) : (
             <div className="office-bar">
@@ -191,13 +197,32 @@ function WorkspaceCard({ ws, shops, shopId, role, onPick }: {
   );
 }
 
+// Till top bar: what the signed-in staff member sold today. Refreshes after each sale (event from the till) and every minute.
+export const SALE_EVENT = "cannapos-sale";
+function ShiftPill({ shopId }: { shopId: string }) {
+  const online = useNet();
+  const [s, setS] = useState<{ sales_count: number; sales_cents: number } | null>(null);
+  useEffect(() => {
+    if (!online) return;
+    let live = true;
+    const pull = () => void supabase.rpc("my_shift_sales", { p_shop_id: shopId }).then(({ data }) => { if (live && data) setS(data as typeof s); });
+    pull();
+    const t = window.setInterval(pull, 60_000);
+    window.addEventListener(SALE_EVENT, pull);
+    return () => { live = false; window.clearInterval(t); window.removeEventListener(SALE_EVENT, pull); };
+  }, [shopId, online]);
+  if (!s) return null;
+  const rand = `R ${Math.round(Number(s.sales_cents) / 100).toLocaleString("en-ZA")}`;
+  return <span className="tb-pill tb-shift">Shift sales <b>{rand}</b><span className="muted">· {s.sales_count} {Number(s.sales_count) === 1 ? "sale" : "sales"}</span></span>;
+}
+
 // Shop clock for the till status bar.
 function Clock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const t = window.setInterval(() => setNow(new Date()), 15_000); return () => window.clearInterval(t); }, []);
   const time = now.toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Africa/Johannesburg" });
   const day = now.toLocaleDateString("en-ZA", { weekday: "short", day: "numeric", month: "short", timeZone: "Africa/Johannesburg" });
-  return <span className="pill clock"><Icon name="clock" size={15} /><b className="mono">{time}</b><span className="muted desk-only">{day}</span></span>;
+  return <span className="tb-pill clock" title={day}><Icon name="clock" size={15} /><b>{time}</b></span>;
 }
 
 const dateOnly = (iso: string) => new Date(iso).toLocaleDateString("en-ZA", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Johannesburg" });

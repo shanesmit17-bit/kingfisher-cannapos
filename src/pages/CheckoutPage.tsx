@@ -3,13 +3,13 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
-import { money, per, qty as fmtQty, STRAIN_LABEL, type Category, type FoundProduct } from "../lib/products";
+import { money, per, qty as fmtQty, STRAIN_LABEL, type FoundProduct } from "../lib/products";
 import { fullName, STATUS_LABEL, type Member } from "../lib/members";
 import { cartTotals, fmtTime, grams, isNetworkError, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt } from "../lib/checkout";
 import { useNet, isOnline, reportNetwork } from "../lib/net";
 import { getSnapshot, queueSale, recordSaleInSnapshot, refreshSnapshot, searchSnapshot, searchSnapshotMembers, snapshotAllowance, useOutbox, type Snapshot } from "../lib/offline";
-import CategoryIcon from "../components/CategoryIcon";
-import ProductThumb from "../components/ProductThumb";
+import Icon from "../components/Icon";
+import { SALE_EVENT } from "../components/Shell";
 import Scanner from "../components/Scanner";
 import PaymentDialog from "../components/PaymentDialog";
 import { PrintableReceipt, printReceipt } from "../components/Receipt";
@@ -20,7 +20,8 @@ interface Saved { staffId: string; tillId: string; lines: CartLine[]; member: Me
 interface SaleDraft { ref: string; payments: Payment[]; payload: Record<string, unknown> }
 interface Done { id: string; sale_no: string; total_cents: number; change_cents: number; receipt: Receipt | null; receiptError: string; offline?: boolean }
 const CART_KEY = "cannapos.cart";
-const WEIGHTS = [1, 2, 3.5, 5, 7, 14, 28];
+const WEIGHTS = [1, 3.5, 7, 14];
+interface Usuals { visits: number; last_visit: string | null; avg_basket_cents: number | null; usuals: { product_id: string; name: string; times: number }[] }
 
 function loadSaved(staffId: string, tillId: string): Saved | null {
   try {
@@ -41,11 +42,9 @@ export default function CheckoutPage() {
   const saved = useMemo(() => loadSaved(staffId, till?.tillId ?? ""), [staffId, till?.tillId]);
 
   const [products, setProducts] = useState<FoundProduct[]>([]);
-  const [results, setResults] = useState<FoundProduct[] | null>(null); // server search results (all products, not just the first 200)
+  const [searchResults, setResults] = useState<FoundProduct[] | null>(null); // server search results (all products, not just the first 200)
   const known = useRef(new Map<string, FoundProduct>());
   const [extra, setExtra] = useState<Record<string, Extra>>({});
-  const [cats, setCats] = useState<Category[]>([]);
-  const [cat, setCat] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [lines, setLines] = useState<CartLine[]>(saved?.lines ?? []);
   const [member, setMember] = useState<Member | null>(saved?.member ?? null);
@@ -57,7 +56,8 @@ export default function CheckoutPage() {
   const [mResults, setMResults] = useState<Member[]>([]);
   const [scan, setScan] = useState<"member" | "product" | null>(null);
   const [weigh, setWeigh] = useState<{ p: FoundProduct; current: number | null } | null>(null);
-  const [paying, setPaying] = useState(false);
+  const [paying, setPaying] = useState<"cash" | "card" | null>(null);
+  const [usuals, setUsuals] = useState<{ memberId: string; data: Usuals } | null>(null);
   const [busy, setBusy] = useState(false);
   const [payError, setPayError] = useState("");
   const [error, setError] = useState("");
@@ -81,7 +81,6 @@ export default function CheckoutPage() {
     s.products.forEach((p) => known.current.set(p.id, p));
     setProducts(s.products);
     setExtra(Object.fromEntries(s.products.map((p) => [p.id, { id: p.id, counts_to_limit: p.counts_to_limit, grams_per_unit: p.grams_per_unit, vat_rate: p.vat_rate }])));
-    setCats(s.categories);
   }, []);
 
   const loadProducts = useCallback(async () => {
@@ -92,10 +91,9 @@ export default function CheckoutPage() {
       setSnap((cur) => cur ?? s);
       if (!s || Date.now() - Date.parse(s.generated_at) > 5 * 60_000) void refreshSnapshot(till.tillId).then((f) => { if (f) setSnap(f); });
     });
-    const [f, x, c] = await Promise.all([
+    const [f, x] = await Promise.all([
       supabase.rpc("find_products", { p_shop_id: till.shopId, p_query: "", p_category_id: null }),
       supabase.from("products").select("id,counts_to_limit,grams_per_unit,vat_rate").is("archived_at", null),
-      supabase.from("categories").select("*").is("archived_at", null).order("sort"),
     ]);
     if (f.error && isNetworkError(f.error)) { reportNetwork(false); return applySnap(await getSnapshot(till.tillId)); }
     if (f.error) setError(friendlyError(f.error));
@@ -116,7 +114,6 @@ export default function CheckoutPage() {
       }));
       if (changed.length) setNotice(`Cart updated: ${changed.join("; ")}.`);
     }
-    setCats((c.data ?? []) as Category[]);
   }, [till?.shopId, applySnap]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (token) void loadProducts(); }, [token, loadProducts, net]);
 
@@ -148,15 +145,24 @@ export default function CheckoutPage() {
     return () => { live = false; };
   }, [member, token, allowTry, offline]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Searching and category filters ask the server, so every product can be found, not only the first 200.
+  // "Now serving" card: last visit, average basket, what they usually buy (online only; nice to have, never blocks a sale).
+  useEffect(() => {
+    if (!member || !token || offline) return;
+    let live = true;
+    const id = member.id;
+    void supabase.rpc("member_usuals", { p_member_id: id }).then(({ data }) => { if (live && data) setUsuals({ memberId: id, data: data as Usuals }); });
+    return () => { live = false; };
+  }, [member, token, offline]);
+
+  // Searching asks the server, so every product can be found, not only the first 200.
   useEffect(() => {
     if (!till || !token) return;
     const text = q.trim();
-    if (!text && cat === null) { setResults(null); return; }
-    if (offline) { setResults(snap ? searchSnapshot(snap, text, cat) : []); return; }
+    if (!text) { setResults(null); return; }
+    if (offline) { setResults(snap ? searchSnapshot(snap, text, null) : []); return; }
     let live = true;
     const t = setTimeout(async () => {
-      const { data, error: err } = await supabase.rpc("find_products", { p_shop_id: till.shopId, p_query: text, p_category_id: cat });
+      const { data, error: err } = await supabase.rpc("find_products", { p_shop_id: till.shopId, p_query: text, p_category_id: null });
       if (!live) return;
       if (err && isNetworkError(err)) { reportNetwork(false); return; }
       if (err) return setError(friendlyError(err));
@@ -165,7 +171,7 @@ export default function CheckoutPage() {
       setResults(list);
     }, 200);
     return () => { live = false; clearTimeout(t); };
-  }, [q, cat, till?.shopId, token, offline, snap]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q, till?.shopId, token, offline, snap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Member lookup as you type.
   useEffect(() => {
@@ -215,7 +221,7 @@ export default function CheckoutPage() {
   const inCart = (id: string) => lines.find((l) => l.productId === id)?.qty ?? 0;
   const tap = (p: FoundProduct) => {
     if (p.on_hand <= 0 && !offline) { setError(`${p.name} is out of stock.`); return; }
-    if (p.sell_by === "gram") setWeigh({ p, current: inCart(p.id) || null });
+    if (p.sell_by === "gram") { setWeigh({ p, current: inCart(p.id) || null }); setQ(""); }
     else setQty(p, inCart(p.id) + 1);
   };
   const byId = (id: string) => known.current.get(id);
@@ -234,14 +240,8 @@ export default function CheckoutPage() {
     }
     const hit = list.filter((p) => p.matched_code);
     const pick = hit.length === 1 ? hit[0] : list.length === 1 ? list[0] : null;
-    if (pick) { setQ(""); tap(pick); } else if (!list.length) setError(`Nothing matches “${code}”.`);
+    if (pick) { setQ(""); tap(pick); setResults(null); } else if (!list.length) setError(`Nothing matches “${code}”.`);
   }, [till?.shopId, products, extra, lines, snap]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const shown = results ?? products;
-  // Display only: with no search and no category picked, list products under their category headings.
-  const showGroups = !results && cat === null && !q.trim();
-  const catOrder = new Map(cats.map((c, i) => [c.id, i]));
-  const grouped = showGroups ? [...shown].sort((a, b) => (catOrder.get(a.category_id) ?? 999) - (catOrder.get(b.category_id) ?? 999)) : shown;
 
   const totals = cartTotals(lines);
   const needsMember = lines.some((l) => extra[l.productId]?.counts_to_limit);
@@ -255,7 +255,23 @@ export default function CheckoutPage() {
   const blocked = lines.length === 0 || (needsMember && !member) || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
   const rates = [...new Set(lines.map((l) => l.vatRate))];
   const vatLabel = rates.length === 1 ? `VAT included (${rates[0]}%)` : "VAT included";
-  const modalOpen = paying || !!weigh || !!done || !!scan;
+  const modalOpen = !!paying || !!done || !!scan;
+  const memberUsuals = member && usuals?.memberId === member.id ? usuals.data : null;
+  // Gentle upsell: the member's most frequent buy that isn't in this sale yet and is in stock.
+  const hint = memberUsuals?.usuals.map((u) => known.current.get(u.product_id)).find((p) => p && p.on_hand > 0 && !inCart(p.id)) ?? null;
+  const addUsual = (id: string, name: string) => { const p = known.current.get(id); if (p) tap(p); else setQ(name); };
+
+  // Enter takes payment when nothing else is open and the cursor isn't in a box.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || modalOpen || blocked) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.tagName === "BUTTON")) return;
+      e.preventDefault(); setPayError(""); setPaying("cash");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   async function send(draft: SaleDraft) {
     setBusy(true); setPayError(""); setError("");
@@ -274,7 +290,8 @@ export default function CheckoutPage() {
     reportNetwork(true);
     const sale = data as { id: string; sale_no: string; total_cents: number; change_cents: number };
     if (till) void recordSaleInSnapshot(till.tillId, lines.map((l) => ({ product_id: l.productId, qty: l.qty })), member?.id ?? null, totals.grams);
-    setBusy(false); setPaying(false);
+    setBusy(false); setPaying(null);
+    window.dispatchEvent(new Event(SALE_EVENT));
     setDone({ id: sale.id, sale_no: sale.sale_no, total_cents: Number(sale.total_cents), change_cents: Number(sale.change_cents), receipt: null, receiptError: "" });
     setLines([]); setMember(null); setRef(newRef()); setNotice("");
     void loadReceipt(sale.id);
@@ -311,7 +328,7 @@ export default function CheckoutPage() {
       payments: draft.payments.map((x) => ({ method: x.method, amount_cents: x.amount_cents, tendered_cents: x.tendered_cents ?? null })),
       refunds: [], offline: true,
     };
-    setBusy(false); setPaying(false);
+    setBusy(false); setPaying(null);
     setDone({ id: draft.ref, sale_no: receipt.sale_no, total_cents: totals.total, change_cents: change, receipt, receiptError: "", offline: true });
     setLines([]); setMember(null); setRef(newRef()); setNotice("");
     if (s) applySnap(s);
@@ -334,7 +351,7 @@ export default function CheckoutPage() {
 
   function clearSale() {
     if (lines.length && !confirm("Clear this cart?")) return;
-    setLines([]); setMember(null); setError(""); setRef(newRef());
+    setLines([]); setMember(null); setError(""); setRef(newRef()); setWeigh(null);
   }
 
   if (!till) {
@@ -348,157 +365,182 @@ export default function CheckoutPage() {
     );
   }
 
+  const results = q.trim() ? (searchResults ?? []) : [];
+  const dailyLimit = allowance?.daily_limit_g ?? null;
+  const usedToday = allowance ? Number(allowance.today_g) : 0;
+  const afterSale = usedToday + totals.grams;
+  const fmtDay = (iso: string) => new Date(iso).toLocaleDateString("en-ZA", { day: "numeric", month: "short" });
+
   return (
-    <div className="pos">
-      <section className="pos-main" inert={modalOpen}>
+    <div className="till">
+      {/* ── Now serving ── */}
+      <aside className="till-col serve" inert={modalOpen}>
+        <div className="till-k">Now serving</div>
+        {member ? (
+          <div className="serve-card">
+            <div className="serve-head">
+              <span className="serve-av">{member.first_name[0]}{member.last_name[0]}</span>
+              <div style={{ minWidth: 0 }}><b>{fullName(member)}</b><small>{member.member_no} · member</small></div>
+            </div>
+            <div className="serve-tags">
+              <span className="ttag ok"><Icon name="shield" size={14} />ID verified</span>
+              {memberUsuals && memberUsuals.visits >= 5 && <span className="ttag"><Icon name="star" size={14} />Regular</span>}
+            </div>
+            {allowError && !allowance ? (
+              <div className="serve-allow"><span className="muted">Allowance unavailable</span><button className="linkbtn" onClick={() => setAllowTry((n) => n + 1)}>Retry</button></div>
+            ) : !allowance ? <div className="serve-allow"><span className="muted">Checking allowance…</span></div>
+              : dailyLimit !== null ? (
+              <div className="serve-allow">
+                <div className="row-between"><span>Daily allowance</span><b>{fmtG(usedToday)} / {fmtG(Number(dailyLimit))} g</b></div>
+                <span className={`gauge ${overDaily ? "over" : ""}`}><i style={{ width: `${Math.min(100, (usedToday / Math.max(Number(dailyLimit), 0.001)) * 100)}%` }} />
+                  {totals.grams > 0 && <i className="add" style={{ width: `${Math.min(100, (totals.grams / Math.max(Number(dailyLimit), 0.001)) * 100)}%` }} />}</span>
+                {monthlyLeft !== null && <small className="muted">{grams(Number(monthlyLeft))} left this month</small>}
+              </div>
+            ) : monthlyLeft !== null ? (
+              <div className="serve-allow"><div className="row-between"><span>Left this month</span><b>{grams(Number(monthlyLeft))}</b></div></div>
+            ) : <div className="serve-allow"><span className="muted">No limits set for this member</span></div>}
+            {memberUsuals && (
+              <>
+                <div className="serve-two">
+                  <div><small>Last visit</small><b>{memberUsuals.last_visit ? fmtDay(memberUsuals.last_visit) : "First visit"}</b></div>
+                  <div><small>Avg spend</small><b>{memberUsuals.avg_basket_cents ? `R ${Math.round(memberUsuals.avg_basket_cents / 100)}` : "–"}</b></div>
+                </div>
+                {memberUsuals.usuals.length > 0 && (
+                  <div>
+                    <div className="serve-sub">Usually buys</div>
+                    <div className="serve-chips">{memberUsuals.usuals.map((u) => <button key={u.product_id} onClick={() => addUsual(u.product_id, u.name)}>{u.name}</button>)}</div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="serve-find">
+            <input className="input" placeholder={offline ? "Name, cell or member no. (offline)" : "Name, cell, ID or member no."} value={mq} onChange={(e) => setMq(e.target.value)} aria-label="Find member" />
+            <button className="btn block" onClick={() => setScan("member")}><Icon name="scan" size={18} />Scan member card</button>
+            {mResults.length > 0 && (
+              <ul className="serve-results">
+                {mResults.slice(0, 6).map((m) => (
+                  <li key={m.id}><button onClick={() => chooseMember(m)}>
+                    <span className="serve-av sm">{m.first_name[0]}{m.last_name[0]}</span>
+                    <span style={{ minWidth: 0 }}><b>{fullName(m)}</b><small>{m.member_no}</small></span>
+                    {m.status !== "active" && <span className="ttag warn">{STATUS_LABEL[m.status]}</span>}
+                  </button></li>
+                ))}
+              </ul>
+            )}
+            <p className="small muted">Walk-in? Accessories can be sold without a member.</p>
+          </div>
+        )}
+        {member && <button className="serve-change" onClick={() => { setMember(null); setUsuals(null); }}><Icon name="user" size={18} />Change member</button>}
+      </aside>
+
+      {/* ── Search first: products only appear after a search or scan ── */}
+      <section className="till-col find" inert={modalOpen}>
         {offline && (
           <div className="offline-strip" role="status">
             <span className="dot off" />
             <span><b>Offline</b> · selling from this till's copy{snap ? ` (updated ${fmtTime(snap.generated_at, true, snap.shop.timezone)})` : ""}. Cash and card only. Sales send themselves when the internet is back.</span>
           </div>
         )}
-        <div className="pos-member card">
-          {member ? (
-            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
-              <div className="row">
-                <span className="avatar lg">{member.first_name[0]}{member.last_name[0]}</span>
-                <div>
-                  <div className="eyebrow" style={{ fontSize: 11 }}>Member</div>
-                  <b style={{ fontSize: 17 }}>{fullName(member)}</b>
-                  <div className="small muted mono">{member.member_no}</div>
-                </div>
-              </div>
-              <div className="row" style={{ flexWrap: "wrap" }}>
-                {allowError && !allowance ? (
-                  <span className="badge danger">Allowance unavailable <button className="linkbtn" onClick={() => setAllowTry((n) => n + 1)}>Retry</button></span>
-                ) : !allowance ? <span className="badge">Checking allowance…</span>
-                  : allowance.daily_limit_g !== null || allowance.monthly_limit_g !== null ? (
-                  <>
-                    {allowance.daily_left_g !== null && <span className={`allow ${overDaily ? "over" : ""}`}><small>Left today</small><b className="mono">{grams(Number(allowance.daily_left_g))}</b><AllowBar left={Number(allowance.daily_left_g)} limit={allowance.daily_limit_g} /></span>}
-                    {allowance.monthly_left_g !== null && <span className={`allow ${overMonthly ? "over" : ""}`}><small>Left this month</small><b className="mono">{grams(Number(allowance.monthly_left_g))}</b><AllowBar left={Number(allowance.monthly_left_g)} limit={allowance.monthly_limit_g} /></span>}
-                  </>
-                ) : <span className="badge ok">No limits set</span>}
-                <button className="btn small ghost" onClick={() => setMember(null)}>Change</button>
-              </div>
-            </div>
-          ) : (
-            <div className="pos-member-find">
-              <div className="searchbar" style={{ margin: 0 }}>
-                <svg viewBox="0 0 24 24" aria-hidden><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg>
-                <input className="input" placeholder={offline ? "Member: name, cell or number (offline)" : "Member: name, cell, ID or member number"} value={mq} onChange={(e) => setMq(e.target.value)} aria-label="Find member" />
-                <button className="btn primary" onClick={() => setScan("member")}>Scan card</button>
-              </div>
-              {mResults.length > 0 && (
-                <ul className="pick-list">
-                  {mResults.slice(0, 6).map((m) => (
-                    <li key={m.id}><button onClick={() => chooseMember(m)}>
-                      <span className="avatar">{m.first_name[0]}{m.last_name[0]}</span>
-                      <span><b>{fullName(m)}</b><br /><span className="small muted mono">{m.member_no}</span></span>
-                      <span className={`badge ${m.status === "active" ? "ok" : "warn"}`}>{STATUS_LABEL[m.status]}</span>
-                    </button></li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="searchbar">
-          <svg viewBox="0 0 24 24" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-          <input className="input" type="search" placeholder="Find product, or scan barcode / QR" value={q}
-            onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void findByCode(q); }} aria-label="Find product" />
-          <button className="btn primary" onClick={() => setScan("product")}>
-            <svg viewBox="0 0 24 24" aria-hidden className="ico"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 9v6M10 9v6M13 9v6M16 9v6" /></svg>
-            Scan
-          </button>
-        </div>
-        <div className="chips" role="tablist" aria-label="Categories">
-          <button role="tab" aria-selected={cat === null} onClick={() => setCat(null)}>All</button>
-          {cats.filter((c) => products.some((p) => p.category_id === c.id)).map((c) => (
-            <button key={c.id} role="tab" aria-selected={cat === c.id} onClick={() => setCat(cat === c.id ? null : c.id)}><CategoryIcon icon={c.icon} size={18} />{c.name}</button>
-          ))}
+        <div className={`tsearch ${q ? "on" : ""}`}>
+          <Icon name="search" size={22} />
+          <input type="search" autoFocus placeholder="Search or scan a product" value={q} aria-label="Find product"
+            onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void findByCode(q); if (e.key === "Escape") setQ(""); }} />
+          {q ? <kbd>Esc</kbd> : <button className="tscan" onClick={() => setScan("product")} aria-label="Scan with camera"><Icon name="scan" size={20} /></button>}
         </div>
         {error && <div className="error" role="alert">{error}</div>}
         {notice && <div className="notice-text small" role="status">{notice} <button className="linkbtn" onClick={() => setNotice("")}>OK</button></div>}
 
-        {shown.length === 0 ? (
-          <div className="card empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />{products.length ? `Nothing matches “${q}”.` : "No products yet. A manager adds them under Products."}</div>
-        ) : (
-          <ul className="pos-list" aria-label="Products">
-            {grouped.map((p, i) => {
-              const c = cats.find((x) => x.id === p.category_id);
-              const head = showGroups && (i === 0 || grouped[i - 1].category_id !== p.category_id);
-              const sub = [p.size_label, p.strain].filter(Boolean).join(" · ");
-              const n = inCart(p.id);
-              const out = p.on_hand <= 0;
-              return (
-                <li key={p.id}>
-                  {head && <div className="pos-grp"><CategoryIcon icon={c?.icon ?? "box"} size={16} />{p.category_name}<span className="mono">{grouped.filter((x) => x.category_id === p.category_id).length}</span></div>}
-                  <button className={`pos-row ${n ? "in" : ""} ${out ? "out" : ""}`} onClick={() => tap(p)}>
-                    <ProductThumb path={p.image_path} icon={c?.icon ?? "box"} size="sm" />
-                    <span className="pos-row-main">
-                      <b>{p.name}</b>
-                      <span className="pos-row-sub">{p.strain_type && STRAIN_LABEL[p.strain_type] && <i className={`tag ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</i>}<span className="small muted">{sub || (p.strain_type ? "" : p.category_name)}</span></span>
+        {q.trim() && (
+          results.length === 0 ? <div className="tres-empty">{searchResults === null ? "Searching…" : `Nothing matches “${q}”.`}</div> : (
+            <ul className="tres" aria-label="Products found">
+              {results.slice(0, 8).map((p) => {
+                const out = p.on_hand <= 0;
+                const n = inCart(p.id);
+                return (
+                  <li key={p.id} className={out ? "out" : ""}>
+                    <span className={`sbar ${p.strain_type ?? ""}`} />
+                    <span className="tres-main">
+                      <b><Hi text={p.name} q={q} /></b>
+                      <small>{[p.strain_type ? STRAIN_LABEL[p.strain_type] : null, p.category_name, p.size_label].filter(Boolean).join(" · ")} · {out ? "out of stock" : `${fmtQty(p.on_hand, p.sell_by)} left`}</small>
                     </span>
-                    <span className={`small mono pos-row-stock ${out ? "stock out" : "muted"}`}>{out ? "Out" : fmtQty(p.on_hand, p.sell_by)}</span>
-                    <span className="mono pos-row-price">{money(p.price_cents)}<small> {per(p.sell_by)}</small></span>
-                    {n > 0 ? <span className="pos-count mono">{p.sell_by === "gram" ? grams(n) : `× ${n}`}</span> : <span className="pos-add" aria-hidden>+</span>}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+                    <span className="tres-price">{money(p.price_cents)}{p.sell_by === "gram" && <small> /g</small>}</span>
+                    <button className={`tadd ${n ? "in" : ""}`} disabled={out && !offline} onClick={() => tap(p)}>{n ? (p.sell_by === "gram" ? grams(n) : `× ${n}`) : "Add"}</button>
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        )}
+
+        {weigh && <WeighBar key={weigh.p.id} p={weigh.p} current={weigh.current} allowOver={offline} onClose={() => setWeigh(null)} onSet={(g) => { setQty(weigh.p, g); setWeigh(null); }} />}
+
+        {!q.trim() && !weigh && (
+          <div className="tidle">
+            <img src="/brand/kingfisher-mark-hd.webp" alt="" />
+            <b>{lines.length ? "Anything else?" : member ? `What's ${member.first_name} having today?` : "Ready when you are"}</b>
+            <span>Type a product name or scan a barcode or QR label.</span>
+          </div>
         )}
       </section>
 
-      <aside className="pos-cart card" inert={modalOpen}>
-        <div className="row ticket-head" style={{ justifyContent: "space-between" }}>
-          <h3>Current sale{lines.length > 0 && <small className="mono">{lines.length} {lines.length === 1 ? "line" : "lines"}</small>}</h3>
+      {/* ── Sale ── */}
+      <aside className="till-col sale" inert={modalOpen}>
+        <div className="sale-head">
+          <h3>Sale</h3>
+          {lines.length > 0 && <span className="tb-pill">{lines.length} {lines.length === 1 ? "item" : "items"}</span>}
           {lines.length > 0 && <button className="linkbtn" onClick={clearSale}>Clear</button>}
         </div>
-        {lines.length === 0 ? (
-          <div className="pos-empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" /><span>Tap a product or scan to start.</span></div>
-        ) : (
-          <ul className="cart">
+        {lines.length === 0 ? <div className="sale-empty">Nothing in this sale yet.</div> : (
+          <ul className="sale-lines">
             {lines.map((l) => {
               const p = byId(l.productId);
               return (
                 <li key={l.productId} className={l.gone ? "gone" : ""}>
-                  <span className="cart-name">
+                  <span className={`sbar ${p?.strain_type ?? ""}`} />
+                  <span className="sl-main">
                     <b>{l.name}</b>
-                    <span className="small muted mono">{l.gone ? "No longer for sale" : `${money(l.priceCents)} ${per(l.sellBy)}`}</span>
+                    <small>{l.gone ? "No longer for sale" : `${l.sellBy === "gram" ? grams(l.qty) : `${l.qty}`} × ${money(l.priceCents)}`}</small>
                   </span>
-                  {l.sellBy === "gram" ? (
-                    <button className="cart-qty mono" disabled={l.gone || !p} onClick={() => p && setWeigh({ p, current: l.qty })} aria-label={`Change weight, now ${grams(l.qty)}`}>{grams(l.qty)}</button>
-                  ) : (
-                    <span className="stepper sm">
-                      <button aria-label="One less" onClick={() => lessOne(l.productId)}>−</button>
-                      <span className="mono">{l.qty}</span>
-                      <button aria-label="One more" disabled={!p} onClick={() => p && setQty(p, l.qty + 1)}>+</button>
-                    </span>
-                  )}
-                  <span className="mono cart-amt">{money(lineCents(l))}</span>
-                  <button className="cart-x" aria-label={`Remove ${l.name}`} onClick={() => removeLine(l.productId)}>✕</button>
+                  <span className="sl-amt">{money(lineCents(l))}</span>
+                  <span className="sl-ctl">
+                    {l.sellBy === "gram"
+                      ? <button disabled={l.gone || !p} onClick={() => p && setWeigh({ p, current: l.qty })} aria-label={`Change weight, now ${grams(l.qty)}`}>Weigh</button>
+                      : <><button aria-label="One less" onClick={() => lessOne(l.productId)}>−</button><button aria-label="One more" disabled={!p} onClick={() => p && setQty(p, l.qty + 1)}>+</button></>}
+                    <button aria-label={`Remove ${l.name}`} onClick={() => removeLine(l.productId)}>✕</button>
+                  </span>
                 </li>
               );
             })}
           </ul>
         )}
-        <div className="cart-sum">
-          {totals.grams > 0 && <div className="row-between"><span className="muted">Counts to limits</span><span className="mono">{grams(totals.grams)}</span></div>}
-          <div className="row-between"><span className="muted">{vatLabel}</span><span className="mono">{money(totals.vat)}</span></div>
-          <div className="row-between cart-total"><span>Total</span><span className="mono">{money(totals.total)}</span></div>
+        {hint && (
+          <div className="upsell">
+            <Icon name="spark" size={18} />
+            <span>Often adds <b>{hint.name}</b><span className="up-price"> · {money(hint.price_cents)}{hint.sell_by === "gram" ? " /g" : ""}</span></span>
+            <button onClick={() => tap(hint)}>Add</button>
+          </div>
+        )}
+        <div className="sale-sum">
+          <div className="row-between"><span>Subtotal</span><b>{money(totals.total - totals.vat)}</b></div>
+          <div className="row-between"><span>{vatLabel.replace("VAT included", "VAT")}</span><b>{money(totals.vat)}</b></div>
+          {member && dailyLimit !== null && totals.grams > 0 && <div className={`row-between ${overDaily ? "over" : ""}`}><span>Allowance after sale</span><b>{fmtG(afterSale)} / {fmtG(Number(dailyLimit))} g</b></div>}
           {needsMember && !member && <div className="notice-text small">Choose the member first: this sale has products that need a member.</div>}
           {(overDaily || overMonthly) && <div className="error small">Over the member's {overDaily ? "daily" : "monthly"} limit. Take some off.</div>}
           {goneLines.length > 0 && <div className="error small">Remove items that are no longer for sale.</div>}
-          <button className="btn green block pay-go" disabled={blocked} onClick={() => { setPayError(""); setPaying(true); }}>Pay {lines.length ? money(totals.total) : ""}</button>
+          <div className="sale-total"><span>Total</span><b>{money(totals.total)}</b></div>
+          <div className="sale-methods">
+            <button disabled={blocked} onClick={() => { setPayError(""); setPaying("cash"); }}><Icon name="cash" size={20} />Cash</button>
+            <button disabled={blocked} onClick={() => { setPayError(""); setPaying("card"); }}><Icon name="invoice" size={20} />Card (Yoco)</button>
+          </div>
+          <button className="sale-pay" disabled={blocked} onClick={() => { setPayError(""); setPaying("cash"); }}>Pay {lines.length ? money(totals.total) : ""}<kbd>Enter</kbd></button>
         </div>
       </aside>
 
-      {weigh && <WeighDialog p={weigh.p} current={weigh.current} allowOver={offline} onClose={() => setWeigh(null)} onSet={(g) => { setQty(weigh.p, g); setWeigh(null); }} />}
       {scan && <Scanner barcodes={scan === "product"} title={scan === "member" ? "Scan member card" : "Scan product"} hint={scan === "member" ? undefined : "Hold the barcode or CannaPOS QR label inside the frame."}
         onClose={() => setScan(null)} onResult={(t) => { if (scan === "member") void onMemberScan(t); else { setScan(null); void findByCode(t); } }} />}
-      {paying && <PaymentDialog total={totals.total} hasMember={!!member && !offline} busy={busy} error={payError} onClose={() => setPaying(false)} onPay={(p) => void pay(p)} />}
+      {paying && <PaymentDialog initial={paying} total={totals.total} hasMember={!!member && !offline} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
       {done && (
         <div className="modal" role="dialog" aria-modal aria-label="Sale complete">
           <div className="modal-card success-card" style={{ textAlign: "center" }}>
@@ -522,35 +564,40 @@ export default function CheckoutPage() {
   );
 }
 
-function WeighDialog({ p, current, allowOver, onClose, onSet }: { p: FoundProduct; current: number | null; allowOver: boolean; onClose: () => void; onSet: (g: number) => void }) {
+const fmtG = (n: number) => Number(n).toLocaleString("en-ZA", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+// The search text, highlighted in the product name.
+function Hi({ text, q }: { text: string; q: string }) {
+  const t = q.trim();
+  const i = t ? text.toLowerCase().indexOf(t.toLowerCase()) : -1;
+  if (i < 0) return <>{text}</>;
+  return <>{text.slice(0, i)}<mark>{text.slice(i, i + t.length)}</mark>{text.slice(i + t.length)}</>;
+}
+
+// Weigh bar under the search: quick weights or the exact grams from the scale.
+function WeighBar({ p, current, allowOver, onClose, onSet }: { p: FoundProduct; current: number | null; allowOver: boolean; onClose: () => void; onSet: (g: number) => void }) {
   const [v, setV] = useState(current ? String(current) : "");
   const g = Math.round(Number(v.replace(",", ".")) * 100) / 100;
   const ok = Number.isFinite(g) && g > 0 && g <= 10000 && (allowOver || g <= p.on_hand);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { ref.current?.focus(); }, []);
   return (
-    <div className="modal" role="dialog" aria-modal aria-label={`Weigh ${p.name}`}>
-      <div className="modal-card">
-        <div><div className="eyebrow">Weigh at the counter</div><h2 style={{ marginTop: 6 }}>{p.name}</h2><p className="small muted mono" style={{ marginTop: 4 }}>{money(p.price_cents)} /g · {fmtQty(p.on_hand, "gram")} in stock</p></div>
-        <div className="chips wrap">{WEIGHTS.filter((w) => allowOver || w <= p.on_hand).map((w) => <button key={w} aria-selected={g === w} onClick={() => setV(String(w))}>{grams(w)}</button>)}</div>
-        <div className="field">
-          <label htmlFor="weigh">Grams on the scale</label>
-          <input id="weigh" className="input mono pay-input" inputMode="decimal" autoFocus placeholder="0.00" value={v} onChange={(e) => setV(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && ok) onSet(g); }} />
-        </div>
-        <div className="pay-change"><span>Price</span><span className="mono">{ok ? money(Math.round(g * p.price_cents)) : "–"}</span></div>
-        {Number.isFinite(g) && g > p.on_hand && <div className={allowOver ? "notice-text small" : "error"}>{allowOver ? `The till's copy shows ${fmtQty(Math.max(p.on_hand, 0), "gram")}. A manager checks the stock later.` : `Only ${fmtQty(p.on_hand, "gram")} in stock.`}</div>}
-        <div className="row" style={{ justifyContent: "flex-end" }}>
-          {current ? <button className="btn ghost" onClick={() => onSet(0)}>Remove</button> : null}
-          <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn green" disabled={!ok} onClick={() => onSet(g)}>{current ? "Update" : "Add to sale"}</button>
-        </div>
+    <div className="weighbar" role="group" aria-label={`Weigh ${p.name}`}>
+      <div className="wb-name"><small>Weigh</small><b>{p.name}</b></div>
+      <div className="wb-presets">{WEIGHTS.filter((w) => allowOver || w <= p.on_hand).map((w) => <button key={w} aria-pressed={g === w} onClick={() => setV(String(w))}>{grams(w)}</button>)}</div>
+      <label className="wb-scale"><small>Grams</small>
+        <input ref={ref} inputMode="decimal" placeholder="0.00" value={v} onChange={(e) => setV(e.target.value.replace(/[^0-9.,]/g, ""))}
+          onKeyDown={(e) => { if (e.key === "Enter" && ok) onSet(g); if (e.key === "Escape") onClose(); }} aria-label="Grams on the scale" /></label>
+      <div className="wb-foot">
+        <span className={Number.isFinite(g) && g > p.on_hand ? (allowOver ? "muted" : "bad") : "muted"}>
+          {Number.isFinite(g) && g > p.on_hand ? (allowOver ? `Till copy shows ${fmtQty(Math.max(p.on_hand, 0), "gram")}; a manager checks later.` : `Only ${fmtQty(p.on_hand, "gram")} in stock.`) : `${money(p.price_cents)} /g · ${fmtQty(p.on_hand, "gram")} in stock`}
+        </span>
+        <span className="row" style={{ gap: 8 }}>
+          {current ? <button className="btn ghost small" onClick={() => onSet(0)}>Remove</button> : null}
+          <button className="btn ghost small" onClick={onClose}>Cancel</button>
+          <button className="btn green" disabled={!ok} onClick={() => onSet(g)}>{ok ? `${current ? "Update" : "Add"} · ${money(Math.round(g * p.price_cents))}` : current ? "Update" : "Add"}</button>
+        </span>
       </div>
     </div>
   );
-}
-
-// Allowance used so far as a thin bar (display only).
-function AllowBar({ left, limit }: { left: number; limit: number | null }) {
-  if (limit === null || limit <= 0) return null;
-  const pct = Math.max(0, Math.min(100, (left / limit) * 100));
-  return <span className="allow-bar" aria-hidden><span style={{ width: `${pct}%` }} /></span>;
 }
