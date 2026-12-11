@@ -14,7 +14,9 @@ export default function ProductsPage() {
   const nav = useNavigate();
   const { shops, shopId, setShopId, canSwitch } = useShopChoice();
   const [cats, setCats] = useState<Category[]>([]);
-  const [cat, setCat] = useState<string | null>(null);
+  const cat = null as string | null; // categories are now sections of the list
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [openRow, setOpenRow] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<FoundProduct[] | null>(null);
   const [error, setError] = useState("");
@@ -78,14 +80,6 @@ export default function ProductsPage() {
         </button>
       </div>
 
-      <div className="chips wrap" role="tablist" aria-label="Categories">
-        <button role="tab" aria-selected={cat === null} onClick={() => setCat(null)}>All</button>
-        {cats.map((c) => (
-          <button key={c.id} role="tab" aria-selected={cat === c.id} onClick={() => setCat(cat === c.id ? null : c.id)}>
-            <CategoryIcon icon={c.icon} size={18} />{c.name}
-          </button>
-        ))}
-      </div>
       {error && <div className="error" role="alert">{error}</div>}
 
       {rows && rows.length === 0 ? (
@@ -94,30 +88,78 @@ export default function ProductsPage() {
           {q ? <>Nothing matches “{q}”.</> : "No products here yet."} {lead && <Link to="/products/new">Add a product</Link>}
         </div>
       ) : (
-        <div className="products">
-          {rows?.map((p) => {
-            const c = cats.find((x) => x.id === p.category_id);
-            const low = isLow(p.on_hand, p.low_stock_at);
+        <div className="cascade">
+          {rows && rows.length > 0 && (
+            <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+              <button className="btn small ghost" onClick={() => setClosed(new Set())}>Expand all</button>
+              <button className="btn small ghost" onClick={() => setClosed(new Set(cats.map((c) => c.id)))}>Collapse all</button>
+            </div>
+          )}
+          {cats.map((c) => {
+            const list = (rows ?? []).filter((p) => p.category_id === c.id);
+            if (list.length === 0) return null;
+            const isOpen = q.trim() !== "" || !closed.has(c.id);
+            const lowCount = list.filter((p) => p.on_hand > 0 && isLow(p.on_hand, p.low_stock_at)).length;
+            const outCount = list.filter((p) => p.on_hand <= 0).length;
             return (
-              <Link key={p.id} to={`/products/${p.id}`} className="card product">
-                <div className="row" style={{ justifyContent: "space-between" }}>
-                  <ProductThumb path={p.image_path} icon={c?.icon ?? "box"} size="lg" />
-                  {p.strain_type && <span className={`badge strain ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span>}
-                </div>
-                <div>
-                  <h3>{p.name}</h3>
-                  <div className="small muted">{[p.category_name, p.size_label, p.brand].filter(Boolean).join(" · ")}</div>
-                </div>
-                {(p.thc_pct !== null || p.cbd_pct !== null) && (
-                  <div className="small mono muted">{p.thc_pct !== null && `THC ${p.thc_pct}%`}{p.thc_pct !== null && p.cbd_pct !== null && " · "}{p.cbd_pct !== null && `CBD ${p.cbd_pct}%`}</div>
-                )}
-                <div className="product-foot">
-                  <span className="price mono">{money(p.price_cents)}<small> {per(p.sell_by)}</small></span>
-                  <span className={`stock mono ${p.on_hand <= 0 ? "out" : low ? "low" : ""}`}>
-                    {p.on_hand <= 0 ? "Out of stock" : `${qty(p.on_hand, p.sell_by)}${p.sell_by === "unit" ? " in stock" : ""}`}
+              <section key={c.id} className={`cat-section card ${isOpen ? "open" : ""}`}>
+                <button className="cat-head" aria-expanded={isOpen} onClick={() => setClosed((s0) => { const n = new Set(s0); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; })}>
+                  <span className="cat-ico sm"><CategoryIcon icon={c.icon} size={18} /></span>
+                  <b>{c.name}</b>
+                  <span className="small muted">{list.length} product{list.length === 1 ? "" : "s"}</span>
+                  <span className="cat-flags">
+                    {lowCount > 0 && <span className="badge warn">{lowCount} low</span>}
+                    {outCount > 0 && <span className="badge danger">{outCount} out</span>}
                   </span>
-                </div>
-              </Link>
+                  <span className="chev" aria-hidden>▾</span>
+                </button>
+                {isOpen && (
+                  <ul className="plist">
+                    <li className="plist-head" aria-hidden><span /><span>Product</span><span>THC · CBD</span><span>Price</span><span>In stock</span><span /></li>
+                    {list.map((p) => {
+                      const low = isLow(p.on_hand, p.low_stock_at);
+                      const expanded = openRow === p.id;
+                      return (
+                        <li key={p.id} className={expanded ? "expanded" : ""}>
+                          <button className="prow" aria-expanded={expanded} onClick={() => setOpenRow(expanded ? null : p.id)}>
+                            <ProductThumb path={p.image_path} icon={c.icon} size="sm" />
+                            <span className="prow-main">
+                              <b>{p.name}</b>
+                              <span className="small muted">
+                                {p.strain_type && <span className={`strain-dot ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span>}
+                                {[p.size_label, p.brand, p.strain].filter(Boolean).join(" · ")}
+                              </span>
+                            </span>
+                            <span className="small mono muted prow-pct">{p.thc_pct !== null || p.cbd_pct !== null ? `${p.thc_pct ?? "–"}% · ${p.cbd_pct ?? "–"}%` : "—"}</span>
+                            <span className="mono prow-price">{money(p.price_cents)}<small> {per(p.sell_by)}</small></span>
+                            <span className={`mono prow-stock ${p.on_hand <= 0 ? "out" : low ? "low" : ""}`}>{p.on_hand <= 0 ? "Out" : qty(p.on_hand, p.sell_by)}</span>
+                            <span className="chev" aria-hidden>▸</span>
+                          </button>
+                          {expanded && (
+                            <div className="pdetail">
+                              <dl>
+                                <div><dt>Category</dt><dd>{p.category_name}</dd></div>
+                                <div><dt>Sold</dt><dd>{p.sell_by === "gram" ? "By weight (per gram)" : "Per unit"}</dd></div>
+                                {p.size_label && <div><dt>Size</dt><dd>{p.size_label}</dd></div>}
+                                {p.brand && <div><dt>Brand</dt><dd>{p.brand}</dd></div>}
+                                {p.strain && <div><dt>Strain</dt><dd>{p.strain}{p.strain_type ? ` (${STRAIN_LABEL[p.strain_type]})` : ""}</dd></div>}
+                                {p.thc_pct !== null && <div><dt>THC</dt><dd className="mono">{p.thc_pct}%</dd></div>}
+                                {p.cbd_pct !== null && <div><dt>CBD</dt><dd className="mono">{p.cbd_pct}%</dd></div>}
+                                <div><dt>In stock</dt><dd className="mono">{qty(p.on_hand, p.sell_by)}{p.sell_by === "unit" ? " units" : ""}</dd></div>
+                                {p.low_stock_at !== null && <div><dt>Low-stock alert at</dt><dd className="mono">{qty(p.low_stock_at, p.sell_by)}</dd></div>}
+                              </dl>
+                              <div className="row" style={{ flexWrap: "wrap" }}>
+                                <Link className="btn small primary" to={`/products/${p.id}`}>Open full details</Link>
+                                {lead && <Link className="btn small" to={`/products/${p.id}`} state={{ receive: true }}>Receive stock</Link>}
+                              </div>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
             );
           })}
         </div>

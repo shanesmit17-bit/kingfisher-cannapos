@@ -25,6 +25,7 @@ export interface Staff {
   role: Role;
   email: string | null;
   phone?: string | null;
+  is_superuser?: boolean;
   active: boolean;
   created_at: string;
 }

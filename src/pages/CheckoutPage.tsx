@@ -325,26 +325,27 @@ export default function CheckoutPage() {
         {shown.length === 0 ? (
           <div className="card empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />{products.length ? `Nothing matches “${q}”.` : "No products yet. A manager adds them under Products."}</div>
         ) : (
-          <div className="pos-grid">
+          <ul className="pos-list" aria-label="Products">
             {shown.map((p) => {
               const c = cats.find((x) => x.id === p.category_id);
               const n = inCart(p.id);
+              const out = p.on_hand <= 0;
               return (
-                <button key={p.id} className={`pos-item ${n ? "in" : ""} ${p.on_hand <= 0 ? "out" : ""}`} onClick={() => tap(p)}>
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <ProductThumb path={p.image_path} icon={c?.icon ?? "box"} size="lg" />
-                    {n > 0 ? <span className="pos-count mono">{p.sell_by === "gram" ? grams(n) : `× ${n}`}</span> : p.strain_type ? <span className={`badge strain ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span> : null}
-                  </div>
-                  <b className="pos-name">{p.name}</b>
-                  <span className="small muted">{[p.size_label, p.strain].filter(Boolean).join(" · ") || p.category_name}</span>
-                  <span className="pos-foot">
-                    <span className="mono price">{money(p.price_cents)}<small> {per(p.sell_by)}</small></span>
-                    <span className={`small mono ${p.on_hand <= 0 ? "stock out" : "muted"}`}>{p.on_hand <= 0 ? "Out" : fmtQty(p.on_hand, p.sell_by)}</span>
-                  </span>
-                </button>
+                <li key={p.id}>
+                  <button className={`pos-row ${n ? "in" : ""} ${out ? "out" : ""}`} onClick={() => tap(p)}>
+                    <ProductThumb path={p.image_path} icon={c?.icon ?? "box"} size="sm" />
+                    <span className="pos-row-main">
+                      <b>{p.name}</b>
+                      <span className="small muted">{[p.strain_type ? STRAIN_LABEL[p.strain_type] : null, p.size_label, p.strain].filter(Boolean).join(" · ") || p.category_name}</span>
+                    </span>
+                    <span className={`small mono pos-row-stock ${out ? "stock out" : "muted"}`}>{out ? "Out" : fmtQty(p.on_hand, p.sell_by)}</span>
+                    <span className="mono pos-row-price">{money(p.price_cents)}<small> {per(p.sell_by)}</small></span>
+                    {n > 0 ? <span className="pos-count mono">{p.sell_by === "gram" ? grams(n) : `× ${n}`}</span> : <span className="pos-add" aria-hidden>+</span>}
+                  </button>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
       </section>
 
@@ -360,23 +361,22 @@ export default function CheckoutPage() {
             {lines.map((l) => {
               const p = byId(l.productId);
               return (
-                <li key={l.productId}>
-                  <div className="cart-top"><b>{l.name}{l.gone && <span className="badge danger" style={{ marginLeft: 8 }}>No longer for sale</span>}</b><span className="mono">{money(lineCents(l))}</span></div>
-                  <div className="cart-bottom">
-                    <span className="small muted mono">{money(l.priceCents)} {per(l.sellBy)}</span>
-                    {l.sellBy === "gram" ? (
-                      <span className="row" style={{ gap: 6 }}>
-                        <button className="btn small" disabled={l.gone || !p} onClick={() => p && setWeigh({ p, current: l.qty })}>{grams(l.qty)} · change</button>
-                        <button className="qty-btn" aria-label="Remove" onClick={() => removeLine(l.productId)}>×</button>
-                      </span>
-                    ) : (
-                      <span className="stepper">
-                        <button aria-label="One less" onClick={() => lessOne(l.productId)}>−</button>
-                        <span className="mono">{l.qty}</span>
-                        <button aria-label="One more" onClick={() => p && setQty(p, l.qty + 1)}>+</button>
-                      </span>
-                    )}
-                  </div>
+                <li key={l.productId} className={l.gone ? "gone" : ""}>
+                  <span className="cart-name">
+                    <b>{l.name}</b>
+                    <span className="small muted mono">{l.gone ? "No longer for sale" : `${money(l.priceCents)} ${per(l.sellBy)}`}</span>
+                  </span>
+                  {l.sellBy === "gram" ? (
+                    <button className="cart-qty mono" disabled={l.gone || !p} onClick={() => p && setWeigh({ p, current: l.qty })} aria-label={`Change weight, now ${grams(l.qty)}`}>{grams(l.qty)}</button>
+                  ) : (
+                    <span className="stepper sm">
+                      <button aria-label="One less" onClick={() => lessOne(l.productId)}>−</button>
+                      <span className="mono">{l.qty}</span>
+                      <button aria-label="One more" disabled={!p} onClick={() => p && setQty(p, l.qty + 1)}>+</button>
+                    </span>
+                  )}
+                  <span className="mono cart-amt">{money(lineCents(l))}</span>
+                  <button className="cart-x" aria-label={`Remove ${l.name}`} onClick={() => removeLine(l.productId)}>✕</button>
                 </li>
               );
             })}

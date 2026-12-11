@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import QRCode from "qrcode";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
@@ -36,7 +36,8 @@ export default function ProductPage() {
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
   const [scan, setScan] = useState(false);
-  const [receive, setReceive] = useState(false);
+  const loc = useLocation();
+  const [receive, setReceive] = useState(Boolean((loc.state as { receive?: boolean } | null)?.receive));
   const [adjust, setAdjust] = useState<Batch | null>(null);
   const [label, setLabel] = useState<string | null>(null);
   const [editing, setEditing] = useState(isNew);

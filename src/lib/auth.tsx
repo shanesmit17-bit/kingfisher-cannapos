@@ -53,7 +53,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     if (staff.role !== "budtender") {
       const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-      if (aal?.currentLevel !== "aal2") {
+      // Testing mode (Shane, 11 Dec): the business can switch the authenticator step off. Fails safe: asks if unsure.
+      const { data: mfaOn, error: mfaErr } = await supabase.rpc("mfa_required");
+      if (aal?.currentLevel !== "aal2" && (mfaErr || mfaOn !== false)) {
         const { data: factors } = await supabase.auth.mfa.listFactors();
         const hasFactor = (factors?.totp ?? []).some((f) => f.status === "verified");
         return set({ status: "needs-mfa", session, staff, hasFactor });

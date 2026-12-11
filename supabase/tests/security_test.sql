@@ -315,6 +315,35 @@ select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
 select pg_temp.check(pg_temp.fails_with(format($$select public.set_product_image(%L, null)$$, current_setting('t.p1')), '%manager or owner%'), 'budtender cannot change product photos');
 reset role;
 
+-- ───────────── Super user + testing mode ─────────────
+-- (the migration marks existing founding owners and switches existing businesses to testing mode; repeat it for this test business)
+update staff set is_superuser = true where role = 'owner' and created_by is null;
+update organisations set mfa_required = false;
+select pg_temp.check((select is_superuser from staff where id = current_setting('t.owner')::uuid), 'founding owner is the super user');
+select pg_temp.check(not (select is_superuser from staff where role = 'manager' limit 1), 'manager is not a super user');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal1');
+select pg_temp.check(public.session_ok() and not public.mfa_required(), 'testing mode: owner works without the authenticator');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal1');
+select pg_temp.check(pg_temp.fails_with('select public.set_mfa_required(false)', '%super user%'), 'only the super user changes testing mode');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal1');
+select public.set_mfa_required(true);
+select pg_temp.check(not public.session_ok() and public.mfa_required(), 'with the authenticator back on, aal1 is refused');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select public.set_mfa_required(false);
+reset role;
+select pg_temp.check(pg_temp.fails($$select public.admin_super_update_staff(null, null, null, null, null, null, null)$$) , 'super update needs a super user');
+set role authenticated;
+select pg_temp.check(pg_temp.fails($$select public.admin_super_update_staff(null, null, null, null, null, null, null)$$), 'app users cannot call super update');
+reset role;
+set role service_role;
+select pg_temp.check((public.admin_super_update_staff(current_setting('t.owner')::uuid, current_setting('t.bud')::uuid, 'Thandi M', 'manager', null, 'thandi@example.com', null)).role = 'manager', 'super user promotes a budtender to manager');
+select pg_temp.check(pg_temp.fails_with(format($$select public.admin_super_update_staff(%L, %L, null, 'manager', null, null, null)$$, current_setting('t.owner'), current_setting('t.owner')), '%own account%'), 'super user cannot demote themselves');
+select pg_temp.check((public.admin_super_update_staff(current_setting('t.owner')::uuid, current_setting('t.bud')::uuid, 'Thandi', 'budtender', null, null, null)).email is null, 'back to budtender clears the email');
+select public.admin_update_staff(current_setting('t.owner')::uuid, current_setting('t.owner')::uuid, null, '111222');
+select pg_temp.check(exists (select 1 from audit_log where action = 'PIN_RESET' and record_id = current_setting('t.owner')), 'super user resets an owner PIN');
+reset role;
+
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');

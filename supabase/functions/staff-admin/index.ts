@@ -1,5 +1,6 @@
 // Staff management for owners and managers (two-step verified sessions only).
 // Actions: create (manager or budtender), set_active, reset_pin.
+// Super user only (the founding owner): super_update (name, role, shop, login email, active), set_password, reset_mfa.
 import { createClient } from "npm:@supabase/supabase-js@2.87.0";
 import { isAllowedOrigin, json, preflight, PUBLISHABLE_KEY, readObject, SECRET_KEY } from "../_shared/http.ts";
 
@@ -26,7 +27,7 @@ Deno.serve(async (req) => {
     global: { headers: { Authorization: authHeader } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data: me, error: meErr } = await caller.rpc("current_staff").single<{ id: string | null; role: string; shop_id: string | null; organisation_id: string }>();
+  const { data: me, error: meErr } = await caller.rpc("current_staff").single<{ id: string | null; role: string; shop_id: string | null; organisation_id: string; is_superuser: boolean }>();
   const { data: sessionOk } = await caller.rpc("session_ok");
   if (meErr || !me?.id || !sessionOk || !["owner", "manager"].includes(me.role)) {
     return json(req, { error: "Only a verified owner or manager can manage staff" }, 403);
@@ -113,6 +114,70 @@ Deno.serve(async (req) => {
     }
     // A deactivated person loses all data access at once: every security rule checks "active".
     return json(req, { ok: true });
+  }
+
+  if (action === "super_update" || action === "set_password" || action === "reset_mfa") {
+    if (!me.is_superuser) return json(req, { error: "Only the super user can do this" }, 403);
+    const staffId = String(body.staff_id ?? "");
+    if (!UUID.test(staffId)) return json(req, { error: "Bad request" }, 400);
+    const { data: target } = await admin.from("staff").select("id, user_id, role, email, organisation_id").eq("id", staffId).maybeSingle();
+    if (!target || target.organisation_id !== me.organisation_id) return json(req, { error: "Staff member not found" }, 404);
+
+    if (action === "set_password") {
+      const password = String(body.password ?? "");
+      if (password.length < 8 || password.length > 72) return json(req, { error: "Use a password of 8 to 72 characters" }, 400);
+      if (!target.user_id) return json(req, { error: "This person has no sign-in account" }, 400);
+      const { error } = await admin.auth.admin.updateUserById(target.user_id, { password });
+      if (error) return json(req, { error: "Could not set the password. Try a longer one." }, 400);
+      await admin.from("audit_log").insert({ organisation_id: me.organisation_id, actor_staff_id: me.id, action: "PASSWORD_SET_BY_SUPERUSER", record_id: target.id });
+      return json(req, { ok: true });
+    }
+
+    if (action === "reset_mfa") {
+      if (!target.user_id) return json(req, { error: "This person has no sign-in account" }, 400);
+      const { data: list, error: listErr } = await admin.auth.admin.mfa.listFactors({ userId: target.user_id });
+      if (listErr) return json(req, { error: "Could not reach the authenticator settings. Try again." }, 400);
+      for (const f of list?.factors ?? []) await admin.auth.admin.mfa.deleteFactor({ id: f.id, userId: target.user_id });
+      await admin.from("audit_log").insert({ organisation_id: me.organisation_id, actor_staff_id: me.id, action: "AUTHENTICATOR_RESET", record_id: target.id });
+      return json(req, { ok: true, removed: (list?.factors ?? []).length });
+    }
+
+    // super_update
+    const role = body.role == null ? null : String(body.role);
+    if (role !== null && !["owner", "manager", "budtender"].includes(role)) return json(req, { error: "Bad role" }, 400);
+    const fullName = body.full_name == null ? null : String(body.full_name).trim();
+    if (fullName !== null && (fullName.length < 2 || fullName.length > 120)) return json(req, { error: "Check the name" }, 400);
+    const shopId = body.shop_id == null || body.shop_id === "" ? null : String(body.shop_id);
+    if (shopId !== null && !UUID.test(shopId)) return json(req, { error: "Bad shop" }, 400);
+    const email = body.email == null ? "" : String(body.email).trim().toLowerCase();
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json(req, { error: "Check the email address" }, 400);
+    const active = typeof body.active === "boolean" ? body.active : null;
+    const password = body.password == null ? "" : String(body.password);
+    const newRole = role ?? target.role;
+    const needsLogin = newRole !== "budtender";
+    if (needsLogin && target.role === "budtender" && (!email || password.length < 8)) {
+      return json(req, { error: "To make a budtender a manager or owner, give them an email and a password of 8+ characters" }, 400);
+    }
+    // Change the sign-in email first (it can clash with another account), then the staff record.
+    const oldEmail = target.user_id ? (await admin.auth.admin.getUserById(target.user_id)).data.user?.email ?? null : null;
+    const emailChanged = needsLogin && email && target.user_id && email !== oldEmail;
+    if (target.user_id && (emailChanged || password)) {
+      const { error } = await admin.auth.admin.updateUserById(target.user_id, {
+        ...(emailChanged ? { email, email_confirm: true } : {}),
+        ...(password ? { password } : {}),
+      });
+      if (error) return json(req, { error: /already|registered|exists/i.test(error.message) ? "That email already has an account" : "Could not update the sign-in. Check the email and password." }, 400);
+    }
+    const { data: row, error } = await admin.rpc("admin_super_update_staff", {
+      p_actor_staff_id: me.id, p_staff_id: target.id, p_full_name: fullName, p_role: role, p_shop_id: shopId, p_email: email || null, p_active: active,
+    }).single();
+    if (error) {
+      if (emailChanged && oldEmail && target.user_id) await admin.auth.admin.updateUserById(target.user_id, { email: oldEmail, email_confirm: true });
+      const msg = error.message ?? "";
+      const known = /own account|at least one active owner|real email|Choose a shop/i.exec(msg);
+      return json(req, { error: known ? msg : "Could not save. Try again." }, 400);
+    }
+    return json(req, { ok: true, staff: row });
   }
 
   return json(req, { error: "Unknown action" }, 400);
