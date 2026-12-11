@@ -179,7 +179,7 @@ function WorkspaceCard({ ws, shops, shopId, role, onPick }: {
       <button className="ws-btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((v) => !v)}>{body}<Icon name="chev" size={16} /></button>
       {open && (
         <div className="ws-menu" role="menu">
-          {role === "owner" && <button role="menuitem" className={hq ? "on" : ""} onClick={() => { onPick("hq"); setOpen(false); nav("/shops"); }}><Icon name="analytics" size={17} />Owner HQ</button>}
+          {role === "owner" && <button role="menuitem" className={hq ? "on" : ""} onClick={() => { onPick("hq"); setOpen(false); nav("/hq"); }}><Icon name="analytics" size={17} />Owner HQ</button>}
           {role === "owner" && shops.map((s) => (
             <button key={s.id} role="menuitem" className={!hq && s.id === shopId ? "on" : ""} onClick={() => { onPick("shop", s.id); setOpen(false); nav("/today"); }}><Icon name="shops" size={17} />{s.name}</button>
           ))}
