@@ -238,6 +238,10 @@ export default function CheckoutPage() {
   }, [till?.shopId, products, extra, lines, snap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = results ?? products;
+  // Display only: with no search and no category picked, list products under their category headings.
+  const showGroups = !results && cat === null && !q.trim();
+  const catOrder = new Map(cats.map((c, i) => [c.id, i]));
+  const grouped = showGroups ? [...shown].sort((a, b) => (catOrder.get(a.category_id) ?? 999) - (catOrder.get(b.category_id) ?? 999)) : shown;
 
   const totals = cartTotals(lines);
   const needsMember = lines.some((l) => extra[l.productId]?.counts_to_limit);
@@ -370,8 +374,8 @@ export default function CheckoutPage() {
                 ) : !allowance ? <span className="badge">Checking allowance…</span>
                   : allowance.daily_limit_g !== null || allowance.monthly_limit_g !== null ? (
                   <>
-                    {allowance.daily_left_g !== null && <span className={`allow ${overDaily ? "over" : ""}`}><small>Left today</small><b className="mono">{grams(Number(allowance.daily_left_g))}</b></span>}
-                    {allowance.monthly_left_g !== null && <span className={`allow ${overMonthly ? "over" : ""}`}><small>Left this month</small><b className="mono">{grams(Number(allowance.monthly_left_g))}</b></span>}
+                    {allowance.daily_left_g !== null && <span className={`allow ${overDaily ? "over" : ""}`}><small>Left today</small><b className="mono">{grams(Number(allowance.daily_left_g))}</b><AllowBar left={Number(allowance.daily_left_g)} limit={allowance.daily_limit_g} /></span>}
+                    {allowance.monthly_left_g !== null && <span className={`allow ${overMonthly ? "over" : ""}`}><small>Left this month</small><b className="mono">{grams(Number(allowance.monthly_left_g))}</b><AllowBar left={Number(allowance.monthly_left_g)} limit={allowance.monthly_limit_g} /></span>}
                   </>
                 ) : <span className="badge ok">No limits set</span>}
                 <button className="btn small ghost" onClick={() => setMember(null)}>Change</button>
@@ -421,17 +425,20 @@ export default function CheckoutPage() {
           <div className="card empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />{products.length ? `Nothing matches “${q}”.` : "No products yet. A manager adds them under Products."}</div>
         ) : (
           <ul className="pos-list" aria-label="Products">
-            {shown.map((p) => {
+            {grouped.map((p, i) => {
               const c = cats.find((x) => x.id === p.category_id);
+              const head = showGroups && (i === 0 || grouped[i - 1].category_id !== p.category_id);
+              const sub = [p.size_label, p.strain].filter(Boolean).join(" · ");
               const n = inCart(p.id);
               const out = p.on_hand <= 0;
               return (
                 <li key={p.id}>
+                  {head && <div className="pos-grp"><CategoryIcon icon={c?.icon ?? "box"} size={16} />{p.category_name}<span className="mono">{grouped.filter((x) => x.category_id === p.category_id).length}</span></div>}
                   <button className={`pos-row ${n ? "in" : ""} ${out ? "out" : ""}`} onClick={() => tap(p)}>
                     <ProductThumb path={p.image_path} icon={c?.icon ?? "box"} size="sm" />
                     <span className="pos-row-main">
                       <b>{p.name}</b>
-                      <span className="small muted">{[p.strain_type ? STRAIN_LABEL[p.strain_type] : null, p.size_label, p.strain].filter(Boolean).join(" · ") || p.category_name}</span>
+                      <span className="pos-row-sub">{p.strain_type && STRAIN_LABEL[p.strain_type] && <i className={`tag ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</i>}<span className="small muted">{sub || (p.strain_type ? "" : p.category_name)}</span></span>
                     </span>
                     <span className={`small mono pos-row-stock ${out ? "stock out" : "muted"}`}>{out ? "Out" : fmtQty(p.on_hand, p.sell_by)}</span>
                     <span className="mono pos-row-price">{money(p.price_cents)}<small> {per(p.sell_by)}</small></span>
@@ -445,8 +452,8 @@ export default function CheckoutPage() {
       </section>
 
       <aside className="pos-cart card" inert={modalOpen}>
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <h3>Current sale</h3>
+        <div className="row ticket-head" style={{ justifyContent: "space-between" }}>
+          <h3>Current sale{lines.length > 0 && <small className="mono">{lines.length} {lines.length === 1 ? "line" : "lines"}</small>}</h3>
           {lines.length > 0 && <button className="linkbtn" onClick={clearSale}>Clear</button>}
         </div>
         {lines.length === 0 ? (
@@ -539,4 +546,11 @@ function WeighDialog({ p, current, allowOver, onClose, onSet }: { p: FoundProduc
       </div>
     </div>
   );
+}
+
+// Allowance used so far as a thin bar (display only).
+function AllowBar({ left, limit }: { left: number; limit: number | null }) {
+  if (limit === null || limit <= 0) return null;
+  const pct = Math.max(0, Math.min(100, (left / limit) * 100));
+  return <span className="allow-bar" aria-hidden><span style={{ width: `${pct}%` }} /></span>;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Logo } from "./Brand";
+import Icon, { type IconName } from "./Icon";
 import { OnlineStatus } from "./Online";
 import OutboxBanner from "./OutboxBanner";
 import { useOutbox } from "../lib/offline";
@@ -10,38 +11,38 @@ import { initials, useAuth } from "../lib/auth";
 import { getTill } from "../lib/device";
 import type { Role } from "../lib/supabase";
 
-interface Item { to: string; label: string; roles: Role[]; approvers?: boolean; superuser?: boolean }
+interface Item { to: string; label: string; icon: IconName; roles: Role[]; approvers?: boolean; superuser?: boolean }
 interface Group { label: string | null; items: Item[] }
 const ALL: Role[] = ["owner", "manager", "budtender"];
 const LEAD: Role[] = ["owner", "manager"];
 // Menu grouped by job (Shane, 11 Dec): sell, run the shop, see the numbers, admin.
 const GROUPS: Group[] = [
-  { label: null, items: [{ to: "/", label: "Today", roles: ALL }] },
+  { label: null, items: [{ to: "/", label: "Today", icon: "home", roles: ALL }] },
   { label: "Sell", items: [
-    { to: "/checkout", label: "Checkout", roles: ALL },
-    { to: "/cash-up", label: "Cash-up", roles: ALL },
+    { to: "/checkout", label: "Checkout", icon: "checkout", roles: ALL },
+    { to: "/cash-up", label: "Cash-up", icon: "cash", roles: ALL },
   ] },
   { label: "Shop", items: [
-    { to: "/products", label: "Products", roles: ALL },
-    { to: "/stock", label: "Stock", roles: LEAD },
-    { to: "/stock-take", label: "Stock take", roles: ALL },
-    { to: "/suppliers", label: "Suppliers", roles: LEAD },
-    { to: "/members", label: "Members", roles: ALL },
-    { to: "/approvals", label: "Approvals", roles: ALL, approvers: true },
+    { to: "/products", label: "Products", icon: "products", roles: ALL },
+    { to: "/stock", label: "Stock", icon: "stock", roles: LEAD },
+    { to: "/stock-take", label: "Stock take", icon: "target", roles: ALL },
+    { to: "/suppliers", label: "Suppliers", icon: "supplier", roles: LEAD },
+    { to: "/members", label: "Members", icon: "members", roles: ALL },
+    { to: "/approvals", label: "Approvals", icon: "idcard", roles: ALL, approvers: true },
   ] },
   { label: "Reports", items: [
-    { to: "/reports", label: "Reports", roles: LEAD },
-    { to: "/sales", label: "Sales", roles: ALL },
+    { to: "/reports", label: "Reports", icon: "analytics", roles: LEAD },
+    { to: "/sales", label: "Sales", icon: "receipt", roles: ALL },
   ] },
   { label: "Admin", items: [
-    { to: "/shops", label: "Shops", roles: ["owner"] },
-    { to: "/tills", label: "Tills", roles: LEAD },
-    { to: "/staff", label: "Staff", roles: LEAD },
-    { to: "/users", label: "Users & access", roles: ["owner"], superuser: true },
-    { to: "/audit", label: "Audit log", roles: LEAD },
+    { to: "/shops", label: "Shops", icon: "shops", roles: ["owner"] },
+    { to: "/tills", label: "Tills", icon: "checkout", roles: LEAD },
+    { to: "/staff", label: "Staff", icon: "staff", roles: LEAD },
+    { to: "/users", label: "Users & access", icon: "key", roles: ["owner"], superuser: true },
+    { to: "/audit", label: "Audit log", icon: "shield", roles: LEAD },
   ] },
   { label: "KingFisher", items: [
-    { to: "/console", label: "Licence console", roles: ["owner"], superuser: true },
+    { to: "/console", label: "Licence console", icon: "crown", roles: ["owner"], superuser: true },
   ] },
 ];
 const SOON: string[] = [];
@@ -67,6 +68,8 @@ export default function Shell() {
   const groups = GROUPS.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
   const till = getTill();
   const lockLabel = staff.role === "budtender" ? "Lock till" : "Sign out";
+  // Counter look (brand revamp): at the till the menu shrinks to an icon rail so products get the room.
+  const counter = loc.pathname.startsWith("/checkout");
 
   const menu = (
     <>
@@ -74,7 +77,7 @@ export default function Shell() {
         {groups.map((g, n) => (
           <div key={g.label ?? n} className="nav-group">
             {g.label && <div className="nav-label">{g.label}</div>}
-            {g.items.map((i) => <NavLink key={i.to} to={i.to} end={i.to === "/"}>{i.label}</NavLink>)}
+            {g.items.map((i) => <NavLink key={i.to} to={i.to} end={i.to === "/"} title={i.label}><Icon name={i.icon} size={19} /><span>{i.label}</span></NavLink>)}
           </div>
         ))}
         {SOON.length > 0 && (
@@ -92,18 +95,18 @@ export default function Shell() {
             <div className="small muted mono">{staff.staff_code} · {ROLE_NAME[staff.role]}{staff.is_superuser ? " · Super user" : ""}</div>
           </div>
         </div>
-        <button className="btn small block" onClick={() => {
+        <button className="btn small block lock-btn" title={lockLabel} onClick={() => {
           const mine = outbox.filter((o) => o.staffId === staff.id && o.tillId === till?.tillId).length;
           if (mine && !online && !confirm(`${mine} offline ${mine === 1 ? "sale is" : "sales are"} still waiting. ${lockLabel} anyway? They send next time you sign in on this till.`)) return;
           void lock();
-        }}>{lockLabel}</button>
+        }}><Icon name="lock" size={16} /><span>{lockLabel}</span></button>
       </div>
     </>
   );
 
   return (
-    <div className="shell">
-      <aside className="side"><Logo />{menu}</aside>
+    <div className={`shell${counter ? " counter" : ""}`}>
+      <aside className="side"><Logo /><img className="side-mark" src="/brand/kingfisher-mark-hd.webp" alt="KingFisher" width={1400} height={1309} />{menu}</aside>
       <div>
         <header className="mobile-bar">
           <button className="btn small ghost menu-btn" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)}>
@@ -122,10 +125,23 @@ export default function Shell() {
           </div>
         )}
         <main className="main">
-          <div className="topbar">
-            <span className="small muted">{till ? `${till.tillName} · ${till.shopName}` : "Not a till device"}</span>
-            <span className="row desk-only" style={{ gap: 8 }}><OutboxBanner /><span className="pill"><OnlineStatus /></span></span>
-          </div>
+          {counter ? (
+            <div className="topbar counter-bar">
+              <span className="counter-title">Checkout{till && <small>{till.shopName}</small>}</span>
+              <span className="row counter-pills">
+                <span className="desk-only"><OutboxBanner /></span>
+                <span className="pill"><Icon name="checkout" size={15} /><b>{till ? till.tillName : "Not a till"}</b></span>
+                <span className="pill desk-only"><OnlineStatus /></span>
+                <Clock />
+                <span className="pill who-pill"><span className="avatar xs">{initials(staff.full_name)}</span><b>{staff.full_name.split(" ")[0]}</b><span className="muted">{ROLE_NAME[staff.role]}</span></span>
+              </span>
+            </div>
+          ) : (
+            <div className="topbar">
+              <span className="small muted row" style={{ gap: 8 }}>{till && <Icon name="checkout" size={15} />}{till ? `${till.tillName} · ${till.shopName}` : "Not a till device"}</span>
+              <span className="row desk-only" style={{ gap: 8 }}><OutboxBanner /><span className="pill"><OnlineStatus /></span></span>
+            </div>
+          )}
           <LicenceBanner />
           {licence?.state === "suspended" && staff.role === "budtender" ? (
             <div className="card center-card">
@@ -138,6 +154,15 @@ export default function Shell() {
       </div>
     </div>
   );
+}
+
+// Shop clock for the till status bar.
+function Clock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const t = window.setInterval(() => setNow(new Date()), 15_000); return () => window.clearInterval(t); }, []);
+  const time = now.toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Africa/Johannesburg" });
+  const day = now.toLocaleDateString("en-ZA", { weekday: "short", day: "numeric", month: "short", timeZone: "Africa/Johannesburg" });
+  return <span className="pill clock"><Icon name="clock" size={15} /><b className="mono">{time}</b><span className="muted desk-only">{day}</span></span>;
 }
 
 const dateOnly = (iso: string) => new Date(iso).toLocaleDateString("en-ZA", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Johannesburg" });

@@ -273,13 +273,21 @@ select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 
 select pg_temp.check((public.cash_up_till(current_setting('t.till2')::uuid, 0, 36000, null)).variance_cents = 0, 'cash-up balances (cash less cash refunds)');
 select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'sales_count')::int = 0, 'new period starts after cash-up');
 select pg_temp.check(pg_temp.fails(format($$select public.sales_report(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'budtender cannot see reports');
+select pg_temp.check(pg_temp.fails(format($$select public.sales_report_insights(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'budtender cannot see report insights');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
 select set_config('t.till3', till_id::text, false) from public.register_till(current_setting('t.shop')::uuid, 'Till 03');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', '11111111-1111-1111-1111-111111111111', 'lines', '[]'::jsonb))$$, current_setting('t.till3')), '%already used%'), 'a sale reference cannot be replayed from another till');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select pg_temp.check((public.sales_report(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day') -> 'by_staff') -> 0 ->> 'staff_name' = 'Thandi', 'report per budtender');
+select set_config('t.ins', public.sales_report_insights(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day')::text, false);
+select pg_temp.check((select sum((h ->> 'sales_cents')::bigint) from jsonb_array_elements(current_setting('t.ins')::jsonb -> 'by_hour') h)
+  = (public.sales_report(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day') ->> 'sales_cents')::bigint, 'insights: sales by hour add up to the report total');
+select pg_temp.check(jsonb_array_length(current_setting('t.ins')::jsonb -> 'payments') >= 1, 'insights: payment mix');
+select pg_temp.check((current_setting('t.ins')::jsonb -> 'prev' ->> 'sales_count')::int = 0, 'insights: previous period is separate');
+select pg_temp.check(pg_temp.fails(format($$select public.sales_report_insights(%L, now() - interval '100 days', now())$$, current_setting('t.shop'))), 'insights: period is capped');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check((select count(*) from sales) + (select count(*) from refunds) + (select count(*) from cash_ups) = 0, 'stranger sees no sales');
+select pg_temp.check(pg_temp.fails(format($$select public.sales_report_insights(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'stranger cannot see report insights');
 reset role;
 select pg_temp.check(pg_temp.fails('delete from sales'), 'sales cannot be deleted');
 select pg_temp.check(pg_temp.fails('update sales set total_cents = 1'), 'sale totals cannot be changed later');
