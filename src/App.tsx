@@ -11,6 +11,7 @@ import Today from "./pages/Today";
 import StaffPage from "./pages/StaffPage";
 import TillsPage from "./pages/TillsPage";
 import ShopsPage from "./pages/ShopsPage";
+import HqDashboard from "./pages/HqDashboard";
 import ShopPage from "./pages/ShopPage";
 import UsersPage from "./pages/UsersPage";
 import StockTakePage from "./pages/StockTakePage";
@@ -93,6 +94,7 @@ function Gate() {
             {lead && <Route path="staff" element={<StaffPage />} />}
             {lead && <Route path="tills" element={<TillsPage />} />}
             {lead && <Route path="audit" element={<AuditPage />} />}
+            {state.staff.role === "owner" && <Route path="hq" element={<HqDashboard />} />}
             {state.staff.role === "owner" && <Route path="shops" element={<ShopsPage />} />}
             {state.staff.role === "owner" && <Route path="shops/:id" element={<ShopPage />} />}
             {state.staff.is_superuser && <Route path="users" element={<UsersPage />} />}

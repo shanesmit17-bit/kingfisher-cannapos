@@ -276,6 +276,7 @@ select pg_temp.check(pg_temp.fails(format($$select public.sales_report(%L, now()
 select pg_temp.check(pg_temp.fails(format($$select public.sales_report_insights(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'budtender cannot see report insights');
 select pg_temp.check(pg_temp.fails(format($$select public.shop_today(%L)$$, current_setting('t.shop'))), 'budtender cannot see shop today figures');
 select pg_temp.check(pg_temp.fails('select public.workspace_overview()'), 'budtender cannot see the workspace overview');
+select pg_temp.check(pg_temp.fails($$select public.hq_dashboard('today')$$), 'budtender cannot see the HQ dashboard');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
 select set_config('t.till3', till_id::text, false) from public.register_till(current_setting('t.shop')::uuid, 'Till 03');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', '11111111-1111-1111-1111-111111111111', 'lines', '[]'::jsonb))$$, current_setting('t.till3')), '%already used%'), 'a sale reference cannot be replayed from another till');
@@ -293,6 +294,19 @@ select pg_temp.check((current_setting('t.today')::jsonb ->> 'sales_count')::int
 select pg_temp.check(jsonb_array_length(current_setting('t.today')::jsonb -> 'recent') between 1 and 6, 'shop today: latest sales listed');
 select pg_temp.check((select sum((x ->> 'sales_cents')::bigint) from jsonb_array_elements(public.workspace_overview() -> 'shops') x)
   = (current_setting('t.today')::jsonb ->> 'sales_cents')::bigint, 'workspace overview: branch totals match');
+-- Phase C: Owner HQ dashboard
+select set_config('t.hq', public.hq_dashboard('today')::text, false);
+select pg_temp.check((current_setting('t.hq')::jsonb -> 'totals' ->> 'sales_count')::int = (current_setting('t.today')::jsonb ->> 'sales_count')::int, 'hq: today''s sales count matches the shop');
+select pg_temp.check((current_setting('t.hq')::jsonb -> 'totals' ->> 'net_cents')::bigint
+  = (public.sales_report(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day') ->> 'sales_cents')::bigint
+  - (public.sales_report(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day') ->> 'refunds_cents')::bigint, 'hq: net sales = sales less refunds, same as reports');
+select pg_temp.check((select sum((x ->> 'net_cents')::bigint) from jsonb_array_elements(current_setting('t.hq')::jsonb -> 'shops') x)
+  = (current_setting('t.hq')::jsonb -> 'totals' ->> 'net_cents')::bigint, 'hq: leaderboard adds up to the total');
+select pg_temp.check(jsonb_array_length(current_setting('t.hq')::jsonb -> 'totals' -> 'trend') = 7, 'hq: 7-point trend');
+select pg_temp.check(jsonb_array_length(public.hq_dashboard('year') -> 'totals' -> 'trend') = 12, 'hq: year trend by month');
+select pg_temp.check((public.hq_dashboard('month') -> 'totals' ->> 'net_cents')::bigint >= (current_setting('t.hq')::jsonb -> 'totals' ->> 'net_cents')::bigint, 'hq: month includes today');
+select pg_temp.check((current_setting('t.hq')::jsonb -> 'attention' ->> 'pending_members') is not null, 'hq: attention list');
+select pg_temp.check(pg_temp.fails($$select public.hq_dashboard('decade')$$), 'hq: unknown period refused');
 -- Phase B: reason codes, inventory insights, stock movements ledger
 select set_config('t.onhand0', (select on_hand::text from public.shop_stock(current_setting('t.shop')::uuid) where product_id = current_setting('t.p1')::uuid), false);
 select pg_temp.check(public.adjust_stock(current_setting('t.b1')::uuid, 'waste', 0.5, null, 'damaged') is not null, 'waste with a reason code needs no note');
@@ -324,6 +338,7 @@ select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check((select count(*) from sales) + (select count(*) from refunds) + (select count(*) from cash_ups) = 0, 'stranger sees no sales');
 select pg_temp.check(pg_temp.fails(format($$select public.sales_report_insights(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'stranger cannot see report insights');
 select pg_temp.check(pg_temp.fails(format($$select public.shop_today(%L)$$, current_setting('t.shop'))), 'stranger cannot see shop today figures');
+select pg_temp.check(pg_temp.fails($$select public.hq_dashboard('today')$$), 'stranger cannot see the HQ dashboard');
 reset role;
 select pg_temp.check(pg_temp.fails('delete from sales'), 'sales cannot be deleted');
 select pg_temp.check(pg_temp.fails('update sales set total_cents = 1'), 'sale totals cannot be changed later');

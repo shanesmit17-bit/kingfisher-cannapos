@@ -38,7 +38,7 @@ export default function Launcher() {
   const leader = shops[0] && shops[0].sales_cents > 0 ? shops[0].name : null;
   const day = new Date().toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long", timeZone: "Africa/Johannesburg" });
   const openShop = (id: string) => { setWorkspace("shop"); chooseShop(id); nav("/today"); };
-  const goHq = () => { setWorkspace("hq"); nav("/shops"); };
+  const goHq = () => { setWorkspace("hq"); nav("/hq"); };
 
   return (
     <div className="launch">
