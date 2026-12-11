@@ -293,6 +293,33 @@ select pg_temp.check((current_setting('t.today')::jsonb ->> 'sales_count')::int
 select pg_temp.check(jsonb_array_length(current_setting('t.today')::jsonb -> 'recent') between 1 and 6, 'shop today: latest sales listed');
 select pg_temp.check((select sum((x ->> 'sales_cents')::bigint) from jsonb_array_elements(public.workspace_overview() -> 'shops') x)
   = (current_setting('t.today')::jsonb ->> 'sales_cents')::bigint, 'workspace overview: branch totals match');
+-- Phase B: reason codes, inventory insights, stock movements ledger
+select set_config('t.onhand0', (select on_hand::text from public.shop_stock(current_setting('t.shop')::uuid) where product_id = current_setting('t.p1')::uuid), false);
+select pg_temp.check(public.adjust_stock(current_setting('t.b1')::uuid, 'waste', 0.5, null, 'damaged') is not null, 'waste with a reason code needs no note');
+select pg_temp.check((select reason_code from stock_moves order by created_at desc, id desc limit 1) = 'damaged', 'reason code stored on the move');
+select pg_temp.check(pg_temp.fails_with(format($$select public.adjust_stock(%L, 'waste', 0.5, null, 'other')$$, current_setting('t.b1')), '%short reason%'), 'reason "other" needs a note');
+select pg_temp.check(pg_temp.fails(format($$select public.adjust_stock(%L, 'waste', 0.5, null, 'nonsense')$$, current_setting('t.b1'))), 'unknown reason code refused');
+select pg_temp.check(pg_temp.fails(format($$select public.adjust_stock(%L, 'waste', 0.5, null, null)$$, current_setting('t.b1'))), 'adjustment without code still needs a note');
+select pg_temp.check(public.adjust_stock(current_setting('t.b1')::uuid, 'correction', 0.5, 'old style call') is not null, 'old 4-value call still works');
+select pg_temp.check((select on_hand from public.shop_stock(current_setting('t.shop')::uuid) where product_id = current_setting('t.p1')::uuid)
+  = current_setting('t.onhand0')::numeric, 'waste then correction nets to zero');
+select pg_temp.check((select on_hand from public.inventory_insights(current_setting('t.shop')::uuid) where product_id = current_setting('t.p1')::uuid)
+  = current_setting('t.onhand0')::numeric, 'inventory insights: on hand matches shop stock');
+select pg_temp.check((select sold_30d from public.inventory_insights(current_setting('t.shop')::uuid) where product_id = current_setting('t.p1')::uuid) > 0, 'inventory insights: sales in last 30 days');
+select set_config('t.mv', public.stock_movements(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 hour')::text, false);
+select pg_temp.check((select bool_and((m ->> 'after_qty')::numeric = (m ->> 'before_qty')::numeric + (m ->> 'qty_delta')::numeric)
+  from jsonb_array_elements(current_setting('t.mv')::jsonb -> 'moves') m), 'ledger: after = before + change on every line');
+select pg_temp.check((select (m ->> 'after_qty')::numeric from jsonb_array_elements(current_setting('t.mv')::jsonb -> 'moves') m
+  where m ->> 'product_id' = current_setting('t.p1') order by m ->> 'created_at' desc limit 1) = current_setting('t.onhand0')::numeric, 'ledger: latest balance equals stock on hand');
+select pg_temp.check((current_setting('t.mv')::jsonb -> 'totals' ->> 'moves')::int = jsonb_array_length(current_setting('t.mv')::jsonb -> 'moves'), 'ledger: totals count every move');
+select pg_temp.check(pg_temp.fails(format($$select public.stock_movements(%L, now() - interval '200 days', now())$$, current_setting('t.shop'))), 'ledger: period is capped');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails(format($$select * from public.inventory_insights(%L)$$, current_setting('t.shop'))), 'budtender cannot see stock value');
+select pg_temp.check(pg_temp.fails(format($$select public.stock_movements(%L, now() - interval '1 day', now())$$, current_setting('t.shop'))), 'budtender cannot see the stock ledger');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check(pg_temp.fails(format($$select * from public.inventory_insights(%L)$$, current_setting('t.shop'))), 'stranger cannot see stock value');
+select pg_temp.check(pg_temp.fails(format($$select public.stock_movements(%L, now() - interval '1 day', now())$$, current_setting('t.shop'))), 'stranger cannot see the stock ledger');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check((select count(*) from sales) + (select count(*) from refunds) + (select count(*) from cash_ups) = 0, 'stranger sees no sales');
 select pg_temp.check(pg_temp.fails(format($$select public.sales_report_insights(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'stranger cannot see report insights');
