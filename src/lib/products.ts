@@ -32,7 +32,10 @@ export function isLow(onHand: number, lowAt: number | null) { return lowAt !== n
 export const STRAIN_LABEL: Record<string, string> = { indica: "Indica", sativa: "Sativa", hybrid: "Hybrid", cbd: "CBD" };
 
 // Which shop the stock screens show: the till's shop, the staff member's shop, or the owner's last choice.
-const SHOP_KEY = "cannapos.shop";
+export const SHOP_KEY = "cannapos.shop";
+const SHOP_EVENT = "cannapos-shop";
+// The owner picks a shop in the side menu; every open screen follows.
+export function chooseShop(id: string) { localStorage.setItem(SHOP_KEY, id); window.dispatchEvent(new CustomEvent(SHOP_EVENT, { detail: id })); }
 export function useShopChoice() {
   const { state } = useAuth();
   const me = state.status === "ready" ? state.staff : null;
@@ -49,6 +52,12 @@ export function useShopChoice() {
       setShopIdState((cur) => (list.some((s) => s.id === cur) ? cur : list[0]?.id ?? ""));
     });
   }, [token]);
-  const setShopId = (id: string) => { localStorage.setItem(SHOP_KEY, id); setShopIdState(id); };
+  useEffect(() => {
+    if (me?.role !== "owner") return;
+    const on = (e: Event) => setShopIdState((e as CustomEvent<string>).detail);
+    window.addEventListener(SHOP_EVENT, on);
+    return () => window.removeEventListener(SHOP_EVENT, on);
+  }, [me?.role]);
+  const setShopId = (id: string) => chooseShop(id);
   return { shops, shopId, setShopId, canSwitch: me?.role === "owner" && shops.length > 1 };
 }
