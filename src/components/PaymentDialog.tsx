@@ -9,12 +9,14 @@ interface Props {
   error: string;
   onPay: (payments: Payment[]) => void;
   onClose: () => void;
+  /** Which method the dialog opens on (the till's Cash / Card buttons). */
+  initial?: "cash" | "card";
 }
 
 type Mode = PayMethod | "split";
 
-export default function PaymentDialog({ total, hasMember, busy, error, onPay, onClose }: Props) {
-  const [mode, setMode] = useState<Mode>("cash");
+export default function PaymentDialog({ total, hasMember, busy, error, onPay, onClose, initial = "cash" }: Props) {
+  const [mode, setMode] = useState<Mode>(initial);
   const [given, setGiven] = useState("");
   const [split, setSplit] = useState<{ method: PayMethod; amount: string }[]>([{ method: "card", amount: "" }, { method: "cash", amount: "" }]);
 
@@ -98,7 +100,7 @@ export default function PaymentDialog({ total, hasMember, busy, error, onPay, on
 
         {error && <div className="error" role="alert">{error}</div>}
         <button className="btn green block pay-go" disabled={!payments || busy} onClick={() => payments && onPay(payments)}>
-          {busy ? "Recording sale…" : mode === "card" ? "Card approved · complete sale" : "Complete sale"}
+          {busy ? "Recording sale…" : mode === "card" ? "Card (Yoco) approved · complete sale" : "Complete sale"}
         </button>
       </div>
     </div>
