@@ -109,10 +109,13 @@ export default function ShopPage() {
     setBusy(true);
     if (isNew) {
       const { data: org } = await supabase.rpc("my_org_id");
-      const { data, error: err } = await supabase.from("shops").insert({ ...row, organisation_id: org, code: f.code.toUpperCase() }).select("id").single();
+      const code = f.code.toUpperCase();
+      // No .select() here: the new row can't be read back in the same step, so look it up by its code afterwards.
+      const { error: err } = await supabase.from("shops").insert({ ...row, organisation_id: org, code });
+      if (err) { setBusy(false); return setError(/duplicate|unique/i.test(err.message) ? "That shop code is already used. Pick another." : friendlyError(err)); }
+      const { data } = await supabase.from("shops").select("id").eq("code", code).maybeSingle();
       setBusy(false);
-      if (err) return setError(/duplicate|unique/i.test(err.message) ? "That shop code is already used. Pick another." : friendlyError(err));
-      nav(`/shops/${data.id}`, { replace: true, state: { added: true } });
+      nav(data ? `/shops/${data.id}` : "/shops", { replace: true });
       return;
     }
     const { error: err } = await supabase.from("shops").update(row).eq("id", id);
