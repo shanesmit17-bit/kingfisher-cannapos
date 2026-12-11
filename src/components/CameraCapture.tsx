@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { canvasToJpeg } from "../lib/members";
 
-interface Props { facing: "environment" | "user"; guide: "id_photo" | "selfie"; onCapture: (photo: Blob) => void; onClose: () => void; onFallback: () => void }
+interface Props { facing: "environment" | "user"; guide: "id_photo" | "selfie" | "product"; maxSide?: number; onCapture: (photo: Blob) => void; onClose: () => void; onFallback: () => void }
 
 // In-app camera. Stays inside CannaPOS (the phone's camera app can make the browser reload the page and lose the sign-up),
 // and gives a sensible photo size straight away.
-export default function CameraCapture({ facing, guide, onCapture, onClose, onFallback }: Props) {
+export default function CameraCapture({ facing, guide, maxSide = 1600, onCapture, onClose, onFallback }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
@@ -34,7 +34,7 @@ export default function CameraCapture({ facing, guide, onCapture, onClose, onFal
     const v = video.current;
     if (!v || !v.videoWidth) return;
     setBusy(true);
-    const scale = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight));
+    const scale = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
     try {
       const blob = await canvasToJpeg(v, Math.round(v.videoWidth * scale), Math.round(v.videoHeight * scale));
       navigator.vibrate?.(40);
@@ -46,7 +46,7 @@ export default function CameraCapture({ facing, guide, onCapture, onClose, onFal
     <div className="modal" role="dialog" aria-modal="true" aria-label="Camera">
       <div className="modal-card camera-card">
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <h3>{guide === "id_photo" ? "Photograph the ID" : "Member photo"}</h3>
+          <h3>{guide === "id_photo" ? "Photograph the ID" : guide === "product" ? "Product photo" : "Member photo"}</h3>
           <button className="btn small ghost" onClick={onClose}>Close</button>
         </div>
         {error ? (
@@ -62,7 +62,7 @@ export default function CameraCapture({ facing, guide, onCapture, onClose, onFal
               {!ready && <span className="camera-wait">Starting camera…</span>}
             </div>
             <p className="small muted" style={{ textAlign: "center" }}>
-              {guide === "id_photo" ? "Fill the frame with the ID. Avoid glare, keep it sharp." : "Face in the oval, looking at the camera."}
+              {guide === "id_photo" ? "Fill the frame with the ID. Avoid glare, keep it sharp." : guide === "product" ? "Product in the square, on a plain background, in good light." : "Face in the oval, looking at the camera."}
             </p>
             <button className="btn primary shutter" onClick={() => void snap()} disabled={!ready || busy}>{busy ? "Saving…" : "Take photo"}</button>
           </>

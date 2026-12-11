@@ -305,6 +305,16 @@ select pg_temp.check((select phone from staff where id = current_setting('t.bud'
 reset role;
 
 
+-- ───────────── Product photos ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select public.set_product_image(current_setting('t.p1')::uuid, (select organisation_id::text from products where id = current_setting('t.p1')::uuid) || '/' || current_setting('t.p1') || '-1700000000000.jpg');
+select pg_temp.check((select image_path from public.find_products(current_setting('t.shop')::uuid, 'Durban', null) limit 1) like '%.jpg', 'manager sets a product photo, checkout search returns it');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_product_image(%L, '00000000-0000-0000-0000-000000000000/x-1.jpg')$$, current_setting('t.p1')), '%belong%'), 'photo path must be this org and product');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_product_image(%L, null)$$, current_setting('t.p1')), '%manager or owner%'), 'budtender cannot change product photos');
+reset role;
+
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');

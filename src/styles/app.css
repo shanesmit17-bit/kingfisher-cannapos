@@ -393,3 +393,13 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
 .hours .input { width: 130px; min-height: 42px; }
 .hours .check { align-items: center; font-weight: 600; }
 @media (max-width: 560px) { .hours li { grid-template-columns: 1fr; } }
+
+/* Product photos */
+.cat-ico.lg { width: 56px; height: 56px; border-radius: 14px; flex: none; }
+.cat-ico.photo { padding: 0; overflow: hidden; background: #0a2228; }
+.cat-ico.photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-pick { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.photo-frame { position: relative; width: 132px; height: 132px; flex: none; border-radius: 18px; overflow: hidden; display: grid; place-items: center; text-align: center; padding: 8px; background: #071a1f; border: 1px dashed var(--line); }
+.photo-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.photo-actions { display: grid; gap: 8px; justify-items: start; flex: 1; min-width: 200px; }
+.camera-guide.product { width: 62%; aspect-ratio: 1; border-radius: 18px; }

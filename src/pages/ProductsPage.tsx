@@ -4,6 +4,7 @@ import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { isLow, money, per, qty, STRAIN_LABEL, useShopChoice, type Category, type FoundProduct } from "../lib/products";
 import CategoryIcon from "../components/CategoryIcon";
+import ProductThumb from "../components/ProductThumb";
 import Scanner from "../components/Scanner";
 
 export default function ProductsPage() {
@@ -100,7 +101,7 @@ export default function ProductsPage() {
             return (
               <Link key={p.id} to={`/products/${p.id}`} className="card product">
                 <div className="row" style={{ justifyContent: "space-between" }}>
-                  <span className="cat-ico"><CategoryIcon icon={c?.icon ?? "box"} /></span>
+                  <ProductThumb path={p.image_path} icon={c?.icon ?? "box"} size="lg" />
                   {p.strain_type && <span className={`badge strain ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span>}
                 </div>
                 <div>

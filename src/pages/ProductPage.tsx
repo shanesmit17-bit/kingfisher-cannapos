@@ -6,6 +6,9 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { fmtDate } from "../lib/members";
 import { money, per, qty, STRAIN_LABEL, toCents, useShopChoice, type Batch, type Category, type Product, type SellBy } from "../lib/products";
 import CategoryIcon from "../components/CategoryIcon";
+import ProductThumb from "../components/ProductThumb";
+import ProductPhotoPicker from "../components/ProductPhotoPicker";
+import { saveProductPhoto } from "../lib/productPhotos";
 import Scanner from "../components/Scanner";
 import { AdjustStock, ReceiveStock } from "../components/StockDialogs";
 
@@ -37,6 +40,7 @@ export default function ProductPage() {
   const [adjust, setAdjust] = useState<Batch | null>(null);
   const [label, setLabel] = useState<string | null>(null);
   const [editing, setEditing] = useState(isNew);
+  const [photo, setPhoto] = useState<Blob | null | undefined>(undefined); // undefined = unchanged
 
   const load = useCallback(async () => {
     const c = await supabase.from("categories").select("*").is("archived_at", null).order("sort");
@@ -106,8 +110,18 @@ export default function ProductPage() {
     setBusy(false);
     if (err) return setError(friendlyError(err));
     const saved = data as Product;
-    if (isNew) { nav(`/products/${saved.id}`, { replace: true }); flash("Product added"); return; }
-    flash("Saved");
+    let photoError = "";
+    if (photo !== undefined) {
+      setBusy(true);
+      try {
+        const org = saved.organisation_id ?? (await supabase.rpc("my_org_id")).data as string;
+        await saveProductPhoto(org, saved.id, photo, product?.image_path ?? null);
+        setPhoto(undefined);
+      } catch (e2) { photoError = `Product saved, but the photo didn't upload: ${friendlyError(e2)}`; }
+      setBusy(false);
+    }
+    if (isNew) { nav(`/products/${saved.id}`, { replace: true }); if (photoError) setError(photoError); else flash("Product added"); return; }
+    if (photoError) setError(photoError); else flash("Saved");
     setEditing(false);
     await load();
   }
@@ -139,7 +153,7 @@ export default function ProductPage() {
       <Link to="/products" className="small muted back">← Products</Link>
       {!isNew && product && (
         <div className="profile-head">
-          <span className="cat-ico xl"><CategoryIcon icon={cat?.icon ?? "box"} size={32} /></span>
+          <ProductThumb path={product.image_path} icon={cat?.icon ?? "box"} size="xl" />
           <div>
             <div className="row" style={{ flexWrap: "wrap" }}>
               <h1>{product.name}</h1>
@@ -164,6 +178,7 @@ export default function ProductPage() {
 
       {editing ? (
         <form className="card form" onSubmit={save}>
+          <ProductPhotoPicker path={product?.image_path ?? null} pending={photo} onChange={setPhoto} />
           <div className="field"><label>Category</label>
             <div className="chips wrap">
               {cats.map((c) => (

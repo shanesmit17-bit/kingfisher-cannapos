@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { isLow, money, qty, useShopChoice, type Batch, type Category, type Product } from "../lib/products";
-import CategoryIcon from "../components/CategoryIcon";
+import ProductThumb from "../components/ProductThumb";
 import { ReceiveStock } from "../components/StockDialogs";
 
 interface Move { id: number; created_at: string; product_id: string; qty_delta: number; reason: string; note: string | null; created_by: string | null }
@@ -116,7 +116,7 @@ export default function StockPage() {
                 const c = cats.find((x) => x.id === p.category_id);
                 return (
                   <tr key={p.id} onClick={() => nav(`/products/${p.id}`)}>
-                    <td><div className="row"><span className="cat-ico sm"><CategoryIcon icon={c?.icon ?? "box"} size={18} /></span><div><Link to={`/products/${p.id}`} onClick={(e) => e.stopPropagation()} style={{ color: "inherit", fontWeight: 700 }}>{p.name}</Link><div className="small muted">{[c?.name, p.size_label].filter(Boolean).join(" · ")}</div></div></div></td>
+                    <td><div className="row"><ProductThumb path={p.image_path} icon={c?.icon ?? "box"} size="sm" /><div><Link to={`/products/${p.id}`} onClick={(e) => e.stopPropagation()} style={{ color: "inherit", fontWeight: 700 }}>{p.name}</Link><div className="small muted">{[c?.name, p.size_label].filter(Boolean).join(" · ")}</div></div></div></td>
                     <td className="mono"><b>{qty(onHand, p.sell_by)}</b>{p.sell_by === "unit" ? " units" : ""}</td>
                     <td className="mono muted">{money(Math.round(value))}</td>
                     <td>

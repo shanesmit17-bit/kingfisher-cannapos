@@ -7,6 +7,7 @@ import { money, per, qty as fmtQty, STRAIN_LABEL, type Category, type FoundProdu
 import { fullName, STATUS_LABEL, type Member } from "../lib/members";
 import { cartTotals, grams, isNetworkError, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt } from "../lib/checkout";
 import CategoryIcon from "../components/CategoryIcon";
+import ProductThumb from "../components/ProductThumb";
 import Scanner from "../components/Scanner";
 import PaymentDialog from "../components/PaymentDialog";
 import { PrintableReceipt, printReceipt } from "../components/Receipt";
@@ -331,7 +332,7 @@ export default function CheckoutPage() {
               return (
                 <button key={p.id} className={`pos-item ${n ? "in" : ""} ${p.on_hand <= 0 ? "out" : ""}`} onClick={() => tap(p)}>
                   <div className="row" style={{ justifyContent: "space-between" }}>
-                    <span className="cat-ico sm"><CategoryIcon icon={c?.icon ?? "box"} size={18} /></span>
+                    <ProductThumb path={p.image_path} icon={c?.icon ?? "box"} size="lg" />
                     {n > 0 ? <span className="pos-count mono">{p.sell_by === "gram" ? grams(n) : `× ${n}`}</span> : p.strain_type ? <span className={`badge strain ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span> : null}
                   </div>
                   <b className="pos-name">{p.name}</b>
