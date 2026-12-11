@@ -28,7 +28,7 @@ export interface ReceiptLine { id: string; product_id: string; name: string; sel
 export interface Receipt {
   id: string; sale_no: string; status: "completed" | "voided"; created_at: string; total_cents: number; vat_cents: number; change_cents: number;
   limit_grams: number; till_id: string; staff_id: string; member_id: string | null; void_reason: string | null; voided_at: string | null; voided_by_name: string | null;
-  business: string; shop: { name: string; address: string | null; vat_number: string | null; timezone: string };
+  business: string; shop: { name: string; address: string | null; vat_number: string | null; timezone: string; phone?: string | null; legal_name?: string | null };
   till_name: string; staff_name: string; member: { member_no: string; name: string } | null;
   lines: ReceiptLine[];
   payments: { method: PayMethod; amount_cents: number; tendered_cents: number | null }[];
@@ -104,3 +104,17 @@ export function isNetworkError(e: unknown): boolean {
   const code = typeof e === "object" && e && "code" in e ? String((e as { code: unknown }).code ?? "") : "";
   return !code && /fetch|network|timeout|abort|load failed/i.test(msg);
 }
+
+export type Range = "today" | "yesterday" | "week" | "month";
+export const RANGE_LABEL: Record<Range, string> = { today: "Today", yesterday: "Yesterday", week: "Last 7 days", month: "This month" };
+
+// Period boundaries on the shop's own calendar (not the device's clock).
+export function reportBounds(r: Range, tz: string): [Date, Date] {
+  const today = shopYmd(new Date(), tz);
+  const tomorrow = addDaysYmd(today, 1);
+  if (r === "today") return [shopDayStart(today, tz), shopDayStart(tomorrow, tz)];
+  if (r === "yesterday") return [shopDayStart(addDaysYmd(today, -1), tz), shopDayStart(today, tz)];
+  if (r === "week") return [shopDayStart(addDaysYmd(today, -6), tz), shopDayStart(tomorrow, tz)];
+  return [shopDayStart(`${today.slice(0, 8)}01`, tz), shopDayStart(tomorrow, tz)];
+}
+

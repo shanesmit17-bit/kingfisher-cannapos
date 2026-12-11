@@ -11,6 +11,7 @@ import Today from "./pages/Today";
 import StaffPage from "./pages/StaffPage";
 import TillsPage from "./pages/TillsPage";
 import ShopsPage from "./pages/ShopsPage";
+import ShopPage from "./pages/ShopPage";
 import AuditPage from "./pages/AuditPage";
 import MembersPage from "./pages/MembersPage";
 import NewMember from "./pages/NewMember";
@@ -83,6 +84,7 @@ function Gate() {
             {lead && <Route path="tills" element={<TillsPage />} />}
             {lead && <Route path="audit" element={<AuditPage />} />}
             {state.staff.role === "owner" && <Route path="shops" element={<ShopsPage />} />}
+            {state.staff.role === "owner" && <Route path="shops/:id" element={<ShopPage />} />}
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

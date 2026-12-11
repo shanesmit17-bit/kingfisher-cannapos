@@ -1,42 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SHOP_TZ, addDaysYmd, shopDayStart, shopYmd } from "../lib/checkout";
+import { SHOP_TZ, RANGE_LABEL, reportBounds as bounds, type Range } from "../lib/checkout";
+import Bars from "../components/Bars";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, qty, useShopChoice, type SellBy } from "../lib/products";
 
-interface Report {
+export interface Report {
   sales_count: number; sales_cents: number; vat_cents: number; refunds_cents: number; grams_sold: number; members_served: number;
   by_till: { till_id: string; till_name: string; sales_count: number; sales_cents: number }[];
   by_staff: { staff_id: string; staff_name: string; role: string; sales_count: number; sales_cents: number; average_cents: number }[];
   top_products: { name: string; sell_by: SellBy; qty: number; sales_cents: number }[];
 }
-type Range = "today" | "yesterday" | "week" | "month";
-const RANGE_LABEL: Record<Range, string> = { today: "Today", yesterday: "Yesterday", week: "Last 7 days", month: "This month" };
-
-// Period boundaries on the shop's own calendar (not the device's clock).
-function bounds(r: Range, tz: string): [Date, Date] {
-  const today = shopYmd(new Date(), tz);
-  const tomorrow = addDaysYmd(today, 1);
-  if (r === "today") return [shopDayStart(today, tz), shopDayStart(tomorrow, tz)];
-  if (r === "yesterday") return [shopDayStart(addDaysYmd(today, -1), tz), shopDayStart(today, tz)];
-  if (r === "week") return [shopDayStart(addDaysYmd(today, -6), tz), shopDayStart(tomorrow, tz)];
-  return [shopDayStart(`${today.slice(0, 8)}01`, tz), shopDayStart(tomorrow, tz)];
-}
-
-function Bars({ rows, label }: { rows: { key: string; name: string; sub: string; cents: number }[]; label: string }) {
-  const max = Math.max(1, ...rows.map((r) => r.cents));
-  return rows.length === 0 ? <div className="empty">No sales in this period.</div> : (
-    <ul className="bars" aria-label={label}>
-      {rows.map((r) => (
-        <li key={r.key}>
-          <div className="row-between"><span><b>{r.name}</b> <span className="small muted">{r.sub}</span></span><span className="mono">{money(r.cents)}</span></div>
-          <div className="bar"><span style={{ width: `${Math.max(2, (r.cents / max) * 100)}%` }} /></div>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 export default function ReportsPage() {
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";

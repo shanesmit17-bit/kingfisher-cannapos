@@ -378,3 +378,18 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
 }
 
 .nowrap { white-space: nowrap; }
+
+/* Shop hub */
+.shop-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.shop-card { display: grid; gap: 10px; text-decoration: none; color: inherit; transition: border-color .15s, transform .15s; }
+.shop-card:hover { border-color: var(--turquoise); transform: translateY(-1px); }
+.shop-card.archived { opacity: .6; }
+.shop-meta { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 14px; color: var(--ink-muted); }
+.shop-meta b { color: var(--ink); }
+.shop-open { font-weight: 700; font-size: 14px; color: var(--turquoise); }
+.hours { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 8px; }
+.hours li { display: grid; grid-template-columns: minmax(150px, 200px) 1fr; align-items: center; gap: 12px; min-height: 48px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.hours li:last-child { border-bottom: 0; }
+.hours .input { width: 130px; min-height: 42px; }
+.hours .check { align-items: center; font-weight: 600; }
+@media (max-width: 560px) { .hours li { grid-template-columns: 1fr; } }

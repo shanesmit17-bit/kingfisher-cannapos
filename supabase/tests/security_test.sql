@@ -281,6 +281,29 @@ select pg_temp.check(pg_temp.fails('delete from sales'), 'sales cannot be delete
 select pg_temp.check(pg_temp.fails('update sales set total_cents = 1'), 'sale totals cannot be changed later');
 select pg_temp.check(pg_temp.fails('update refunds set amount_cents = 1'), 'refunds cannot be edited');
 
+-- ───────────── Shop hub ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+update shops set phone = '021 555 9999' where id = current_setting('t.shop')::uuid;
+select pg_temp.check(not exists (select 1 from shops where phone is not null), 'manager cannot edit shop details');
+select public.set_staff_phone(current_setting('t.bud')::uuid, '082 555 0000');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_staff_phone(%L, '082 555 0001')$$, current_setting('t.owner')), '%not found%'), 'manager cannot change the owner''s phone');
+select public.rename_till(current_setting('t.till2')::uuid, 'Front counter tablet');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+update shops set phone = '021 555 1234', instagram = 'https://instagram.com/greenstreet', opening_hours = '{"mon":"09:00-18:00"}' where id = current_setting('t.shop')::uuid;
+select pg_temp.check((select phone from shops where id = current_setting('t.shop')::uuid) = '021 555 1234', 'owner edits shop contact details');
+select pg_temp.check(pg_temp.fails(format($$update shops set instagram = 'not a link' where id = %L$$, current_setting('t.shop'))), 'social links must be web links');
+select pg_temp.check(pg_temp.fails(format($$update shops set archived_at = now() where id = %L$$, current_setting('t.shop'))), 'archive only through the function');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_shop_archived(%L, true)$$, current_setting('t.shop')), '%only open shop%'), 'cannot archive the only open shop');
+insert into shops (organisation_id, name, code) values (public.my_org_id(), 'Second Street', 'SS');
+select public.set_shop_archived((select id from shops where code = 'SS'), true);
+select pg_temp.check((select archived_at is not null from shops where code = 'SS'), 'owner archives an empty shop');
+select public.set_shop_archived((select id from shops where code = 'SS'), false);
+select pg_temp.check((select archived_at is null from shops where code = 'SS'), 'owner restores a shop');
+select pg_temp.check((select name from tills where id = current_setting('t.till2')::uuid) = 'Front counter tablet', 'manager renames a till');
+select pg_temp.check((select phone from staff where id = current_setting('t.bud')::uuid) = '082 555 0000', 'manager sets a budtender''s phone');
+reset role;
+
 
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;

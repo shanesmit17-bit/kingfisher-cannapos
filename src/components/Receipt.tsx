@@ -10,7 +10,9 @@ export function ReceiptSlip({ r, copy = false }: { r: R; copy?: boolean }) {
       <div className="slip-center">
         <b>{r.business}</b>
         <div>{r.shop.name}</div>
+        {r.shop.legal_name && r.shop.legal_name !== r.shop.name && <div>{r.shop.legal_name}</div>}
         {r.shop.address && <div>{r.shop.address}</div>}
+        {r.shop.phone && <div>Tel {r.shop.phone}</div>}
         {r.shop.vat_number && <div>VAT no. {r.shop.vat_number}</div>}
         <div className="slip-title">{r.status === "voided" ? "VOIDED" : r.shop.vat_number ? "TAX INVOICE" : "SALES SLIP"}{copy ? " · COPY" : ""}</div>
       </div>
