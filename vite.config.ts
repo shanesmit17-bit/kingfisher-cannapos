@@ -56,6 +56,8 @@ export default defineConfig(({ mode }) => {
   const supabaseUrl = env.VITE_SUPABASE_URL || process.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL;
   return {
     plugins: [react(), securityHeaders(supabaseUrl), serviceWorker()],
+    // Shown in problem reports, so KingFisher knows which version a till was running.
+    define: { __APP_BUILD__: JSON.stringify(new Date().toISOString().slice(0, 16).replace("T", " ")) },
     build: {
       sourcemap: false,
       target: "es2022",

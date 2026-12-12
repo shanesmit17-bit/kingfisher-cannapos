@@ -60,6 +60,9 @@ import ListingEditor from "./pages/supplier/ListingEditor";
 import SupplierOrders from "./pages/supplier/SupplierOrders";
 import SupplierOrder from "./pages/supplier/SupplierOrder";
 import SupplierProfile from "./pages/supplier/SupplierProfile";
+import SupportPage from "./pages/SupportPage";
+import ConsoleSupportPage from "./pages/ConsoleSupportPage";
+import { HelpRoute } from "./components/HelpCenter";
 import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
 
 // A fresh profile for every member, so nothing from the previous member can be shown or acted on.
@@ -113,6 +116,10 @@ function Gate() {
             <Route path="supplier/orders" element={<SupplierOrders />} />
             <Route path="supplier/orders/:id" element={<SupplierOrder />} />
             <Route path="supplier/profile" element={<SupplierProfile />} />
+            <Route path="supplier/help" element={<HelpRoute />} />
+            <Route path="supplier/help/:slug" element={<HelpRoute />} />
+            <Route path="supplier/support" element={<SupportPage />} />
+            <Route path="supplier/support/:id" element={<SupportPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/supplier" replace />} />
         </Routes>
@@ -143,6 +150,10 @@ function Gate() {
           <Route path="/display" element={<CustomerDisplay />} />
           <Route element={<Shell />}>
             <Route path="today" element={<Today />} />
+            <Route path="help" element={<HelpRoute />} />
+            <Route path="help/:slug" element={<HelpRoute />} />
+            <Route path="support" element={<SupportPage />} />
+            <Route path="support/:id" element={<SupportPage />} />
             <Route path="checkout" element={<CheckoutPage />} />
             <Route path="sales" element={<SalesPage />} />
             <Route path="cash-up" element={<CashUpPage />} />
@@ -181,6 +192,7 @@ function Gate() {
             {state.staff.role === "owner" && <Route path="shops/:id" element={<ShopPage />} />}
             {state.staff.is_superuser && <Route path="users" element={<UsersPage />} />}
             {state.staff.is_superuser && <Route path="console" element={<ConsolePage />} />}
+            {state.staff.is_superuser && <Route path="console/support" element={<ConsoleSupportPage />} />}
             {state.staff.is_superuser && <Route path="console/market" element={<ConsoleMarketPage />} />}
             {state.staff.is_superuser && <Route path="console/billing" element={<ConsoleBillingPage />} />}
             {state.staff.is_superuser && <Route path="console/billing/invoices/:id" element={<InvoicePage />} />}
