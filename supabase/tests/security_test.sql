@@ -830,6 +830,123 @@ select pg_temp.check((select suspended_at is null and ends_at > now() from licen
 select pg_temp.check((select count(*) from licences where package = 'trial' and organisation_id is null) >= 1 and (private.run_billing() ->> 'paused')::int = 0, 'billing: sign-ups not yet set up are left alone');
 select pg_temp.check((select package from licences where licence_no = 1) = 'lifetime' and (select suspended_at is null from licences where licence_no = 1), 'billing: lifetime licences untouched');
 
+-- ───────────── KingFisher Market (step 4) ─────────────
+reset role;
+insert into auth.users values ('00000000-0000-0000-0000-0000000000a2', 'grower@farm.example'), ('00000000-0000-0000-0000-0000000000a3', 'glass@gear.example');
+set role service_role;
+select pg_temp.check((public.supplier_signup('{"email":"mgr@example.com","trading_name":"Sneaky","contact_name":"Mia","accept":true}', 'ip-m') ->> 'error') like '%shop%', 'market: a shop login cannot also be a supplier');
+select pg_temp.check((public.supplier_signup('{"email":"grower@farm.example","trading_name":"Highveld Farms","contact_name":"Sipho"}', 'ip-m') ->> 'error') like '%terms%', 'market: supplier must accept the terms');
+select pg_temp.check((public.supplier_signup('{"email":"grower@farm.example","trading_name":"Highveld Farms","contact_name":"Sipho","province":"Gauteng","supply_types":["Flower","Pre-rolls","Seeds"],"accept":true}', 'ip-m') ->> 'status') = 'new', 'market: supplier signs up free');
+select pg_temp.check((select supply_types = array['Flower','Pre-rolls'] and status = 'pending' and province = 'Gauteng' from market_suppliers where email = 'grower@farm.example'), 'market: pending, no seeds or clones');
+select pg_temp.check((public.supplier_signup('{"email":"GROWER@farm.example","trading_name":"Highveld Farms","contact_name":"Sipho","accept":true}', 'ip-m') ->> 'status') = 'resend', 'market: signing up twice resends the invite');
+select public.supplier_signup('{"email":"glass@gear.example","trading_name":"Glass & Grind","contact_name":"Raj","supply_types":["Glass"],"accept":true}', 'ip-m2');
+reset role;
+
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(public.supplier_session() is null and pg_temp.fails($$select public.claim_supplier('X')$$), 'market: shop owners are not suppliers');
+select pg_temp.check(pg_temp.fails($$select public.supplier_home()$$) and pg_temp.fails($$select public.console_market()$$), 'market: shop owner has no supplier portal or console');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2', 'aal1');
+select pg_temp.check((public.supplier_session() ->> 'claim')::boolean, 'market: invited supplier can claim the account');
+select pg_temp.check((public.claim_supplier('Sipho Dlamini') ->> 'status') = 'pending', 'market: claimed, waiting for review');
+select set_config('t.ms1', public.my_supplier_id()::text, false);
+select pg_temp.check(pg_temp.fails_with($$select public.save_listing('{"category":"Seeds","name":"Autoflower seeds","price_cents":5000}')$$, '%seeds and clones%'), 'market: seeds refused');
+select pg_temp.check(pg_temp.fails_with(format($$select public.save_listing('{"category":"Flower","name":"Gelato","price_cents":4500,"photos":["%s/00000000-0000-0000-0000-000000000000-1.jpg"]}')$$, gen_random_uuid()), '%photo%'), 'market: another supplier''s photo refused');
+select pg_temp.check(pg_temp.fails_with($$select public.save_listing('{"category":"Pre-rolls","name":"House pre-roll","price_cents":2500}')$$, '%grams%'), 'market: pre-rolls need grams per item for member limits');
+select set_config('t.ml1', (public.save_listing(jsonb_build_object('category', 'Flower', 'name', 'Gelato #41', 'strain', 'Gelato', 'strain_type', 'hybrid', 'thc_pct', 24.5,
+  'grow_method', 'indoor', 'lab_tested', true, 'description', 'Dense, frosty indoor flower.', 'price_cents', 4500, 'min_qty', 100, 'step_qty', 50, 'qty_available', 1000,
+  'photos', jsonb_build_array(current_setting('t.ms1') || '/00000000-0000-0000-0000-000000000001-1.jpg', current_setting('t.ms1') || '/00000000-0000-0000-0000-000000000002-2.jpg'),
+  'details', '[{"label":"Terpenes","value":"Limonene, caryophyllene"},{"label":"","value":"dropped"}]'::jsonb)) ->> 'id'), false);
+select pg_temp.check((public.supplier_listing(current_setting('t.ml1')::uuid) -> 'photos' ->> 1) like '%-2.jpg' and jsonb_array_length(public.supplier_listing(current_setting('t.ml1')::uuid) -> 'details') = 1
+  and (public.supplier_listing(current_setting('t.ml1')::uuid) ->> 'sell_by') = 'gram', 'market: listing keeps photos and product info');
+select set_config('t.ml2', (public.save_listing('{"category":"Pre-rolls","name":"House pre-roll 1 g","grams_per_unit":1,"price_cents":2500,"min_qty":10,"step_qty":10,"qty_available":100}') ->> 'id'), false);
+select pg_temp.check(pg_temp.fails_with(format($$select public.listing_action(%L, 'set_qty', 2.5)$$, current_setting('t.ml2')), '%whole numbers%'), 'market: unit stock in whole numbers');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(jsonb_array_length(public.market_browse() -> 'listings') = 0, 'market: pending suppliers are not on the market yet');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal2');
+select pg_temp.check((public.console_market() -> 'totals' ->> 'pending')::int = 2, 'market: KingFisher sees applications to review');
+select public.console_market_action(current_setting('t.ms1')::uuid, 'approve');
+select pg_temp.check(pg_temp.fails_with(format($$select public.console_market_action(%L, 'verify')$$, current_setting('t.ms1')), '%document%'), 'market: Verified only after a document is checked');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a3', 'aal1');
+select public.claim_supplier('Raj Pillay');
+select set_config('t.ms2', public.my_supplier_id()::text, false);
+select public.supplier_save_profile('{"min_order_cents":100000,"delivers_to":["Gauteng","Mars"],"province":"Western Cape"}');
+select pg_temp.check((public.supplier_home() -> 'supplier' -> 'delivers_to') = '["Gauteng"]'::jsonb, 'market: only real provinces kept');
+select set_config('t.ml3', (public.save_listing('{"category":"Glass","name":"Beaker bong 30 cm","price_cents":30000,"qty_available":5}') ->> 'id'), false);
+select public.supplier_add_document('cipc', current_setting('t.ms2') || '/cipc.pdf', 'CIPC certificate.pdf');
+select pg_temp.check(pg_temp.fails_with($$select public.supplier_add_document('id', 'someone-else/id.pdf', 'x.pdf')$$, '%belong%'), 'market: documents only in your own folder');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal2');
+select public.console_market_action(current_setting('t.ms2')::uuid, 'approve');
+select public.console_market_action(current_setting('t.ms2')::uuid, 'doc', jsonb_build_object('doc_id', (public.console_market_supplier(current_setting('t.ms2')::uuid) -> 'documents' -> 0 ->> 'id'), 'status', 'approved'));
+select pg_temp.check((public.console_market_action(current_setting('t.ms2')::uuid, 'verify') -> 'supplier' ->> 'verified')::boolean, 'market: checked documents earn KingFisher Verified');
+
+-- Shops browse and order (no approval, no spend limit).
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails($$select public.market_browse()$$), 'market: budtenders don''t see the market');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(jsonb_array_length(public.market_browse() -> 'listings') = 3, 'market: approved suppliers'' listings show');
+select pg_temp.check(jsonb_array_length(public.market_browse('{"verified":true}') -> 'listings') = 1 and jsonb_array_length(public.market_browse('{"q":"gelato"}') -> 'listings') = 1
+  and jsonb_array_length(public.market_browse('{"province":"Gauteng"}') -> 'listings') = 3, 'market: search and filters');
+select pg_temp.check((public.market_listing(current_setting('t.ml1')::uuid) -> 'supplier' ->> 'trading_name') = 'Highveld Farms', 'market: product page with supplier card');
+select pg_temp.check(pg_temp.fails_with(format($$select public.market_place_order(%L, '[{"listing_id":"%s","qty":120}]')$$, current_setting('t.shop'), current_setting('t.ml1')), '%steps%'), 'market: order steps');
+select pg_temp.check(pg_temp.fails_with(format($$select public.market_place_order(%L, '[{"listing_id":"%s","qty":50}]')$$, current_setting('t.shop'), current_setting('t.ml1')), '%smallest%'), 'market: minimum quantity');
+select pg_temp.check(pg_temp.fails_with(format($$select public.market_place_order(%L, '[{"listing_id":"%s","qty":2000}]')$$, current_setting('t.shop'), current_setting('t.ml1')), '%left%'), 'market: cannot order more than the supplier has');
+select pg_temp.check(pg_temp.fails_with(format($$select public.market_place_order(%L, '[{"listing_id":"%s","qty":1}]')$$, current_setting('t.shop'), current_setting('t.ml3')), '%minimum order%'), 'market: supplier minimum order value');
+select set_config('t.mo', public.market_place_order(current_setting('t.shop')::uuid,
+  jsonb_build_array(jsonb_build_object('listing_id', current_setting('t.ml1'), 'qty', 150), jsonb_build_object('listing_id', current_setting('t.ml2'), 'qty', 20)), 'Deliver before Friday')::text, false);
+select pg_temp.check(jsonb_array_length(current_setting('t.mo')::jsonb) = 1 and (current_setting('t.mo')::jsonb -> 0 ->> 'total_cents')::bigint = 150 * 4500 + 20 * 2500, 'market: one order per supplier, totals right');
+select set_config('t.mpo', current_setting('t.mo')::jsonb -> 0 ->> 'po_id', false);
+select pg_temp.check((select status = 'sent' and market_status = 'placed' and po_no like 'PO-%' from purchase_orders where id = current_setting('t.mpo')::uuid), 'market: the order is a sent purchase order');
+select pg_temp.check((select count(*) from products where market_listing_id is not null and not active and price_cents = 0) = 2, 'market: new products wait for a selling price before the till sells them');
+select pg_temp.check((select count(*) from suppliers where market_supplier_id = current_setting('t.ms1')::uuid) = 1, 'market: supplier added to the shop''s suppliers');
+select pg_temp.check(pg_temp.fails_with(format($$select public.receive_po_line(%L, 'MK1', 150, null, null)$$, (select id from purchase_order_lines where po_id = current_setting('t.mpo')::uuid and listing_id = current_setting('t.ml1')::uuid)), '%accept%'), 'market: wait for the supplier to accept');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a3', 'aal1');
+select pg_temp.check(pg_temp.fails(format($$select public.supplier_order(%L)$$, current_setting('t.mpo'))) and jsonb_array_length(public.supplier_orders('all')) = 0, 'market: suppliers only see their own orders');
+select pg_temp.check((select count(*) from purchase_orders) = 0 and pg_temp.fails($$select * from market_listings$$), 'market: suppliers cannot read shop tables');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2', 'aal1');
+select pg_temp.check((public.supplier_home() -> 'orders' ->> 'new')::int = 1 and (public.supplier_order(current_setting('t.mpo')::uuid) -> 'shop' ->> 'name') = 'Green Street Brits', 'market: supplier sees the new order and the shop');
+select public.market_message(current_setting('t.mpo')::uuid, 'Can deliver Thursday morning');
+select pg_temp.check((public.supplier_order_action(current_setting('t.mpo')::uuid, 'accept') ->> 'market_status') = 'accepted', 'market: supplier accepts');
+reset role;
+select pg_temp.check((select qty_available from market_listings where id = current_setting('t.ml1')::uuid) = 850 and (select qty_available from market_listings where id = current_setting('t.ml2')::uuid) = 80, 'market: accepting takes the stock off the listing');
+select pg_temp.check((select commission_cents from purchase_orders where id = current_setting('t.mpo')::uuid) = 0, 'market: commission built in at 0%');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_po_status(%L, 'cancel')$$, current_setting('t.mpo')), '%already accepted%'), 'market: accepted order cannot be cancelled by the shop');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2', 'aal1');
+select public.supplier_order_action(current_setting('t.mpo')::uuid, 'dispatch', '{"waybill":"TCG123456"}');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check((public.market_order(current_setting('t.mpo')::uuid) ->> 'waybill') = 'TCG123456' and jsonb_array_length(public.market_order(current_setting('t.mpo')::uuid) -> 'messages') = 1, 'market: shop sees dispatch and messages');
+select pg_temp.check(pg_temp.fails_with(format($$select public.market_rate(%L, '{"stars":5}')$$, current_setting('t.mpo')), '%arrived%'), 'market: rate only after it arrived');
+select set_config('t.mp1', (select product_id::text from purchase_order_lines where po_id = current_setting('t.mpo')::uuid and listing_id = current_setting('t.ml1')::uuid), false);
+select public.receive_po_line((select id from purchase_order_lines where po_id = current_setting('t.mpo')::uuid and listing_id = current_setting('t.ml1')::uuid), 'HF-0412', 150, null, null);
+select pg_temp.check((public.receive_po_line((select id from purchase_order_lines where po_id = current_setting('t.mpo')::uuid and listing_id = current_setting('t.ml2')::uuid), 'HF-PR1', 20, null, null)).status = 'received', 'market: received with the normal order receiving');
+select pg_temp.check((select market_status = 'delivered' and delivered_at is not null from purchase_orders where id = current_setting('t.mpo')::uuid), 'market: marked delivered for the supplier');
+select pg_temp.check((select on_hand from public.shop_stock(current_setting('t.shop')::uuid) where product_id = current_setting('t.mp1')::uuid) = 150
+  and (select cost_cents from stock_batches where batch_code = 'HF-0412') = 4500, 'market: stock and cost price land in inventory');
+select pg_temp.check((public.market_rate(current_setting('t.mpo')::uuid, '{"stars":5,"quality":5,"comment":"Top quality, on time"}') -> 'rating' ->> 'stars')::int = 5, 'market: shop rates the supplier');
+select pg_temp.check((public.market_supplier(current_setting('t.ms1')::uuid) -> 'supplier' -> 'rating' ->> 'avg')::numeric = 5, 'market: rating on the supplier page');
+select set_config('t.mpo2', public.market_place_order(current_setting('t.shop')::uuid, jsonb_build_array(jsonb_build_object('listing_id', current_setting('t.ml2'), 'qty', 30))) -> 0 ->> 'po_id', false);
+select set_config('t.mpo3', public.market_place_order(current_setting('t.shop')::uuid, jsonb_build_array(jsonb_build_object('listing_id', current_setting('t.ml2'), 'qty', 10))) -> 0 ->> 'po_id', false);
+select pg_temp.check((public.set_po_status(current_setting('t.mpo3')::uuid, 'cancel')).market_status = 'cancelled', 'market: shop can cancel before the supplier accepts');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2', 'aal1');
+select pg_temp.check(pg_temp.fails_with(format($$select public.supplier_order_action(%L, 'decline')$$, current_setting('t.mpo2')), '%why%'), 'market: declining needs a reason');
+select pg_temp.check((public.supplier_order_action(current_setting('t.mpo2')::uuid, 'decline', '{"note":"Out until next harvest"}') ->> 'status') = 'cancelled', 'market: declined order closes the purchase order');
+select public.listing_action(current_setting('t.ml2')::uuid, 'sold_out');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check((select bool_and((x ->> 'sold_out')::boolean) from jsonb_array_elements(public.market_browse() -> 'listings') x where x ->> 'id' = current_setting('t.ml2'))
+  and jsonb_array_length(public.market_browse('{"in_stock":true}') -> 'listings') = 2, 'market: sold out by itself at 0');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check(pg_temp.fails($$select public.market_browse()$$) and pg_temp.fails(format($$select public.market_order(%L)$$, current_setting('t.mpo')))
+  and pg_temp.fails(format($$select public.market_message(%L, 'hi')$$, current_setting('t.mpo'))), 'market: strangers see nothing');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal2');
+select public.console_market_action(current_setting('t.ms1')::uuid, 'suspend', '{"note":"Test pause"}');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2', 'aal1');
+select pg_temp.check(pg_temp.fails_with($$select public.save_listing('{"category":"Flower","name":"New one","price_cents":100}')$$, '%paused%'), 'market: a paused supplier cannot list');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(jsonb_array_length(public.market_browse() -> 'listings') = 1, 'market: a paused supplier disappears from the market');
+reset role;
+
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');

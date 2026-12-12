@@ -25,12 +25,23 @@ Deno.serve(async (req) => {
   const email = String(body.email ?? "").trim().toLowerCase();
   const business = String(body.business ?? "").trim();
   if (body.accept !== true) return json(req, { error: "Accept the terms and privacy notice first" }, 400);
+  // KingFisher Market (step 4): suppliers sign up here too, free. Same invite email, then they land in the supplier portal.
+  const supplier = body.kind === "supplier";
 
   // The connection is stored only as a salted hash, for the rate limit.
   const ip = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
   const ipHash = await sha256(`${ip}|${SECRET_KEY().slice(-16)}`);
 
-  const { data, error } = await admin.rpc("self_signup_trial", { p_email: email, p_business: business, p_ip_hash: ipHash });
+  const { data, error } = supplier
+    ? await admin.rpc("supplier_signup", {
+      p: {
+        email, trading_name: String(body.trading_name ?? "").trim(), contact_name: String(body.contact_name ?? "").trim(),
+        phone: String(body.phone ?? "").trim(), province: String(body.province ?? ""),
+        supply_types: Array.isArray(body.supply_types) ? body.supply_types.slice(0, 30).map(String) : [], accept: true,
+      },
+      p_ip_hash: ipHash,
+    })
+    : await admin.rpc("self_signup_trial", { p_email: email, p_business: business, p_ip_hash: ipHash });
   if (error) {
     console.error("self-signup: rpc failed", error.message);
     return json(req, { error: "Sign-up is not available right now. Try again in a few minutes." }, 500);
@@ -38,7 +49,7 @@ Deno.serve(async (req) => {
   const result = data as { error?: string; status?: string };
   if (result.error) return json(req, { error: result.error }, 400);
 
-  const redirectTo = `${origin}/`;
+  const redirectTo = supplier ? `${origin}/supplier` : `${origin}/`;
   const invited = await admin.auth.admin.inviteUserByEmail(email, { redirectTo });
   if (invited.error) {
     if (!/already|registered|exists/i.test(invited.error.message)) {
