@@ -316,7 +316,8 @@ a.btn, a.btn:hover { text-decoration: none; }
 .shell.office .who .lock-btn { min-height: 34px; }
 .shell.office .kpi.hero { border: 0; box-shadow: 0 14px 30px rgba(6, 34, 42, .16); background: linear-gradient(135deg, #0fb5c4, #0a6f87); }
 /* The top bar already says where you are: page eyebrows and old breadcrumbs go. */
-.shell.office .eyebrow:has(+ h1), .shell.office .crumb { display: none; }
+.shell.office .crumb { display: none; }
+.shell.office .eyebrow:has(+ h1) { display: none; } /* separate rule: browsers without :has() would drop the whole list */
 .shell.office .tiles > .tile { text-align: left; font: inherit; cursor: default; }
 .shell.office .tiles > button.tile, .shell.office .tiles > a.tile { cursor: pointer; transition: transform .12s, box-shadow .12s; }
 .shell.office .tiles > button.tile:hover, .shell.office .tiles > a.tile:hover { transform: translateY(-1px); box-shadow: 0 18px 36px rgba(6, 34, 42, .2); }
@@ -464,7 +465,7 @@ button.mstat:hover { border-color: #b9dfe6; }
 .ipanel .hero .x { position: absolute; top: 10px; right: 10px; z-index: 1; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .22); color: #fff; font-size: 20px; line-height: 1; cursor: pointer; }
 .ipanel .hero .x:hover { background: rgba(0, 0, 0, .4); }
 .inv-wrap.moves { grid-template-columns: minmax(0, 1fr) 300px; }
-@media (max-width: 1180px) { .inv-wrap.moves { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1400px) { .inv-wrap.moves { grid-template-columns: minmax(0, 1fr); } } /* counter tablets (1280 wide): ledger gets the full width */
 .inv-wrap.moves.nopanel { grid-template-columns: minmax(0, 1fr); }
 .inv-cat b, .inv-cat .cnt { white-space: nowrap; }
 @media (max-width: 900px) {
@@ -495,6 +496,12 @@ button.mstat:hover { border-color: #b9dfe6; }
 .look li.att.warn > span { background: #fff3df; color: #b86a00; }
 .look li.att.blue > span { background: #e3f1fb; color: #1d6fa8; }
 .look li.att .pill { text-decoration: none; }
+/* Laptops (1366 wide): drop the rank number and narrow the trend so branch names stay readable. */
+@media (max-width: 1500px) {
+  .lb-grid { grid-template-columns: minmax(0, 1fr) 108px 64px 84px; gap: 10px; }
+  .lb-grid .rk, .lb-grid > span:first-child { display: none; }
+  .lb-grid .tr { padding-left: 4px; }
+}
 @media (max-width: 900px) {
   .lb-grid { grid-template-columns: minmax(0, 1fr) auto 62px; }
   .lb-grid .tr, .lb-grid .rk, .lb-grid > span:first-child, .lb-grid .av-br { display: none; }
@@ -577,6 +584,7 @@ button.mstat:hover { border-color: #b9dfe6; }
 #print-po tfoot td { border: 0; font-weight: 700; font-size: 13pt; padding-top: 5mm; }
 #print-po .pp-note { margin-top: 6mm; padding: 4mm; background: #f2f8f9; border-radius: 3mm; }
 #print-po .pp-foot { margin-top: 12mm; padding-top: 4mm; border-top: 1px solid #dfe8ea; font-size: 9pt; color: #4b6870; }
+@media (max-width: 1400px) { .po-grid { grid-template-columns: 118px minmax(0, 1.3fr) 140px 48px 112px 120px; gap: 10px; } }
 @media (max-width: 900px) {
   .po-grid { grid-template-columns: minmax(0, 1fr) auto; }
   .po-grid > :nth-child(2), .po-grid > :nth-child(4), .po-grid > :nth-child(6), .inv-head.po-grid { display: none; }
@@ -1001,6 +1009,7 @@ td.mono.inv-no { text-align: left; font-weight: 600; }
 .empty-hero img { opacity: .95; margin-bottom: 4px; } .empty-hero h3 { margin: 0; font-size: 19px; } .empty-hero p { margin: 0 0 8px; max-width: 440px; }
 .chips button.on, .chips button[aria-pressed="true"] { background: #e3f5f8; color: #0a6f87; border-color: #0a8fb8; }
 .shell.office .chips button { background: #fff; min-height: 38px; font-size: 13.5px; }
+.shell.office .chips button.on, .shell.office .chips button[aria-pressed="true"], .shell.office .chips button[aria-selected="true"] { background: #e3f5f8; color: #0a6f87; border-color: #0a8fb8; }
 .split .chips button.on, .split .chips button[aria-pressed="true"] { background: rgba(31, 209, 224, .14); color: var(--ink); border-color: var(--turquoise); }
 .mk-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .mk-chips .chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px; border-radius: 99px; background: #eef5f6; color: var(--ink-muted); font-size: 12.5px; font-weight: 600; }
@@ -1468,3 +1477,13 @@ td.mono.inv-no { text-align: left; font-weight: 600; }
 @media (pointer: coarse) { .hc-drawer { box-shadow: none; } .tour-hole { box-shadow: 0 0 0 9999px rgba(3, 14, 18, .62), 0 0 0 3px #1fd1e0; } }
 /* Phones: the top bar already has the "?" button, so the page bar doesn't repeat it. */
 @media (max-width: 960px) { .office-bar .help-btn { display: none; } }
+/* Printed documents (statement, invoice, PO) on a phone: wide tables slide sideways inside the sheet instead of
+   pushing the whole page wider (phones then zoom the page out). Print keeps them full width. */
+.st-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.st-scroll > table { width: 100%; }
+@media print { .st-scroll { overflow: visible; } }
+/* Phones: support inbox rows stack the status under the title so the title isn't squeezed. */
+@media (max-width: 640px) {
+  .cs-list button { grid-template-columns: minmax(0, 1fr); }
+  .cs-meta { grid-column: 1; grid-row: auto; display: flex; justify-content: space-between; align-items: center; }
+}

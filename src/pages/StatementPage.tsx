@@ -87,7 +87,7 @@ export default function StatementPage() {
 
           <h4 className="st-h">Purchases</h4>
           {st.purchases.length === 0 ? <p className="st-empty">No purchases in this period.</p> : (
-            <table>
+            <div className="st-scroll"><table>
               <thead><tr><th>Date</th><th>Sale</th><th>Items</th><th>Paid by</th>{st.points.on && <th className="r">Points</th>}<th className="r">Amount</th></tr></thead>
               <tbody>
                 {st.purchases.map((p) => (
@@ -95,15 +95,15 @@ export default function StatementPage() {
                 ))}
               </tbody>
               <tfoot><tr><td colSpan={st.points.on ? 5 : 4} className="r">Total purchases</td><td className="r">{money(t.spent_cents)}</td></tr></tfoot>
-            </table>
+            </table></div>
           )}
 
           {st.refunds.length > 0 && (<>
             <h4 className="st-h">Refunds</h4>
-            <table>
+            <div className="st-scroll"><table>
               <thead><tr><th>Date</th><th>Sale</th><th>Paid back as</th><th className="r">Amount</th></tr></thead>
               <tbody>{st.refunds.map((r, i) => <tr key={i}><td>{short(r.at)}</td><td>{r.sale_no}</td><td>{METHOD_LABEL[r.method] ?? r.method}</td><td className="r">−{money(r.amount_cents)}</td></tr>)}</tbody>
-            </table>
+            </table></div>
           </>)}
 
           <div className="st-two">

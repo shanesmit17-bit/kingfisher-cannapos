@@ -60,7 +60,10 @@ export default defineConfig(({ mode }) => {
     define: { __APP_BUILD__: JSON.stringify(new Date().toISOString().slice(0, 16).replace("T", " ")) },
     build: {
       sourcemap: false,
-      target: "es2022",
+      // Oldest browsers CannaPOS supports (docs/DEVICES.md): about 3+ years of Chrome/Edge/Samsung/Brave,
+      // Safari on iPadOS 15.4+, Firefox ESR. esbuild lowers newer syntax and adds -webkit- prefixes for these.
+      target: ["chrome92", "edge92", "firefox115", "safari15.4", "ios15.4"],
+      cssTarget: ["chrome92", "edge92", "firefox115", "safari15.4", "ios15.4"],
       rollupOptions: { output: { manualChunks: { react: ["react", "react-dom", "react-router-dom"], supabase: ["@supabase/supabase-js"] } } },
     },
   };

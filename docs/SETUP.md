@@ -46,3 +46,4 @@ When kingfisherpos.co.za is bought: add it under the Cloudflare Pages project â†
 ## Hardware
 
 Printers, cash drawer and label recommendations: see [HARDWARE.md](HARDWARE.md).
+Supported devices and browsers (and the compatibility test results): see [DEVICES.md](DEVICES.md).

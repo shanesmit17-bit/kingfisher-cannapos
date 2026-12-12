@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { isConfigured } from "./lib/supabase";
@@ -10,15 +11,15 @@ import Setup from "./pages/Setup";
 import Today from "./pages/Today";
 import StaffPage from "./pages/StaffPage";
 import TillsPage from "./pages/TillsPage";
-import ShopsPage from "./pages/ShopsPage";
-import StatementPage from "./pages/StatementPage";
-import RewardsPage from "./pages/RewardsPage";
-import SettingsPage from "./pages/SettingsPage";
-import HqDashboard from "./pages/HqDashboard";
-import ShopPage from "./pages/ShopPage";
-import UsersPage from "./pages/UsersPage";
-import StockTakePage from "./pages/StockTakePage";
-import AuditPage from "./pages/AuditPage";
+const ShopsPage = lazyPage(() => import("./pages/ShopsPage"));
+const StatementPage = lazyPage(() => import("./pages/StatementPage"));
+const RewardsPage = lazyPage(() => import("./pages/RewardsPage"));
+const SettingsPage = lazyPage(() => import("./pages/SettingsPage"));
+const HqDashboard = lazyPage(() => import("./pages/HqDashboard"));
+const ShopPage = lazyPage(() => import("./pages/ShopPage"));
+const UsersPage = lazyPage(() => import("./pages/UsersPage"));
+const StockTakePage = lazyPage(() => import("./pages/StockTakePage"));
+const AuditPage = lazyPage(() => import("./pages/AuditPage"));
 import MembersPage from "./pages/MembersPage";
 import NewMember from "./pages/NewMember";
 import MemberProfile from "./pages/MemberProfile";
@@ -31,39 +32,40 @@ import SupplierPage from "./pages/SupplierPage";
 import OrdersPage from "./pages/OrdersPage";
 import OrderPage from "./pages/OrderPage";
 import TabsPage from "./pages/TabsPage";
-import HardwarePage from "./pages/HardwarePage";
-import CustomerDisplay from "./pages/CustomerDisplay";
+const HardwarePage = lazyPage(() => import("./pages/HardwarePage"));
+const CustomerDisplay = lazyPage(() => import("./pages/CustomerDisplay"));
 import CheckoutPage from "./pages/CheckoutPage";
 import SalesPage from "./pages/SalesPage";
 import CashUpPage from "./pages/CashUpPage";
-import ReportsPage from "./pages/ReportsPage";
+const ReportsPage = lazyPage(() => import("./pages/ReportsPage"));
 import PinLock from "./pages/PinLock";
-import ConsolePage from "./pages/ConsolePage";
+const ConsolePage = lazyPage(() => import("./pages/ConsolePage"));
 import Launcher from "./pages/Launcher";
-import SignUp from "./pages/SignUp";
-import Welcome from "./pages/Welcome";
-import ImportPage from "./pages/ImportPage";
-import BillingPage from "./pages/BillingPage";
-import InvoicePage from "./pages/InvoicePage";
-import ConsoleBillingPage from "./pages/ConsoleBillingPage";
-import ConsoleMarketPage from "./pages/ConsoleMarketPage";
-import MarketPage from "./pages/market/MarketPage";
-import MarketListingPage from "./pages/market/MarketListingPage";
-import MarketSupplierPage from "./pages/market/MarketSupplierPage";
-import MarketCartPage from "./pages/market/MarketCartPage";
+const SignUp = lazyPage(() => import("./pages/SignUp"));
+const Welcome = lazyPage(() => import("./pages/Welcome"));
+const ImportPage = lazyPage(() => import("./pages/ImportPage"));
+const BillingPage = lazyPage(() => import("./pages/BillingPage"));
+const InvoicePage = lazyPage(() => import("./pages/InvoicePage"));
+const ConsoleBillingPage = lazyPage(() => import("./pages/ConsoleBillingPage"));
+const ConsoleMarketPage = lazyPage(() => import("./pages/ConsoleMarketPage"));
+const MarketPage = lazyPage(() => import("./pages/market/MarketPage"));
+const MarketListingPage = lazyPage(() => import("./pages/market/MarketListingPage"));
+const MarketSupplierPage = lazyPage(() => import("./pages/market/MarketSupplierPage"));
+const MarketCartPage = lazyPage(() => import("./pages/market/MarketCartPage"));
 import SupplierShell from "./components/SupplierShell";
-import SupplierSignUp from "./pages/supplier/SupplierSignUp";
-import SupplierClaim from "./pages/supplier/SupplierClaim";
-import SupplierHome from "./pages/supplier/SupplierHome";
-import SupplierListings from "./pages/supplier/SupplierListings";
-import ListingEditor from "./pages/supplier/ListingEditor";
-import SupplierOrders from "./pages/supplier/SupplierOrders";
-import SupplierOrder from "./pages/supplier/SupplierOrder";
-import SupplierProfile from "./pages/supplier/SupplierProfile";
-import SupportPage from "./pages/SupportPage";
-import ConsoleSupportPage from "./pages/ConsoleSupportPage";
+const SupplierSignUp = lazyPage(() => import("./pages/supplier/SupplierSignUp"));
+const SupplierClaim = lazyPage(() => import("./pages/supplier/SupplierClaim"));
+const SupplierHome = lazyPage(() => import("./pages/supplier/SupplierHome"));
+const SupplierListings = lazyPage(() => import("./pages/supplier/SupplierListings"));
+const ListingEditor = lazyPage(() => import("./pages/supplier/ListingEditor"));
+const SupplierOrders = lazyPage(() => import("./pages/supplier/SupplierOrders"));
+const SupplierOrder = lazyPage(() => import("./pages/supplier/SupplierOrder"));
+const SupplierProfile = lazyPage(() => import("./pages/supplier/SupplierProfile"));
+const SupportPage = lazyPage(() => import("./pages/SupportPage"));
+const ConsoleSupportPage = lazyPage(() => import("./pages/ConsoleSupportPage"));
 import { HelpRoute } from "./components/HelpCenter";
 import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
+import { lazyPage } from "./lib/lazyPage";
 
 // A fresh profile for every member, so nothing from the previous member can be shown or acted on.
 function KeyedMemberProfile() {
@@ -93,20 +95,20 @@ function Gate() {
       return <Loading />;
     case "signed-out":
       return (
-        <Routes>
+        <Suspense fallback={<Loading />}><Routes>
           <Route path="/manager" element={<ManagerSignIn />} />
           <Route path="/signin" element={<TillSignIn />} />
           <Route path="/signup" element={<SignUp />} />
           <Route path="/supply" element={<SupplierSignUp />} />
           <Route path="*" element={<Navigate to="/signin" replace />} />
-        </Routes>
+        </Routes></Suspense>
       );
     case "supplier-claim":
       return <SupplierClaim />;
     case "supplier":
       // KingFisher Market suppliers get their own portal, never the shop screens.
       return (
-        <Routes>
+        <Suspense fallback={<Loading />}><Routes>
           <Route path="/set-password" element={<SetPassword />} />
           <Route element={<SupplierShell />}>
             <Route path="supplier" element={<SupplierHome />} />
@@ -122,7 +124,7 @@ function Gate() {
             <Route path="supplier/support/:id" element={<SupportPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/supplier" replace />} />
-        </Routes>
+        </Routes></Suspense>
       );
     case "needs-setup":
       return <Setup />;
@@ -132,16 +134,16 @@ function Gate() {
       return <ConnectionProblem message={state.message} />;
     case "needs-mfa":
       return (
-        <Routes>
+        <Suspense fallback={<Loading />}><Routes>
           {/* New invitees choose a password first; existing accounts resetting a password pass two-step first. */}
           {!state.hasFactor && <Route path="/set-password" element={<SetPassword />} />}
           <Route path="*" element={<Mfa hasFactor={state.hasFactor} />} />
-        </Routes>
+        </Routes></Suspense>
       );
     case "ready": {
       const lead = state.staff.role === "owner" || state.staff.role === "manager";
       return (
-        <Routes>
+        <Suspense fallback={<Loading />}><Routes>
           <Route path="/set-password" element={<SetPassword />} />
           {/* Owners and managers start on the workspace launcher; budtenders go straight to their shop. */}
           {lead && <Route path="/start" element={<Launcher />} />}
@@ -198,7 +200,7 @@ function Gate() {
             {state.staff.is_superuser && <Route path="console/billing/invoices/:id" element={<InvoicePage />} />}
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        </Routes></Suspense>
       );
     }
   }

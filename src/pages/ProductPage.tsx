@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import QRCode from "qrcode";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { fmtDate } from "../lib/members";
@@ -143,7 +142,7 @@ export default function ProductPage() {
     try {
       if (await printLabelHw(hw, { name: product.name, meta: [cat?.name, product.size_label].filter(Boolean).join(" · "), price: `${money(product.price_cents)} ${per(product.sell_by)}`, code })) { flash("Label sent to the label printer"); return; }
     } catch (e) { setError(`Label printer: ${(e as Error).message}. Using the print window instead.`); }
-    setLabel(await QRCode.toDataURL(code, { margin: 1, width: 360, color: { dark: "#061418", light: "#ffffff" } }));
+    setLabel(await (await import("qrcode")).default.toDataURL(code, { margin: 1, width: 360, color: { dark: "#061418", light: "#ffffff" } }));
     setTimeout(() => window.print(), 300);
   }
 
