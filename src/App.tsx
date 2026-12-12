@@ -24,6 +24,9 @@ import ProductsPage from "./pages/ProductsPage";
 import ProductPage from "./pages/ProductPage";
 import StockPage from "./pages/StockPage";
 import SuppliersPage from "./pages/SuppliersPage";
+import SupplierPage from "./pages/SupplierPage";
+import OrdersPage from "./pages/OrdersPage";
+import OrderPage from "./pages/OrderPage";
 import CheckoutPage from "./pages/CheckoutPage";
 import SalesPage from "./pages/SalesPage";
 import CashUpPage from "./pages/CashUpPage";
@@ -37,6 +40,15 @@ import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Sim
 function KeyedMemberProfile() {
   const { id } = useParams();
   return <MemberProfile key={id} />;
+}
+
+function KeyedSupplier() {
+  const { id } = useParams();
+  return <SupplierPage key={id} />;
+}
+function KeyedOrder() {
+  const { id } = useParams();
+  return <OrderPage key={id} />;
 }
 
 function Gate() {
@@ -91,6 +103,10 @@ function Gate() {
             {lead && <Route path="stock" element={<StockPage />} />}
             <Route path="stock-take" element={<StockTakePage />} />
             {lead && <Route path="suppliers" element={<SuppliersPage />} />}
+            {lead && <Route path="suppliers/:id" element={<KeyedSupplier />} />}
+            {lead && <Route path="orders" element={<OrdersPage />} />}
+            {lead && <Route path="orders/new" element={<OrderPage />} />}
+            {lead && <Route path="orders/:id" element={<KeyedOrder />} />}
             {lead && <Route path="staff" element={<StaffPage />} />}
             {lead && <Route path="tills" element={<TillsPage />} />}
             {lead && <Route path="audit" element={<AuditPage />} />}

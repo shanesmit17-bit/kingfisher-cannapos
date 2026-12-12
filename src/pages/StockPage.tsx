@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, qty, useShopChoice, type Batch, type SellBy } from "../lib/products";
@@ -54,6 +55,7 @@ export default function StockPage() {
   const [adjustFor, setAdjustFor] = useState<{ p: PickedProduct; batches: Batch[] } | null>(null);
   const [adjust, setAdjust] = useState<{ b: Batch; sellBy: SellBy } | null>(null);
   const [toast, setToast] = useState("");
+  const [short, setShort] = useState<{ id: string; po_no: string; suppliers: { name: string } | null }[]>([]);
   const gen = useRef(0);
 
   const load = useCallback(async () => {
@@ -67,6 +69,9 @@ export default function StockPage() {
     if (err) { setError(friendlyError(err)); return; }
     setError("");
     setData(d as Ledger);
+    // Phase E: orders the supplier delivered short also need a look.
+    const { data: po } = await supabase.from("purchase_orders").select("id, po_no, suppliers(name)").eq("shop_id", shopId).eq("status", "part_received").order("sent_at").limit(10);
+    if (mine === gen.current) setShort((po ?? []) as unknown as typeof short);
   }, [shopId, period]);
   useEffect(() => { if (token) void load(); }, [load, token]);
 
@@ -137,7 +142,7 @@ export default function StockPage() {
 
       {error && <div className="error" role="alert">{error}</div>}
 
-      <div className={`inv-wrap moves ${gaps.length + expiring.length ? "" : "nopanel"}`}>
+      <div className={`inv-wrap moves ${gaps.length + expiring.length + short.length ? "" : "nopanel"}`}>
         <div className="inv-card">
           <div className="inv-top">
             <div className="ptabs" role="group" aria-label="Show">
@@ -172,10 +177,14 @@ export default function StockPage() {
           {data && data.moves.length >= 400 && <div className="inv-foot">Showing the latest 400 movements. Choose a shorter period to see older ones.</div>}
         </div>
 
-        {gaps.length + expiring.length > 0 && (
+        {gaps.length + expiring.length + short.length > 0 && (
           <aside className="look">
             <h3>Needs a look</h3>
             <ul>
+              {short.map((o) => (
+                <li key={`p${o.id}`} className="exp"><span><Icon name="truck" size={16} /></span>
+                  <div><Link to={`/orders/${o.id}`}><b>{o.po_no} · {o.suppliers?.name}</b></Link><small>Delivered short: receive the rest or close it</small></div></li>
+              ))}
               {gaps.map((g) => (
                 <li key={`g${g.name}`}><span><Icon name="alert" size={16} /></span><div><b>{g.name} {signed(Number(g.qty), g.sell_by)}</b><small>Missing at stock count</small></div></li>
               ))}
