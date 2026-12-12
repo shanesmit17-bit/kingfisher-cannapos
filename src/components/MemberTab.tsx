@@ -4,6 +4,7 @@ import { getTill } from "../lib/device";
 import { money, toCents } from "../lib/products";
 import Icon from "./Icon";
 import { printDoc } from "../lib/print";
+import { openDrawer, useHardware } from "../lib/hardware";
 
 // Member tabs: on-account sales minus refunds and payments. Shown on the member profile and at the till.
 export interface TabLine { at: string; kind: "sale" | "refund" | "payment"; ref: string | null; amount_cents: number; method: string; shop_name: string; staff_name: string | null; running: number }
@@ -31,6 +32,7 @@ export function useTab(memberId: string | null) {
 
 export function PayTab({ tab, onClose, onDone }: { tab: TabAccount; onClose: () => void; onDone: (balance: number) => void }) {
   const till = getTill();
+  const hw = useHardware();
   const [amount, setAmount] = useState((tab.balance_cents / 100).toFixed(2));
   const [method, setMethod] = useState<"cash" | "card">("cash");
   const [note, setNote] = useState("");
@@ -44,6 +46,7 @@ export function PayTab({ tab, onClose, onDone }: { tab: TabAccount; onClose: () 
     setBusy(false);
     if (err) return setError(friendlyError(err));
     window.dispatchEvent(new Event(TAB_EVENT));
+    if (method === "cash" && hw.drawer.onTab) void openDrawer(hw).catch(() => undefined);
     onDone(Number((data as { balance_cents: number }).balance_cents));
   }
   return (
@@ -56,13 +59,13 @@ export function PayTab({ tab, onClose, onDone }: { tab: TabAccount; onClose: () 
         {!till ? <div className="error">Tab payments are taken on a registered till, so the money shows in that till's cash-up.</div> : (
           <>
             <div className="segmented" role="radiogroup" aria-label="Paid by">
-              {(["cash", "card"] as const).map((m) => <button type="button" key={m} role="radio" aria-checked={method === m} onClick={() => setMethod(m)}>{m === "cash" ? "Cash" : "Card (Yoco)"}</button>)}
+              {(["cash", "card"] as const).map((m) => <button type="button" key={m} role="radio" aria-checked={method === m} onClick={() => setMethod(m)}>{m === "cash" ? "Cash" : `Card (${hw.card.label || "Yoco"})`}</button>)}
             </div>
             <div className="form-row">
               <div className="field"><label htmlFor="ta">Amount paid (R)</label><input id="ta" className="input mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus required /></div>
               <div className="field"><label htmlFor="tn">Note (optional)</label><input id="tn" className="input" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></div>
             </div>
-            {method === "card" && <p className="small muted" style={{ margin: 0 }}>Take the card payment on the Yoco machine first, then confirm here.</p>}
+            {method === "card" && <p className="small muted" style={{ margin: 0 }}>Take the card payment on the card machine first, then confirm here.</p>}
             {error && <div className="error" role="alert">{error}</div>}
             <div className="row"><button className="btn primary" disabled={busy}>{busy ? "Saving…" : `Take ${money(Number.isFinite(toCents(amount)) ? toCents(amount) : 0)}`}</button></div>
           </>

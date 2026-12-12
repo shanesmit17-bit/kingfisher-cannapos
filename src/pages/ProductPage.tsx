@@ -10,6 +10,7 @@ import ProductThumb from "../components/ProductThumb";
 import ProductPhotoPicker from "../components/ProductPhotoPicker";
 import { saveProductPhoto } from "../lib/productPhotos";
 import Scanner from "../components/Scanner";
+import { printLabelHw, useHardware } from "../lib/hardware";
 import { AdjustStock, ReceiveStock } from "../components/StockDialogs";
 
 interface Code { id: string; code: string; kind: "barcode" | "qr" | "label" }
@@ -33,6 +34,7 @@ export default function ProductPage() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [onHand, setOnHand] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const hw = useHardware();
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
   const [scan, setScan] = useState(false);
@@ -137,7 +139,10 @@ export default function ProductPage() {
 
   async function printLabel() {
     const code = codes.find((c) => c.kind === "label")?.code;
-    if (!code) return;
+    if (!code || !product) return;
+    try {
+      if (await printLabelHw(hw, { name: product.name, meta: [cat?.name, product.size_label].filter(Boolean).join(" · "), price: `${money(product.price_cents)} ${per(product.sell_by)}`, code })) { flash("Label sent to the label printer"); return; }
+    } catch (e) { setError(`Label printer: ${(e as Error).message}. Using the print window instead.`); }
     setLabel(await QRCode.toDataURL(code, { margin: 1, width: 360, color: { dark: "#061418", light: "#ffffff" } }));
     setTimeout(() => window.print(), 300);
   }

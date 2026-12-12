@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "../lib/auth";
 import { forgetTill, getTill, saveTill } from "../lib/device";
@@ -102,7 +103,7 @@ export default function TillsPage() {
                 <td className="muted">{when(t.registered_at)}</td>
                 <td className="muted">{when(t.last_seen_at)}</td>
                 <td>{t.revoked_at ? <span className="badge off">Removed</span> : <span className="badge ok">Active</span>}</td>
-                <td style={{ textAlign: "right" }}>{!t.revoked_at && <button className="btn small danger" onClick={() => void revoke(t)}>Remove</button>}</td>
+                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{!t.revoked_at && <><Link className="btn small" to={`/tills/${t.id}/hardware`}>Hardware</Link>{" "}<button className="btn small danger" onClick={() => void revoke(t)}>Remove</button></>}</td>
               </tr>
             ))}
           </tbody>

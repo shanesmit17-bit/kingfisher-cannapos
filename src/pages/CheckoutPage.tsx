@@ -14,6 +14,7 @@ import Scanner from "../components/Scanner";
 import { PayTab, useTab } from "../components/MemberTab";
 import PaymentDialog from "../components/PaymentDialog";
 import { PrintableReceipt, printReceipt } from "../components/Receipt";
+import { openDrawer, printReceiptHw, showOnDisplay, useHardware, useScale, useWedgeScanner, type HardwareConfig } from "../lib/hardware";
 
 interface Extra { id: string; counts_to_limit: boolean; grams_per_unit: number | null; vat_rate: number }
 // The cart survives a page reload, but only for the same staff member on the same till.
@@ -67,6 +68,8 @@ export default function CheckoutPage() {
   // Offline mode: the till's own copy of products and members, used when the internet is down.
   const net = useNet();
   const offline = !net;
+  const hw = useHardware();
+  const lastCash = useRef(false);
   const { tab, reload: reloadTab } = useTab(offline ? null : member?.id ?? null);
   const [payingTab, setPayingTab] = useState(false);
   const [snap, setSnap] = useState<Snapshot | null>(null);
@@ -276,6 +279,29 @@ export default function CheckoutPage() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // ── Hardware (each piece only does something when switched on for this till) ──
+  useWedgeScanner(hw.scanner.wedge && !paying && !payingTab, (code) => {
+    if (/^KFM:/i.test(code)) void onMemberScan(code); else { setQ(""); void findByCode(code); }
+  }, hw.scanner);
+  useEffect(() => {
+    if (done) return;
+    if (lines.length === 0) { showOnDisplay(hw, { kind: "idle", shop: till?.shopName }); return; }
+    showOnDisplay(hw, { kind: "cart", member: member?.first_name, total: money(totals.total),
+      lines: lines.map((l) => ({ name: l.name, qty: l.sellBy === "gram" ? grams(l.qty) : `${l.qty} ×`, amount: money(lineCents(l)) })) });
+  }, [lines, member, done, hw]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!done) return;
+    showOnDisplay(hw, { kind: "paid", total: money(done.total_cents), change: done.change_cents > 0 ? money(done.change_cents) : undefined });
+    if (lastCash.current && hw.drawer.onCash) void openDrawer(hw).catch((e: Error) => setError(`Cash drawer: ${e.message}`));
+    lastCash.current = false;
+  }, [done?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (done?.receipt && hw.receipt.autoPrint) void printHw(done.receipt);
+  }, [done?.receipt]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function printHw(r: Receipt) {
+    try { if (!(await printReceiptHw(hw, r, false))) printReceipt(); } catch (e) { setError(`Receipt printer: ${(e as Error).message}. Using the print window instead.`); printReceipt(); }
+  }
+
   async function send(draft: SaleDraft) {
     setBusy(true); setPayError(""); setError("");
     if (!isOnline()) return saveOffline(draft);
@@ -345,6 +371,7 @@ export default function CheckoutPage() {
   function pay(payments: Payment[]) {
     if (!till) return;
     const ps = payments.filter((x) => x.amount_cents > 0);
+    lastCash.current = ps.some((x) => x.method === "cash");
     void send({ ref, payments: ps, payload: {
       till_id: till.tillId, client_ref: ref, member_id: member?.id ?? null,
       lines: lines.map((l) => ({ product_id: l.productId, qty: l.qty })),
@@ -423,7 +450,7 @@ export default function CheckoutPage() {
         ) : (
           <div className="serve-find">
             <input className="input" placeholder={offline ? "Name, cell or member no. (offline)" : "Name, cell, ID or member no."} value={mq} onChange={(e) => setMq(e.target.value)} aria-label="Find member" />
-            <button className="btn block" onClick={() => setScan("member")}><Icon name="scan" size={18} />Scan member card</button>
+            {hw.scanner.camera && <button className="btn block" onClick={() => setScan("member")}><Icon name="scan" size={18} />Scan member card</button>}
             {mResults.length > 0 && (
               <ul className="serve-results">
                 {mResults.slice(0, 6).map((m) => (
@@ -453,7 +480,7 @@ export default function CheckoutPage() {
           <Icon name="search" size={22} />
           <input type="search" autoFocus placeholder="Search or scan a product" value={q} aria-label="Find product"
             onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void findByCode(q); if (e.key === "Escape") setQ(""); }} />
-          {q ? <kbd>Esc</kbd> : <button className="tscan" onClick={() => setScan("product")} aria-label="Scan with camera"><Icon name="scan" size={20} /></button>}
+          {q ? <kbd>Esc</kbd> : hw.scanner.camera ? <button className="tscan" onClick={() => setScan("product")} aria-label="Scan with camera"><Icon name="scan" size={20} /></button> : null}
         </div>
         {error && <div className="error" role="alert">{error}</div>}
         {notice && <div className="notice-text small" role="status">{notice} <button className="linkbtn" onClick={() => setNotice("")}>OK</button></div>}
@@ -480,7 +507,7 @@ export default function CheckoutPage() {
           )
         )}
 
-        {weigh && <WeighBar key={weigh.p.id} p={weigh.p} current={weigh.current} allowOver={offline} onClose={() => setWeigh(null)} onSet={(g) => { setQty(weigh.p, g); setWeigh(null); }} />}
+        {weigh && <WeighBar key={weigh.p.id} hw={hw} p={weigh.p} current={weigh.current} allowOver={offline} onClose={() => setWeigh(null)} onSet={(g) => { setQty(weigh.p, g); setWeigh(null); }} />}
 
         {!q.trim() && !weigh && (
           <div className="tidle">
@@ -538,7 +565,7 @@ export default function CheckoutPage() {
           <div className="sale-total"><span>Total</span><b>{money(totals.total)}</b></div>
           <div className="sale-methods">
             <button disabled={blocked} onClick={() => { setPayError(""); setPaying("cash"); }}><Icon name="cash" size={20} />Cash</button>
-            <button disabled={blocked} onClick={() => { setPayError(""); setPaying("card"); }}><Icon name="invoice" size={20} />Card (Yoco)</button>
+            <button disabled={blocked} onClick={() => { setPayError(""); setPaying("card"); }}><Icon name="invoice" size={20} />Card ({hw.card.label || "Yoco"})</button>
           </div>
           <button className="sale-pay" disabled={blocked} onClick={() => { setPayError(""); setPaying("cash"); }}>Pay {lines.length ? money(totals.total) : ""}<kbd>Enter</kbd></button>
         </div>
@@ -546,7 +573,7 @@ export default function CheckoutPage() {
 
       {scan && <Scanner barcodes={scan === "product"} title={scan === "member" ? "Scan member card" : "Scan product"} hint={scan === "member" ? undefined : "Hold the barcode or CannaPOS QR label inside the frame."}
         onClose={() => setScan(null)} onResult={(t) => { if (scan === "member") void onMemberScan(t); else { setScan(null); void findByCode(t); } }} />}
-      {paying && <PaymentDialog initial={paying} total={totals.total} hasMember={!!member && !offline} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
+      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
       {done && (
         <div className="modal" role="dialog" aria-modal aria-label="Sale complete">
           <div className="modal-card success-card" style={{ textAlign: "center" }}>
@@ -559,7 +586,7 @@ export default function CheckoutPage() {
             ) : <div className="mono" style={{ fontSize: 28, fontWeight: 700 }}>{money(done.total_cents)}</div>}
             {done.receiptError && <div className="error small">The sale is saved, but the receipt didn't load. <button className="linkbtn" onClick={() => void loadReceipt(done.id)}>Try again</button></div>}
             <div className="row" style={{ justifyContent: "center", flexWrap: "wrap" }}>
-              <button className="btn" disabled={!done.receipt} onClick={printReceipt}>{done.receipt ? "Print receipt" : "Loading receipt…"}</button>
+              <button className="btn" disabled={!done.receipt} onClick={() => done.receipt && void printHw(done.receipt)}>{done.receipt ? "Print receipt" : "Loading receipt…"}</button>
               <button className="btn green" autoFocus onClick={() => setDone(null)}>Next sale</button>
             </div>
           </div>
@@ -582,8 +609,13 @@ function Hi({ text, q }: { text: string; q: string }) {
 }
 
 // Weigh bar under the search: quick weights or the exact grams from the scale.
-function WeighBar({ p, current, allowOver, onClose, onSet }: { p: FoundProduct; current: number | null; allowOver: boolean; onClose: () => void; onSet: (g: number) => void }) {
+function WeighBar({ hw, p, current, allowOver, onClose, onSet }: { hw: HardwareConfig; p: FoundProduct; current: number | null; allowOver: boolean; onClose: () => void; onSet: (g: number) => void }) {
   const [v, setV] = useState(current ? String(current) : "");
+  const touched = useRef(false);
+  const { reading, error: scaleError } = useScale(hw, true);
+  const usable = reading && reading.grams > 0 && (!hw.scale.stableOnly || reading.stable);
+  // A steady reading fills the box until the budtender types something themselves.
+  useEffect(() => { if (usable && !touched.current) setV(reading.grams.toFixed(2)); }, [usable, reading?.grams]); // eslint-disable-line react-hooks/exhaustive-deps
   const g = Math.round(Number(v.replace(",", ".")) * 100) / 100;
   const ok = Number.isFinite(g) && g > 0 && g <= 10000 && (allowOver || g <= p.on_hand);
   const ref = useRef<HTMLInputElement>(null);
@@ -593,8 +625,15 @@ function WeighBar({ p, current, allowOver, onClose, onSet }: { p: FoundProduct; 
       <div className="wb-name"><small>Weigh</small><b>{p.name}</b></div>
       <div className="wb-presets">{WEIGHTS.filter((w) => allowOver || w <= p.on_hand).map((w) => <button key={w} aria-pressed={g === w} onClick={() => setV(String(w))}>{grams(w)}</button>)}</div>
       <label className="wb-scale"><small>Grams</small>
-        <input ref={ref} inputMode="decimal" placeholder="0.00" value={v} onChange={(e) => setV(e.target.value.replace(/[^0-9.,]/g, ""))}
+        <input ref={ref} inputMode="decimal" placeholder="0.00" value={v} onChange={(e) => { touched.current = true; setV(e.target.value.replace(/[^0-9.,]/g, "")); }}
           onKeyDown={(e) => { if (e.key === "Enter" && ok) onSet(g); if (e.key === "Escape") onClose(); }} aria-label="Grams on the scale" /></label>
+      {hw.scale.enabled && (
+        <div className={`wb-live ${usable ? "ok" : ""}`}>
+          <Icon name="target" size={14} />
+          {scaleError ? `Scale: ${scaleError}` : reading ? `Scale ${reading.grams.toFixed(2)} g${reading.stable ? "" : " · settling"}` : "Waiting for the scale…"}
+          {usable && touched.current && <button className="linkbtn" onClick={() => { touched.current = false; setV(reading.grams.toFixed(2)); }}>Use scale</button>}
+        </div>
+      )}
       <div className="wb-foot">
         <span className={Number.isFinite(g) && g > p.on_hand ? (allowOver ? "muted" : "bad") : "muted"}>
           {Number.isFinite(g) && g > p.on_hand ? (allowOver ? `Till copy shows ${fmtQty(Math.max(p.on_hand, 0), "gram")}; a manager checks later.` : `Only ${fmtQty(p.on_hand, "gram")} in stock.`) : `${money(p.price_cents)} /g · ${fmtQty(p.on_hand, "gram")} in stock`}

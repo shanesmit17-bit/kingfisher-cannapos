@@ -323,3 +323,22 @@ th.num, td.num { text-align: right; }
 }
 .sale-lines li { padding: 10px 0; }
 .sl-ctl button { height: 28px; }
+.wb-live { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: rgba(244, 251, 252, .7); padding: 8px 12px; border-radius: 10px; background: rgba(255, 255, 255, .05); }
+.wb-live.ok { color: #5be33a; background: rgba(91, 227, 58, .1); }
+/* Customer display (second screen) */
+.cdisp { min-height: 100vh; display: grid; grid-template-rows: auto 1fr; padding: 4vh 5vw; color: #f4fbfc; font-family: var(--font-sans);
+  background: radial-gradient(1200px 600px at 80% -10%, rgba(31, 209, 224, .18), transparent 60%), linear-gradient(160deg, #0b2a33, #061418 60%); }
+.cd-logo { height: 13vh; max-height: 140px; }
+.cd-idle { align-self: center; text-align: center; }
+.cd-idle h1 { font: 800 clamp(40px, 7vw, 96px)/1.05 var(--font-display); letter-spacing: -.02em; }
+.cd-idle p { font-size: clamp(18px, 2.4vw, 30px); color: rgba(244, 251, 252, .7); margin-top: 12px; }
+.cd-change b { color: #5be33a; }
+.cd-cart { align-self: stretch; display: grid; grid-template-rows: auto 1fr auto; gap: 2vh; margin-top: 3vh; }
+.cd-hi { font: 700 clamp(22px, 3vw, 40px) var(--font-display); color: #1fd1e0; }
+.cd-cart ul { list-style: none; margin: 0; padding: 0; overflow: auto; }
+.cd-cart li { display: flex; justify-content: space-between; gap: 20px; padding: 1.6vh 0; border-bottom: 1px solid rgba(255, 255, 255, .1); font-size: clamp(18px, 2.4vw, 32px); }
+.cd-cart li small { display: block; font-size: .65em; color: rgba(244, 251, 252, .6); }
+.cd-cart li b { font-variant-numeric: tabular-nums; }
+.cd-total { display: flex; justify-content: space-between; align-items: baseline; padding: 2.4vh 3vw; border-radius: 24px; background: rgba(31, 209, 224, .12); border: 1px solid rgba(31, 209, 224, .4); box-shadow: 0 0 60px rgba(31, 209, 224, .18); }
+.cd-total span { font: 700 clamp(18px, 2vw, 26px) var(--font-display); letter-spacing: .2em; text-transform: uppercase; color: rgba(244, 251, 252, .75); }
+.cd-total b { font: 800 clamp(44px, 7vw, 100px) var(--font-sans); font-variant-numeric: tabular-nums; }
