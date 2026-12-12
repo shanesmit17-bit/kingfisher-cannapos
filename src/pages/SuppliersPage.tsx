@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { formatPhone } from "../lib/members";
-import type { Supplier } from "../lib/products";
+import { money, type Supplier } from "../lib/products";
+import { fmtDay } from "../lib/orders";
+
+interface Summary { supplier_id: string; spent_90d_cents: number; deliveries_90d: number; last_delivery: string | null; open_orders: number }
 
 const EMPTY = { id: null as string | null, name: "", contact_name: "", phone: "", email: "", notes: "", archived: false };
 
@@ -15,12 +19,17 @@ export default function SuppliersPage() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sum, setSum] = useState<Record<string, Summary>>({});
 
   const load = useCallback(async () => {
     const { data, error: err } = await supabase.from("suppliers").select("*").order("archived_at", { nullsFirst: true }).order("name");
     if (err) setError(friendlyError(err));
     setList((data ?? []) as Supplier[]);
+    const { data: sm } = await supabase.rpc("suppliers_summary");
+    setSum(Object.fromEntries(((sm ?? []) as Summary[]).map((x) => [x.supplier_id, x])));
   }, []);
+  const ranked = list.filter((s) => (sum[s.id]?.spent_90d_cents ?? 0) > 0).sort((a, b) => sum[b.id]!.spent_90d_cents - sum[a.id]!.spent_90d_cents);
+  const spend90 = ranked.reduce((t, s) => t + Number(sum[s.id]!.spent_90d_cents), 0);
   useEffect(() => { if (token) void load(); }, [load, token]);
 
   async function save(e: FormEvent) {
@@ -42,7 +51,7 @@ export default function SuppliersPage() {
         <div>
           <div className="eyebrow">CannaPOS Stock</div>
           <h1 style={{ marginTop: 8 }}>Suppliers</h1>
-          <p className="muted" style={{ marginTop: 6 }}>Who you buy from. Every delivery is linked to a supplier and its cost price, ready for the KingFisher Marketplace later.</p>
+          <p className="muted" style={{ marginTop: 6 }}>Who you buy from, what it costs and how fast they deliver. Tap a supplier for the full picture.</p>
         </div>
         <button className="btn ember" onClick={() => { setF(EMPTY); setOpen(true); }}>+ Add supplier</button>
       </div>
@@ -61,17 +70,36 @@ export default function SuppliersPage() {
           <div className="row"><button className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save supplier"}</button><button type="button" className="btn ghost" style={{ marginLeft: "auto" }} disabled={busy} onClick={() => setOpen(false)}>Cancel</button></div>
         </form>
       )}
+      {ranked.length > 0 && (
+        <div className="top-sup">
+          <div className="ts-head"><h3>Who you buy from most</h3><span>Last 90 days · {money(spend90)}</span></div>
+          <div className="ts-list">
+            {ranked.slice(0, 4).map((s, i) => {
+              const v = Number(sum[s.id]!.spent_90d_cents);
+              return (
+                <Link key={s.id} to={`/suppliers/${s.id}`} className="ts-item">
+                  <span className="rk">{i + 1}</span>
+                  <div><b>{s.name}</b><small>{sum[s.id]!.deliveries_90d} deliveries · {Math.round((v / spend90) * 100)}% of spend</small>
+                    <span className="sp-bar"><i style={{ width: `${Math.max(4, (v / Number(sum[ranked[0]!.id]!.spent_90d_cents)) * 100)}%` }} /></span></div>
+                  <b className="amt">{money(v)}</b>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <div className="card table-wrap">
         {list.length === 0 ? <div className="empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />No suppliers yet. Add one here, or while receiving stock.</div> : (
           <table>
-            <thead><tr><th>Supplier</th><th>Contact</th><th>Phone</th><th>Email</th><th /></tr></thead>
+            <thead><tr><th>Supplier</th><th>Contact</th><th>Phone</th><th style={{ textAlign: "right" }}>Spent · 90 days</th><th>Last delivery</th><th /></tr></thead>
             <tbody>
               {list.map((s) => (
                 <tr key={s.id} style={{ opacity: s.archived_at ? 0.5 : 1 }}>
-                  <td><b>{s.name}</b>{s.notes && <div className="small muted">{s.notes}</div>}</td>
+                  <td><Link to={`/suppliers/${s.id}`} className="sup-link"><b>{s.name}</b></Link>{sum[s.id]?.open_orders ? <span className="pill blue" style={{ marginLeft: 8 }}>{sum[s.id]!.open_orders} open order{sum[s.id]!.open_orders === 1 ? "" : "s"}</span> : null}{s.email && <div className="small muted">{s.email}</div>}</td>
                   <td>{s.contact_name ?? "–"}</td>
                   <td className="mono">{s.phone ? formatPhone(s.phone) : "–"}</td>
-                  <td>{s.email ?? "–"}</td>
+                  <td className="mono" style={{ textAlign: "right" }}>{sum[s.id]?.spent_90d_cents ? money(sum[s.id]!.spent_90d_cents) : "–"}</td>
+                  <td>{fmtDay(sum[s.id]?.last_delivery ?? null)}</td>
                   <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                     <button className="btn small" disabled={busy} onClick={() => { setF({ id: s.id, name: s.name, contact_name: s.contact_name ?? "", phone: s.phone ?? "", email: s.email ?? "", notes: s.notes ?? "", archived: !!s.archived_at }); setOpen(true); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Edit</button>{" "}
                     <button className="btn small ghost" disabled={busy} onClick={async () => { const { error: err } = await supabase.rpc("save_supplier", { p_id: s.id, p_name: s.name, p_contact_name: s.contact_name ?? "", p_phone: s.phone ?? "", p_email: s.email ?? "", p_notes: s.notes ?? "", p_archived: !s.archived_at }); if (err) setError(friendlyError(err)); else void load(); }}>{s.archived_at ? "Restore" : "Archive"}</button>

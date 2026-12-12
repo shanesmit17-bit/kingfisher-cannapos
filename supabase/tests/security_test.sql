@@ -435,6 +435,45 @@ select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check(pg_temp.fails(format($$select * from public.stock_take_sheet(%L)$$, current_setting('t.st'))), 'stranger cannot see a stock take');
 reset role;
 
+-- ───────────── Phase E: purchase orders + suppliers ─────────────
+update products set low_stock_at = 1000 where id = current_setting('t.p2')::uuid;
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check((select count(*) from public.po_suggestions(current_setting('t.shop')::uuid, current_setting('t.sup')::uuid) where product_id = current_setting('t.p2')::uuid and from_supplier and last_cost_cents = 800) = 1, 'po: low stock suggested with last cost');
+select set_config('t.po', (public.save_po(null, current_setting('t.shop')::uuid, current_setting('t.sup')::uuid, 'Weekly order', null,
+  jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p1'), 'qty', 100, 'cost_cents', 4500),
+                    jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 20, 'cost_cents', 800)))).id::text, false);
+select pg_temp.check((select po_no from purchase_orders where id = current_setting('t.po')::uuid) = 'PO-00001' and (select status from purchase_orders where id = current_setting('t.po')::uuid) = 'draft', 'po: numbered draft');
+select pg_temp.check(pg_temp.fails_with(format($$select public.save_po(null, %L, %L, null, null, jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1.5, 'cost_cents', 1)))$$,
+  current_setting('t.shop'), current_setting('t.sup'), current_setting('t.p2')), '%whole numbers%'), 'po: unit products ordered in whole numbers');
+select pg_temp.check(pg_temp.fails_with(format($$select public.receive_po_line(%L, 'X1', 1, null, null)$$, (select id from purchase_order_lines where po_id = current_setting('t.po')::uuid limit 1)), '%sent order%'), 'po: draft cannot be received');
+select public.set_po_status(current_setting('t.po')::uuid, 'send');
+select pg_temp.check(pg_temp.fails_with(format($$select public.save_po(%L, %L, %L, null, null, '[{"product_id":"%s","qty":1,"cost_cents":1}]')$$,
+  current_setting('t.po'), current_setting('t.shop'), current_setting('t.sup'), current_setting('t.p2')), '%draft%'), 'po: sent order is locked');
+select set_config('t.onhand2', (select on_hand::text from public.shop_stock(current_setting('t.shop')::uuid) where product_id = current_setting('t.p2')::uuid), false);
+select pg_temp.check((public.receive_po_line((select id from purchase_order_lines where po_id = current_setting('t.po')::uuid and product_id = current_setting('t.p2')::uuid), 'p-2', 20, null, null)).status = 'part_received', 'po: part received');
+select pg_temp.check((select on_hand from public.shop_stock(current_setting('t.shop')::uuid) where product_id = current_setting('t.p2')::uuid) = current_setting('t.onhand2')::numeric + 20, 'po: receiving adds stock');
+select pg_temp.check((select note from stock_moves where batch_id = (select id from stock_batches where batch_code = 'P-2')) = 'PO-00001', 'po: ledger shows the order number');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_po_status(%L, 'cancel')$$, current_setting('t.po')), '%nothing received%'), 'po: part received cannot be cancelled');
+select pg_temp.check((public.receive_po_line((select id from purchase_order_lines where po_id = current_setting('t.po')::uuid and product_id = current_setting('t.p1')::uuid), 'dp-po1', 60, 4400, null)).status = 'part_received', 'po: short delivery stays open');
+select pg_temp.check((public.set_po_status(current_setting('t.po')::uuid, 'close')).status = 'received', 'po: close short');
+select pg_temp.check((public.supplier_overview(current_setting('t.sup')::uuid) -> 'totals' ->> 'deliveries')::int >= 4
+  and (public.supplier_overview(current_setting('t.sup')::uuid) -> 'deliveries' -> 0 ->> 'po_no') = 'PO-00001', 'po: supplier page lists deliveries with order');
+select pg_temp.check((select spent_90d_cents from public.suppliers_summary() where supplier_id = current_setting('t.sup')::uuid) >= 60 * 4400 + 20 * 800, 'po: supplier spend');
+select set_config('t.po2', (public.save_po(null, current_setting('t.shop')::uuid, current_setting('t.sup')::uuid, null, null,
+  jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 5, 'cost_cents', 800)))).id::text, false);
+select pg_temp.check((public.set_po_status(current_setting('t.po2')::uuid, 'cancel')).status = 'cancelled' and (select po_no from purchase_orders where id = current_setting('t.po2')::uuid) = 'PO-00002', 'po: next number and cancel');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check((select count(*) from purchase_orders) + (select count(*) from purchase_order_lines) = 0, 'po: budtender cannot see orders');
+select pg_temp.check(pg_temp.fails(format($$select public.save_po(null, %L, %L, null, null, '[{"product_id":"%s","qty":1,"cost_cents":1}]')$$, current_setting('t.shop'), current_setting('t.sup'), current_setting('t.p2'))), 'po: budtender cannot order');
+select pg_temp.check(pg_temp.fails(format($$select public.supplier_overview(%L)$$, current_setting('t.sup'))), 'po: budtender cannot see supplier figures');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check((select count(*) from purchase_orders) = 0, 'po: stranger sees no orders');
+select pg_temp.check(pg_temp.fails(format($$select public.set_po_status(%L, 'send')$$, current_setting('t.po2'))), 'po: stranger cannot change orders');
+select pg_temp.check(pg_temp.fails(format($$select * from public.po_suggestions(%L, %L)$$, current_setting('t.shop'), current_setting('t.sup'))), 'po: stranger cannot see suggestions');
+reset role;
+select pg_temp.check(pg_temp.fails($$insert into purchase_orders (organisation_id, shop_id, supplier_id, po_no) select organisation_id, id, null, 'X' from shops limit 1$$), 'po: no direct writes needed');
+
 -- ───────────── Offline mode ─────────────
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
