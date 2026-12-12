@@ -28,6 +28,8 @@ import SupplierPage from "./pages/SupplierPage";
 import OrdersPage from "./pages/OrdersPage";
 import OrderPage from "./pages/OrderPage";
 import TabsPage from "./pages/TabsPage";
+import HardwarePage from "./pages/HardwarePage";
+import CustomerDisplay from "./pages/CustomerDisplay";
 import CheckoutPage from "./pages/CheckoutPage";
 import SalesPage from "./pages/SalesPage";
 import CashUpPage from "./pages/CashUpPage";
@@ -88,6 +90,7 @@ function Gate() {
           {/* Owners and managers start on the workspace launcher; budtenders go straight to their shop. */}
           {lead && <Route path="/start" element={<Launcher />} />}
           <Route index element={lead ? <Navigate to="/start" replace /> : <Navigate to="/today" replace />} />
+          <Route path="/display" element={<CustomerDisplay />} />
           <Route element={<Shell />}>
             <Route path="today" element={<Today />} />
             <Route path="checkout" element={<CheckoutPage />} />
@@ -111,6 +114,7 @@ function Gate() {
             {lead && <Route path="orders/:id" element={<KeyedOrder />} />}
             {lead && <Route path="staff" element={<StaffPage />} />}
             {lead && <Route path="tills" element={<TillsPage />} />}
+            {lead && <Route path="tills/:id/hardware" element={<HardwarePage />} />}
             {lead && <Route path="audit" element={<AuditPage />} />}
             {state.staff.role === "owner" && <Route path="hq" element={<HqDashboard />} />}
             {state.staff.role === "owner" && <Route path="shops" element={<ShopsPage />} />}

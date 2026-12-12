@@ -501,6 +501,18 @@ select pg_temp.check(pg_temp.fails('delete from account_payments'), 'tab: paymen
 select pg_temp.check(private.pad_member_no(123456) = '123456' and private.pad_member_no(12) = '00012', 'member numbers never cut off');
 select pg_temp.check((select count(*) from pg_proc where prosrc like '%lpad(nextval(''public.member_no_seq'')::text, 5%') = 0, 'all member sign-up functions use the new numbering');
 
+-- ───────────── Hardware settings ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check((public.set_till_hardware(current_setting('t.till2')::uuid, '{"scale":{"enabled":true,"protocol":"cas"},"drawer":{"enabled":true}}')).hardware -> 'scale' ->> 'protocol' = 'cas', 'hardware: manager saves till hardware');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_till_hardware(%L, '{"rocket":{}}')$$, current_setting('t.till2')), '%Unknown hardware%'), 'hardware: unknown devices refused');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check((select hardware -> 'drawer' ->> 'enabled' from tills where id = current_setting('t.till2')::uuid) = 'true', 'hardware: till reads its settings');
+select pg_temp.check(pg_temp.fails(format($$select public.set_till_hardware(%L, '{}')$$, current_setting('t.till2'))), 'hardware: budtender cannot change hardware');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check(pg_temp.fails(format($$select public.set_till_hardware(%L, '{}')$$, current_setting('t.till2'))), 'hardware: stranger cannot change hardware');
+reset role;
+
 -- ───────────── Offline mode ─────────────
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
