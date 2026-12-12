@@ -11,6 +11,7 @@ import { getSnapshot, queueSale, recordSaleInSnapshot, refreshSnapshot, searchSn
 import Icon from "../components/Icon";
 import { SALE_EVENT } from "../components/Shell";
 import Scanner from "../components/Scanner";
+import { PayTab, useTab } from "../components/MemberTab";
 import PaymentDialog from "../components/PaymentDialog";
 import { PrintableReceipt, printReceipt } from "../components/Receipt";
 
@@ -66,6 +67,8 @@ export default function CheckoutPage() {
   // Offline mode: the till's own copy of products and members, used when the internet is down.
   const net = useNet();
   const offline = !net;
+  const { tab, reload: reloadTab } = useTab(offline ? null : member?.id ?? null);
+  const [payingTab, setPayingTab] = useState(false);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const outbox = useOutbox();
   const mSeq = useRef(0);
@@ -255,7 +258,7 @@ export default function CheckoutPage() {
   const blocked = lines.length === 0 || (needsMember && !member) || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
   const rates = [...new Set(lines.map((l) => l.vatRate))];
   const vatLabel = rates.length === 1 ? `VAT included (${rates[0]}%)` : "VAT included";
-  const modalOpen = !!paying || !!done || !!scan;
+  const modalOpen = !!paying || !!done || !!scan || payingTab;
   const memberUsuals = member && usuals?.memberId === member.id ? usuals.data : null;
   // Gentle upsell: the member's most frequent buy that isn't in this sale yet and is in stock.
   const hint = memberUsuals?.usuals.map((u) => known.current.get(u.product_id)).find((p) => p && p.on_hand > 0 && !inCart(p.id)) ?? null;
@@ -386,6 +389,9 @@ export default function CheckoutPage() {
               <span className="ttag ok"><Icon name="shield" size={14} />ID verified</span>
               {memberUsuals && memberUsuals.visits >= 5 && <span className="ttag"><Icon name="star" size={14} />Regular</span>}
             </div>
+            {tab && tab.balance_cents > 0 && (
+              <div className="serve-tab"><span><Icon name="invoice" size={16} />On tab <b>{money(tab.balance_cents)}</b></span><button className="linkbtn" onClick={() => setPayingTab(true)}>Take payment</button></div>
+            )}
             {allowError && !allowance ? (
               <div className="serve-allow"><span className="muted">Allowance unavailable</span><button className="linkbtn" onClick={() => setAllowTry((n) => n + 1)}>Retry</button></div>
             ) : !allowance ? <div className="serve-allow"><span className="muted">Checking allowance…</span></div>
@@ -560,6 +566,7 @@ export default function CheckoutPage() {
           {done.receipt && <PrintableReceipt r={done.receipt} />}
         </div>
       )}
+      {payingTab && tab && <PayTab tab={tab} onClose={() => setPayingTab(false)} onDone={() => { setPayingTab(false); void reloadTab(); }} />}
     </div>
   );
 }

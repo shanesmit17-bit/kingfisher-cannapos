@@ -27,6 +27,7 @@ import SuppliersPage from "./pages/SuppliersPage";
 import SupplierPage from "./pages/SupplierPage";
 import OrdersPage from "./pages/OrdersPage";
 import OrderPage from "./pages/OrderPage";
+import TabsPage from "./pages/TabsPage";
 import CheckoutPage from "./pages/CheckoutPage";
 import SalesPage from "./pages/SalesPage";
 import CashUpPage from "./pages/CashUpPage";
@@ -105,6 +106,7 @@ function Gate() {
             {lead && <Route path="suppliers" element={<SuppliersPage />} />}
             {lead && <Route path="suppliers/:id" element={<KeyedSupplier />} />}
             {lead && <Route path="orders" element={<OrdersPage />} />}
+            {lead && <Route path="tabs" element={<TabsPage />} />}
             {lead && <Route path="orders/new" element={<OrderPage />} />}
             {lead && <Route path="orders/:id" element={<KeyedOrder />} />}
             {lead && <Route path="staff" element={<StaffPage />} />}

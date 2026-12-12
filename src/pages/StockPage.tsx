@@ -146,10 +146,10 @@ export default function StockPage() {
         <div className="inv-card">
           <div className="inv-top">
             <div className="ptabs" role="group" aria-label="Show">
-              {(["all", "in", "sold", "adjust", "transfer"] as const).map((k) => (
+              {(["all", "in", "sold", "adjust"] as const).map((k) => (
                 <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
                   {k !== "all" && <span className="dot" style={{ background: DOT[k] }} />}
-                  {k === "all" ? "All" : k === "in" ? "In" : k === "sold" ? "Sold" : k === "adjust" ? "Adjust & waste" : "Transfers"} <i>{counts[k]}</i>
+                  {k === "all" ? "All" : k === "in" ? "In" : k === "sold" ? "Sold" : "Adjust & waste"} <i>{counts[k]}</i>
                 </button>
               ))}
             </div>

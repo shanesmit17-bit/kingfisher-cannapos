@@ -474,6 +474,33 @@ select pg_temp.check(pg_temp.fails(format($$select * from public.po_suggestions(
 reset role;
 select pg_temp.check(pg_temp.fails($$insert into purchase_orders (organisation_id, shop_id, supplier_id, po_no) select organisation_id, id, null, 'X' from shops limit 1$$), 'po: no direct writes needed');
 
+-- ───────────── Member tabs ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select set_config('t.tabsale', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'member_id', current_setting('t.m1'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 2)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 5000))))).id::text, false);
+select pg_temp.check((public.member_account(current_setting('t.m1')::uuid) ->> 'balance_cents')::bigint = 5000, 'tab: on-account sale adds to the tab');
+select pg_temp.check(pg_temp.fails_with(format($$select public.pay_account(%L, %L, 'cash', 6000, null)$$, current_setting('t.till2'), current_setting('t.m1')), '%more than the tab%'), 'tab: cannot pay more than owed');
+select pg_temp.check(pg_temp.fails_with(format($$select public.pay_account(%L, %L, 'account', 100, null)$$, current_setting('t.till2'), current_setting('t.m1')), '%cash or by card%'), 'tab: cannot pay a tab on account');
+select pg_temp.check((public.pay_account(current_setting('t.till2')::uuid, current_setting('t.m1')::uuid, 'cash', 2000, 'part payment') ->> 'balance_cents')::bigint = 3000, 'tab: part payment');
+select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'tab_cash_cents')::bigint = 2000, 'tab: cash paid counts in the till cash-up');
+select pg_temp.check(jsonb_array_length(public.member_account(current_setting('t.m1')::uuid) -> 'lines') = 2, 'tab: statement lines');
+select pg_temp.check(pg_temp.fails(format($$select public.pay_account(%L, %L, 'cash', 100, null)$$, current_setting('t.till'), current_setting('t.m1'))), 'tab: budtender cannot take payment on another till');
+select pg_temp.check(pg_temp.fails('select * from public.member_tabs()'), 'tab: budtender cannot list all tabs');
+select pg_temp.check((select count(*) from account_payments) = 0, 'tab: budtender cannot read payments table');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check((select balance_cents from public.member_tabs() where member_id = current_setting('t.m1')::uuid) = 3000, 'tab: manager sees open tabs');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check(pg_temp.fails(format($$select public.member_account(%L)$$, current_setting('t.m1'))), 'tab: stranger cannot see a tab');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select public.pay_account(current_setting('t.till2')::uuid, current_setting('t.m1')::uuid, 'card', 3000, null);
+select pg_temp.check(pg_temp.fails_with(format($$select public.pay_account(%L, %L, 'cash', 100, null)$$, current_setting('t.till2'), current_setting('t.m1')), '%nothing on their tab%'), 'tab: settled tab');
+reset role;
+select pg_temp.check(pg_temp.fails('delete from account_payments'), 'tab: payments cannot be deleted');
+select pg_temp.check(private.pad_member_no(123456) = '123456' and private.pad_member_no(12) = '00012', 'member numbers never cut off');
+select pg_temp.check((select count(*) from pg_proc where prosrc like '%lpad(nextval(''public.member_no_seq'')::text, 5%') = 0, 'all member sign-up functions use the new numbering');
+
 -- ───────────── Offline mode ─────────────
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');

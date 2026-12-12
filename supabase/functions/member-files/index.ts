@@ -51,6 +51,20 @@ Deno.serve(async (req) => {
   if (early) return early;
   if (req.method !== "POST") return json(req, { error: "Method not allowed" }, 405);
 
+  // Nightly privacy sweep from the GitHub schedule: a one-time token it sets just before calling.
+  const sweepToken = Deno.env.get("RETENTION_SWEEP_TOKEN") ?? "";
+  const given = req.headers.get("x-sweep-token") ?? "";
+  if (given) {
+    if (sweepToken.length < 32 || given !== sweepToken) return json(req, { error: "Not allowed" }, 403);
+    let rounds = 0, left = 1;
+    while (left > 0 && rounds < 40) {
+      await processRetentionQueue();
+      const { count } = await admin.from("retention_queue").select("path", { count: "exact", head: true });
+      left = count ?? 0; rounds++;
+    }
+    return json(req, { ok: true, rounds, left });
+  }
+
   const caller = createClient(url, PUBLISHABLE_KEY(), {
     global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
     auth: { persistSession: false, autoRefreshToken: false },

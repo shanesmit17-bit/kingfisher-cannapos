@@ -6,6 +6,7 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { fmtDate, formatPhone, fullName, STATUS_CLASS, STATUS_LABEL, uploadMemberFile, viewMemberFiles, type FileKind, type MemberProfile as Profile } from "../lib/members";
 import PhotoCapture from "../components/PhotoCapture";
 import SignaturePad, { type SignaturePadHandle } from "../components/SignaturePad";
+import { MemberTabCard } from "../components/MemberTab";
 
 export default function MemberProfile() {
   const { id = "" } = useParams();
@@ -164,6 +165,8 @@ export default function MemberProfile() {
           </div>
         )}
       </div>
+
+      {p.status !== "pending" && <MemberTabCard memberId={id} />}
 
       {p.can_manage && p.status !== "pending" && (
         <div className="card">
