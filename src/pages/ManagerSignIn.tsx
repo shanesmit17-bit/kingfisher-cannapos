@@ -51,6 +51,7 @@ export default function ManagerSignIn() {
             {sent && <div className="notice">If that email belongs to a staff account, a reset link is on its way.</div>}
             <button className="btn primary block" disabled={busy}>{busy ? "Signing in…" : "Continue"}</button>
           </form>
+          <Link className="su-cta" to="/signup"><span><b>New to CannaPOS?</b> Start a free 14-day trial for your shop</span><span aria-hidden>→</span></Link>
           <div className="status">
             <OnlineStatus signIn />
             <span><button type="button" className="btn ghost small" onClick={reset}>Forgot password</button> <Link to="/signin">Till sign-in</Link></span>

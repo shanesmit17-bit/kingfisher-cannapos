@@ -25,6 +25,7 @@ export const SHOP_MENU: MenuGroup[] = [
     { to: "/orders", label: "Purchase orders", icon: "truck", roles: LEAD },
     { to: "/stock-take", label: "Stock take", icon: "target", roles: ALL },
     { to: "/suppliers", label: "Suppliers", icon: "supplier", roles: LEAD },
+    { to: "/import", label: "Import data", icon: "arrowup", roles: LEAD },
   ] },
   { label: "People", items: [
     { to: "/members", label: "Members", icon: "members", roles: ALL },
@@ -59,6 +60,7 @@ export const HQ_MENU: MenuGroup[] = [
   ] },
   { label: "Business", items: [
     { to: "/settings", label: "Business settings", icon: "key", roles: OWNER },
+    { to: "/import", label: "Import data", icon: "arrowup", roles: OWNER },
   ] },
   { label: "KingFisher", items: [
     { to: "/console", label: "Licensing portal", icon: "crown", roles: OWNER, superuser: true },

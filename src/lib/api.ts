@@ -1,8 +1,8 @@
 import { supabase } from "./supabase";
 
-// Calls the staff-admin edge function with the signed-in user's token.
-export async function staffAdmin(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { data, error } = await supabase.functions.invoke("staff-admin", { body });
+// Calls an edge function and turns its { error } reply into a readable Error.
+export async function callFunction(name: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { data, error } = await supabase.functions.invoke(name, { body });
   if (error) {
     let msg = error.message;
     try {
@@ -13,3 +13,6 @@ export async function staffAdmin(body: Record<string, unknown>): Promise<Record<
   }
   return data as Record<string, unknown>;
 }
+
+// Calls the staff-admin edge function with the signed-in user's token.
+export const staffAdmin = (body: Record<string, unknown>) => callFunction("staff-admin", body);

@@ -40,6 +40,9 @@ import ReportsPage from "./pages/ReportsPage";
 import PinLock from "./pages/PinLock";
 import ConsolePage from "./pages/ConsolePage";
 import Launcher from "./pages/Launcher";
+import SignUp from "./pages/SignUp";
+import Welcome from "./pages/Welcome";
+import ImportPage from "./pages/ImportPage";
 import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
 
 // A fresh profile for every member, so nothing from the previous member can be shown or acted on.
@@ -68,6 +71,7 @@ function Gate() {
         <Routes>
           <Route path="/manager" element={<ManagerSignIn />} />
           <Route path="/signin" element={<TillSignIn />} />
+          <Route path="/signup" element={<SignUp />} />
           <Route path="*" element={<Navigate to="/signin" replace />} />
         </Routes>
       );
@@ -92,6 +96,7 @@ function Gate() {
           <Route path="/set-password" element={<SetPassword />} />
           {/* Owners and managers start on the workspace launcher; budtenders go straight to their shop. */}
           {lead && <Route path="/start" element={<Launcher />} />}
+          {state.staff.role === "owner" && <Route path="/welcome" element={<Welcome />} />}
           <Route index element={lead ? <Navigate to="/start" replace /> : <Navigate to="/today" replace />} />
           <Route path="/display" element={<CustomerDisplay />} />
           <Route element={<Shell />}>
@@ -106,6 +111,7 @@ function Gate() {
             <Route path="members/:id/statement" element={<StatementPage />} />
             {lead && <Route path="rewards" element={<RewardsPage />} />}
             {lead && <Route path="settings" element={<SettingsPage />} />}
+            {lead && <Route path="import" element={<ImportPage />} />}
             {state.canApproveMembers && <Route path="approvals" element={<ApprovalsPage />} />}
             <Route path="products" element={<ProductsPage />} />
             <Route path="products/new" element={lead ? <ProductPage /> : <Navigate to="/products" replace />} />

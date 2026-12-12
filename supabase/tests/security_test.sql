@@ -607,6 +607,100 @@ select pg_temp.check((select settings = '{}'::jsonb from organisations where id 
 reset role;
 select pg_temp.check((private.run_member_retention() ->> 'archived') is not null, 'settings: privacy clean-up runs with business periods');
 
+-- ───────────── Self-setup and imports (step 2) ─────────────
+reset role;
+select pg_temp.check((public.self_signup_trial('New@Shop.co.za', 'Leaf & Co', 'ip1') ->> 'status') = 'new', 'signup: public sign-up creates a trial licence');
+select pg_temp.check((select package = 'trial' and shops_allowed = 1 and ends_at between now() + interval '13 days' and now() + interval '15 days' from licences where owner_email = 'new@shop.co.za'), 'signup: 14-day trial, one shop');
+select pg_temp.check((public.self_signup_trial('new@shop.co.za', 'Leaf & Co', 'ip1') ->> 'status') = 'resend', 'signup: signing up again resends the invite');
+select pg_temp.check((public.self_signup_trial('owner@example.com', 'Again', 'ip2') ->> 'error') like '%already uses CannaPOS%', 'signup: email already in a business refused');
+select pg_temp.check((public.self_signup_trial('bad-email', 'X Shop', 'ip2') ->> 'error') like '%valid email%', 'signup: bad email refused');
+select public.self_signup_trial('a' || g || '@spam.test', 'Spam Shop', 'ip3') from generate_series(1, 5) g;
+select pg_temp.check((public.self_signup_trial('z@spam.test', 'Spam Shop', 'ip3') ->> 'error') like '%Too many%', 'signup: rate limit per connection');
+select set_config('t.selfsign', (select count(*) from licences where notes = 'Self sign-up')::text, false);
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal1');
+select pg_temp.check(pg_temp.fails($$select public.self_signup_trial('x@y.co', 'Shop X', 'ip9')$$), 'signup: app users cannot call the trial function');
+select pg_temp.check(pg_temp.fails('select * from private.signup_attempts'), 'signup: attempts are private');
+
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check((public.setup_status() ->> 'needs_wizard')::boolean and (public.setup_status() -> 'counts' ->> 'products')::int >= 2, 'setup: new business owner gets the wizard, with counts');
+select pg_temp.check((public.save_setup_step('business') -> 'progress') ? 'business', 'setup: progress saved per step');
+select pg_temp.check(pg_temp.fails_with($$select public.save_setup_step('launch_rocket')$$, '%Unknown%'), 'setup: unknown step refused');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(pg_temp.fails_with($$select public.save_setup_step('finish')$$, '%Only the owner%'), 'setup: manager cannot finish the setup');
+select pg_temp.check(not (public.setup_status() ->> 'needs_wizard')::boolean, 'setup: only the owner sees the wizard');
+
+-- products import: preview first, nothing saved
+select set_config('t.prows', $j$[
+  {"name": "Gelato 41", "category": "Flower", "sell_by": "grams", "price": "R 150,00", "strain_type": "Hybrid", "thc": "24", "barcode": "6009988776655", "qty": "120.5", "cost": "60", "supplier": "Highveld Farms"},
+  {"name": "Choc chip cookie", "category": "Gummies", "sell_by": "each", "price": "45", "size": "10 mg", "qty": "30"},
+  {"name": "Durban Poison", "category": "Flower", "price": "120"},
+  {"name": "Gelato 41", "category": "Flower", "price": "150"},
+  {"name": "Broken", "category": "Flower", "price": "abc", "thc": "140"},
+  {"name": "Half rolls", "category": "Accessories", "sell_by": "unit", "price": "5", "qty": "2.5"}
+]$j$, false);
+select set_config('t.prev', public.import_products(current_setting('t.prows')::jsonb, 'stock.xlsx', current_setting('t.shop')::uuid, false)::text, false);
+select pg_temp.check((current_setting('t.prev')::jsonb ->> 'new')::int = 2 and (current_setting('t.prev')::jsonb ->> 'duplicate')::int = 2 and (current_setting('t.prev')::jsonb ->> 'error')::int = 2, 'import: preview counts new, duplicates and errors');
+select pg_temp.check((current_setting('t.prev')::jsonb -> 'rows' -> 4 ->> 'message') like '%Price%THC%', 'import: error says what is wrong');
+select pg_temp.check((current_setting('t.prev')::jsonb -> 'rows' -> 1 ->> 'message') like '%New category: Gummies%', 'import: new category is shown');
+select pg_temp.check(not exists (select 1 from products where name = 'Gelato 41'), 'import: preview saves nothing');
+select pg_temp.check(pg_temp.fails_with(format($$select public.import_products(%L, 'stock.xlsx', %L, true)$$, current_setting('t.prows'), current_setting('t.shop')), '%rows in red%'), 'import: cannot save while rows are red');
+select set_config('t.prows2', (select jsonb_agg(e) from jsonb_array_elements(current_setting('t.prows')::jsonb) with ordinality x(e, n) where n not in (5, 6))::text, false);
+select set_config('t.pimp', (public.import_products(current_setting('t.prows2')::jsonb, 'stock.xlsx', current_setting('t.shop')::uuid, true) ->> 'import_id'), false);
+select pg_temp.check((select price_cents = 15000 and strain_type = 'hybrid' and sell_by = 'gram' and import_id is not null from products where name = 'Gelato 41'), 'import: product saved with price in cents');
+select pg_temp.check((select count(*) from products where import_id = current_setting('t.pimp')::uuid) = 2 and exists (select 1 from categories where name = 'Gummies'), 'import: duplicates skipped, new category made');
+select pg_temp.check((select sum(s.on_hand) from public.shop_stock(current_setting('t.shop')::uuid) s join products p on p.id = s.product_id where p.import_id = current_setting('t.pimp')::uuid) = 150.5, 'import: opening stock received');
+select pg_temp.check(exists (select 1 from suppliers where name = 'Highveld Farms') and exists (select 1 from suppliers where name = 'Opening stock'), 'import: suppliers found or made');
+select pg_temp.check(exists (select 1 from product_codes where code = '6009988776655'), 'import: barcode saved');
+
+-- stock import
+select set_config('t.sprev', public.import_stock('[{"barcode": "6009988776655", "qty": "50", "cost": "55"}, {"name": "durban poison", "qty": "10"}, {"name": "Ghost product", "qty": "4"}, {"name": "Choc chip cookie", "size": "10 mg", "qty": "1.5"}]'::jsonb, 'count.csv', current_setting('t.shop')::uuid, false)::text, false);
+select pg_temp.check((current_setting('t.sprev')::jsonb ->> 'new')::int = 2 and (current_setting('t.sprev')::jsonb ->> 'error')::int = 2, 'import: stock rows matched by barcode or name');
+select set_config('t.simp', (public.import_stock('[{"barcode": "6009988776655", "qty": "50", "cost": "55"}]'::jsonb, 'count.csv', current_setting('t.shop')::uuid, true) ->> 'import_id'), false);
+
+-- members import
+select set_config('t.mrows', $j$[
+  {"first_name": "Zola", "last_name": "Nkosi", "id_number": "9202204720083", "phone": "073 555 1234", "old_number": "OLD-77", "daily_limit": "15"},
+  {"first_name": "Pieter", "last_name": "Botha", "date_of_birth": "1985-03-02", "email": "pieter@mail.co.za"},
+  {"first_name": "Lebo", "last_name": "Mokoena", "phone": "082 123 4567", "date_of_birth": "1980-01-01"},
+  {"first_name": "Zola", "last_name": "Nkosi", "id_number": "9202204720083"},
+  {"first_name": "Kid", "last_name": "Young", "date_of_birth": "2015-01-01"},
+  {"first_name": "No", "last_name": "Birthday"}
+]$j$, false);
+select set_config('t.mprev', public.import_members(current_setting('t.mrows')::jsonb, 'members.csv', current_setting('t.shop')::uuid, false)::text, false);
+select pg_temp.check((current_setting('t.mprev')::jsonb ->> 'new')::int = 2 and (current_setting('t.mprev')::jsonb ->> 'duplicate')::int = 2 and (current_setting('t.mprev')::jsonb ->> 'error')::int = 2, 'import: member preview finds duplicates, under-age and missing birthday');
+select set_config('t.mimp', (public.import_members((select jsonb_agg(e) from jsonb_array_elements(current_setting('t.mrows')::jsonb) with ordinality x(e, n) where n < 5), 'members.csv', current_setting('t.shop')::uuid, true) ->> 'import_id'), false);
+select pg_temp.check((select count(*) from members where import_id = current_setting('t.mimp')::uuid and status = 'active' and id_check_due) = 2, 'import: members active, check ID on first visit');
+select pg_temp.check((select date_of_birth = '1992-02-20' and daily_limit_g = 15 and notes like '%OLD-77%' and member_no like 'GS-M%' from members where first_name = 'Zola'), 'import: birthday from ID, limit and old number kept');
+select set_config('t.mz', (select id::text from members where first_name = 'Zola'), false);
+select set_config('t.mp', (select id::text from members where first_name = 'Pieter'), false);
+select pg_temp.check(not exists (select 1 from loyalty_points where member_id = current_setting('t.mz')::uuid), 'import: no welcome points for imported members');
+
+-- first visit: check ID
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails_with(format($$select public.confirm_member_id(%L, 'sa_id', '8001015009087', null, 'privacy-v1', false)$$, current_setting('t.mz')), '%doesn''t match%'), 'check ID: number must match the one on file');
+select pg_temp.check(not (public.confirm_member_id(current_setting('t.mz')::uuid, 'sa_id', '9202204720083', null, 'privacy-v1', true)).id_check_due, 'check ID: budtender confirms the ID');
+select pg_temp.check(exists (select 1 from member_consents where member_id = current_setting('t.mz')::uuid), 'check ID: privacy notice recorded');
+select pg_temp.check(pg_temp.fails_with(format($$select public.confirm_member_id(%L, 'sa_id', '8001015009087', null, 'privacy-v1', false)$$, current_setting('t.mp')), '%another member%'), 'check ID: someone else''s ID refused');
+select pg_temp.check(pg_temp.fails($$select public.import_members('[{"first_name":"A","last_name":"B","date_of_birth":"1990-01-01"}]', 'x.csv', current_setting('t.shop')::uuid, false)$$), 'import: budtender cannot import');
+select pg_temp.check(pg_temp.fails('select * from public.imports_list()'), 'import: budtender cannot see imports');
+
+-- undo
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check(pg_temp.fails(format($$select public.undo_import(%L)$$, current_setting('t.mimp'))), 'undo: outsiders cannot undo');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check((select count(*) from public.imports_list()) = 3, 'undo: imports listed');
+select pg_temp.check((public.undo_import(current_setting('t.mimp')::uuid) ->> 'archived')::int = 1, 'undo: member who already visited is archived, not deleted');
+select pg_temp.check(not exists (select 1 from members where id = current_setting('t.mp')::uuid) and (select status from members where id = current_setting('t.mz')::uuid) = 'archived', 'undo: untouched member removed');
+select pg_temp.check(pg_temp.fails_with(format($$select public.undo_import(%L)$$, current_setting('t.mimp')), '%already%'), 'undo: only once');
+select public.undo_import(current_setting('t.simp')::uuid);
+select public.undo_import(current_setting('t.pimp')::uuid);
+select pg_temp.check((select count(*) from products where import_id = current_setting('t.pimp')::uuid and archived_at is null) = 0, 'undo: imported products archived');
+select pg_temp.check(coalesce((select sum(s.on_hand) from public.shop_stock(current_setting('t.shop')::uuid) s join products p on p.id = s.product_id where p.import_id = current_setting('t.pimp')::uuid), 0) = 0, 'undo: imported stock taken off the shelf');
+select pg_temp.check((public.import_products('[{"name": "Gelato 41", "category": "Flower", "price": "150"}]'::jsonb, 'again.csv', null, false) ->> 'new')::int = 1, 'undo: the same file can be imported again');
+select pg_temp.check(not (public.save_setup_step('finish') ->> 'needs_wizard')::boolean, 'setup: owner finishes the wizard');
+reset role;
+
 -- ───────────── Offline mode ─────────────
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
@@ -641,7 +735,7 @@ select pg_temp.check(public.my_licence() ->> 'state' = 'active', 'owner sees own
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal1');
 select pg_temp.check(pg_temp.fails('select public.console_overview()'), 'console needs two-step');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal2');
-select pg_temp.check(jsonb_array_length(public.console_overview() -> 'clients') = 1, 'admin sees clients');
+select pg_temp.check(jsonb_array_length(public.console_overview() -> 'clients') = 1 + current_setting('t.selfsign')::int, 'admin sees clients (incl. self sign-ups)');
 select pg_temp.check(pg_temp.fails_with($$select public.console_grant('{"email":"owner@example.com","business_name":"Again","package":"monthly"}')$$, '%already belongs%'), 'cannot grant an email already in a business');
 select set_config('t.lic2', (public.console_grant('{"email":"Second@Example.com","business_name":"Second Business","package":"monthly","shops_allowed":1,"amount_cents":150000,"invoice_ref":"INV-002"}')).id::text, false);
 select pg_temp.check(pg_temp.fails_with($$select public.console_grant('{"email":"second@example.com","business_name":"Dup","package":"trial"}')$$, '%waiting%'), 'one waiting licence per email');
