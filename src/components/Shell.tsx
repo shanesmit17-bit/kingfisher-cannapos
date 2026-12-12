@@ -64,7 +64,7 @@ export default function Shell() {
   // Counter look: at the till the menu shrinks to an icon rail so products get the room.
   const counter = loc.pathname.startsWith("/checkout");
   const shop = shops.find((x) => x.id === shopId);
-  const current = [...HQ_MENU, ...SHOP_MENU].flatMap((g) => g.items).find((i) => !i.soon && (loc.pathname === i.to || loc.pathname.startsWith(i.to + "/")));
+  const current = [...HQ_MENU, ...SHOP_MENU].flatMap((g) => g.items).sort((a, b) => b.to.length - a.to.length).find((i) => !i.soon && (loc.pathname === i.to || loc.pathname.startsWith(i.to + "/")));
   const place = ws === "hq" && isOwner ? "Owner HQ" : shop?.name ?? till?.shopName ?? "Shop";
 
   const menu = (
@@ -236,15 +236,25 @@ function LicenceBanner() {
   const { state } = useAuth();
   const lic = useMyLicence();
   if (state.status !== "ready" || state.staff.role === "budtender" || !lic) return null;
+  const owner = state.staff.role === "owner";
   const days = lic.ends_at ? Math.ceil((Date.parse(lic.ends_at) - Date.now()) / 86_400_000) : null;
+  const self = lic.package !== "lifetime" && (lic.billing != null || lic.package === "trial");
+  // Owners on self-service billing fix it themselves on the Billing screen; managers are asked to tell the owner.
+  const act = self
+    ? owner ? <Link to="/billing" className="btn small primary">{lic.open_invoice ? "Pay now" : "Choose a plan"}</Link> : <span> Please let the owner know.</span>
+    : <span> Please contact KingFisher.</span>;
   if (lic.state === "suspended") {
-    return <div className="licence-banner red" role="alert"><span><b>Licence on hold.</b> You can view and export, but tills can't sell and nothing can be changed{lic.suspended_reason ? `: ${lic.suspended_reason}` : ""}. Please contact KingFisher.</span></div>;
+    const paid = self && (lic.billing === "paused" || (lic.suspended_reason ?? "").startsWith("Payment overdue"));
+    return <div className="licence-banner red" role="alert"><span><b>{paid ? "Paused for payment." : "Licence on hold."}</b> You can view and export, but tills can't sell and nothing can be changed{paid ? ". Paying reopens everything straight away." : lic.suspended_reason ? `: ${lic.suspended_reason}` : "."}</span>{act}</div>;
+  }
+  if (lic.billing === "past_due") {
+    return <div className="licence-banner red" role="status"><span><b>Payment didn't go through.</b> Everything still works{lic.grace_until ? <> until <b>{dateOnly(lic.grace_until)}</b></> : ""}, then the tills pause until it's paid.</span>{act}</div>;
   }
   if (lic.state === "overdue" && lic.ends_at) {
-    return <div className="licence-banner red" role="status"><span><b>Your CannaPOS licence ended on {dateOnly(lic.ends_at)}.</b> Everything still works for now. Please contact KingFisher to renew.</span></div>;
+    return <div className="licence-banner red" role="status"><span><b>Your CannaPOS {lic.package === "trial" ? "trial" : "licence"} ended on {dateOnly(lic.ends_at)}.</b> Everything still works for a few days.</span>{act}</div>;
   }
-  if (lic.state === "due_soon" && lic.ends_at && days !== null) {
-    return <div className="licence-banner" role="status"><span>Your CannaPOS {lic.package === "trial" ? "trial" : "licence"} ends on <b>{dateOnly(lic.ends_at)}</b> ({days} {days === 1 ? "day" : "days"}). Contact KingFisher to renew.</span></div>;
+  if (lic.state === "due_soon" && lic.ends_at && days !== null && lic.billing !== "active") {
+    return <div className="licence-banner" role="status"><span>Your CannaPOS {lic.package === "trial" ? "trial" : "licence"} ends on <b>{dateOnly(lic.ends_at)}</b> ({days} {days === 1 ? "day" : "days"}).</span>{act}</div>;
   }
   return null;
 }
