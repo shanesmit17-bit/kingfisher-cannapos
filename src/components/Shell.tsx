@@ -77,7 +77,7 @@ export default function Shell() {
             {g.label && <div className="nav-label">{g.label}</div>}
             {g.items.map((i) => i.soon
               ? <span key={i.to} className="soon"><Icon name={i.icon} size={19} /><span>{i.label}</span><span className="soon-tag">SOON</span></span>
-              : <NavLink key={i.to} to={i.to} end={i.to === "/today"} title={i.label}><Icon name={i.icon} size={19} /><span>{i.label}</span>
+              : <NavLink key={i.to} to={i.to} end={i.to === "/today" || i.to === "/console"} title={i.label}><Icon name={i.icon} size={19} /><span>{i.label}</span>
                   {i.count === "approvals" && pending > 0 && <span className="nav-count">{pending}</span>}</NavLink>)}
           </div>
         ))}

@@ -42,3 +42,7 @@ Then **Actions → Deploy database → Run workflow**. Green tick = the database
 5. **Tills → Register this device as a till** on the counter tablet, then **Staff → Add staff member** for each budtender.
 
 When kingfisherpos.co.za is bought: add it under the Cloudflare Pages project → Custom domains, then update the Supabase Site URL and `ALLOWED_ORIGINS`.
+
+## Hardware
+
+Printers, cash drawer and label recommendations: see [HARDWARE.md](HARDWARE.md).

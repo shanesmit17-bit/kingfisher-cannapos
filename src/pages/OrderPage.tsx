@@ -7,6 +7,8 @@ import { PO_STATUS, fmtDay, lineTotal, poTotal, shareText, waNumber, type PoLine
 import { PickProduct } from "../components/StockDialogs";
 import Icon from "../components/Icon";
 import { printDoc } from "../lib/print";
+import MarketThread, { MarketSteps } from "../components/MarketThread";
+import { MARKET_STATUS, stars, type MarketOrder } from "../lib/market";
 
 // Phase E: one purchase order. Draft = editor with low-stock suggestions; sent = share + receive line by line.
 interface EditLine { product_id: string; name: string; sell_by: SellBy; qty: string; cost: string }
@@ -34,6 +36,7 @@ export default function OrderPage() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mo, setMo] = useState<MarketOrder | null>(null);
 
   const shopId = po?.shop_id ?? chosenShop;
   const shop = shops.find((s) => s.id === shopId);
@@ -50,6 +53,10 @@ export default function OrderPage() {
       .eq("id", id).maybeSingle();
     if (err || !data) return setError(err ? friendlyError(err) : "Order not found");
     const o = data as PurchaseOrder;
+    if (o.market_supplier_id) {
+      const { data: m } = await supabase.rpc("market_order", { p_po_id: o.id });
+      setMo((m as MarketOrder | null) ?? null);
+    }
     setPo(o); setSupplierId(o.supplier_id); setExpected(o.expected_date ?? ""); setNote(o.note ?? "");
     setLines((o.purchase_order_lines ?? []).map((l) => ({ product_id: l.product_id, name: l.products?.name ?? "", sell_by: l.products?.sell_by ?? "unit", qty: String(Number(l.qty)), cost: rand(l.cost_cents) })));
   }, [id]);
@@ -102,7 +109,12 @@ export default function OrderPage() {
     flash(action === "cancel" ? "Order cancelled" : "Order closed"); void load();
   }
 
-  const [label, tone] = PO_STATUS[po?.status ?? "draft"];
+  const market = !!po?.market_supplier_id;
+  const ms = mo?.market_status ?? po?.market_status ?? null;
+  const [label, tone] = market && ms && po?.status !== "received" && po?.status !== "part_received" ? MARKET_STATUS[ms] : PO_STATUS[po?.status ?? "draft"];
+  // A market order is received once the supplier accepted it; the shop can only cancel before that.
+  const marketReady = !market || ms === "accepted" || ms === "dispatched" || ms === "delivered";
+  const canCancel = po && (po.status === "draft" || po.status === "sent") && (!market || ms === "placed");
   const poLines = po?.purchase_order_lines ?? [];
   const share = po ? shareText(po, shop?.name ?? "", poLines.map((l) => ({ name: l.products?.name ?? "", qty: qtyText(Number(l.qty), l.products?.sell_by ?? "unit") }))) : "";
   const wa = `https://wa.me/${waNumber(po?.suppliers?.phone)}?text=${encodeURIComponent(share)}`;
@@ -123,12 +135,20 @@ export default function OrderPage() {
             <button className="btn primary" disabled={busy} onClick={() => void save(true)}><Icon name="truck" size={18} /> Save &amp; send</button>
           </>}
           {po && po.status !== "draft" && po.status !== "cancelled" && <button className="btn" onClick={() => printDoc()}><Icon name="invoice" size={18} /> Print / PDF</button>}
-          {po && (po.status === "draft" || po.status === "sent") && <button className="btn ghost" disabled={busy} onClick={() => void act("cancel")}>Cancel order</button>}
+          {canCancel && <button className="btn ghost" disabled={busy} onClick={() => void act("cancel")}>Cancel order</button>}
           {po?.status === "part_received" && <button className="btn" disabled={busy} onClick={() => void act("close")}>Close as short</button>}
         </div>
       </div>
 
       {error && <div className="error" role="alert">{error}</div>}
+      {mo && <MarketSteps order={mo} />}
+      {mo && mo.lines.some((l) => l.needs_price) && (
+        <div className="mk-needs card">
+          <Icon name="alert" size={18} />
+          <div><b>Set a selling price before these go on sale</b><p className="small muted">New products from the market are added to your inventory as hidden until you price them.</p>
+            <div className="mk-needs-links">{mo.lines.filter((l) => l.needs_price && l.product_id).map((l) => <Link key={l.id} className="btn small" to={`/products/${l.product_id}`}>{l.name} →</Link>)}</div></div>
+        </div>
+      )}
 
       <div className="inv-wrap">
         <div className="inv-card">
@@ -158,7 +178,7 @@ export default function OrderPage() {
               {poLines.map((l) => {
                 const sb = l.products?.sell_by ?? "unit";
                 const left = Number(l.qty) - Number(l.received_qty);
-                const canReceive = po?.status === "sent" || po?.status === "part_received";
+                const canReceive = (po?.status === "sent" || po?.status === "part_received") && marketReady;
                 return (
                   <div key={l.id} className="inv-row polr-grid po-edit">
                     <span className="nm"><b>{l.products?.name}</b><small>{left > 0 && Number(l.received_qty) > 0 ? `${qtyText(left, sb)} still to come` : left <= 0 ? "All in" : ""}</small></span>
@@ -204,6 +224,8 @@ export default function OrderPage() {
                 )}
               </div>
             </>
+          ) : po && mo ? (
+            <MarketSide po={po} mo={mo} onChange={setMo} />
           ) : po && (
             <>
               <div>
@@ -230,11 +252,63 @@ export default function OrderPage() {
         </aside>
       </div>
 
+      {mo && <MarketThread order={mo} side="shop" onChange={setMo} />}
       {po && po.status !== "draft" && <PrintablePo po={po} shopName={shop?.name ?? ""} shopAddress={shop?.address ?? null} shopVat={shop?.vat_number ?? null} legal={shop?.legal_name ?? null} />}
       {picking && <PickProduct shopId={shopId} title="Add to order" onClose={() => setPicking(false)}
         onPick={(p) => { setPicking(false); const s = sugg.find((x) => x.product_id === p.id); addLine(s ? fromSugg(s) : { product_id: p.id, name: p.name, sell_by: p.sell_by, qty: "", cost: "" }); }} />}
       {receiving && po && <ReceiveLine po={po} line={receiving} onClose={() => setReceiving(null)} onDone={(m) => { setReceiving(null); flash(m); void load(); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
+    </>
+  );
+}
+
+// The market side panel: supplier, delivery, waybill and (after delivery) a rating.
+function MarketSide({ po, mo, onChange }: { po: PurchaseOrder; mo: MarketOrder; onChange: (o: MarketOrder) => void }) {
+  const s = mo.supplier;
+  const arrived = po.status === "received" || po.status === "part_received";
+  const [rate, setRate] = useState({ stars: mo.rating?.stars ?? 0, comment: mo.rating?.comment ?? "" });
+  const [editing, setEditing] = useState(!mo.rating);
+  const [error, setError] = useState("");
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const { data, error: err } = await supabase.rpc("market_rate", { p_po_id: po.id, p: { stars: rate.stars, comment: rate.comment } });
+    if (err) return setError(friendlyError(err));
+    onChange(data as MarketOrder); setEditing(false);
+  }
+  return (
+    <>
+      <div>
+        <small className="muted">KingFisher Market supplier</small>
+        <h2 style={{ marginTop: 2 }}><Link to={`/market/s/${s.id}`}>{s.trading_name}</Link>{s.verified && <span className="mk-verified sm"><Icon name="verified" size={14} /></span>}</h2>
+        <div className="sub">{[s.contact_name, s.phone, s.email].filter(Boolean).join(" · ")}</div>
+      </div>
+      <div className="two">
+        <div><small>Ordered</small><b>{fmtDay(mo.created_at)}</b></div>
+        <div><small>Lines</small><b>{mo.lines.length}</b></div>
+      </div>
+      {mo.waybill && <div className="mk-waybill"><small>Waybill / tracking</small><b>{mo.waybill}</b></div>}
+      {mo.supplier_note && <p className="small" style={{ margin: 0 }}><b>From {s.trading_name}:</b> {mo.supplier_note}</p>}
+      {po.note && <p className="small" style={{ margin: 0 }}><b>Your note:</b> {po.note}</p>}
+      {mo.market_status === "placed" && <p className="small muted">Waiting for {s.trading_name} to accept. You can still cancel until they do.</p>}
+      {(mo.market_status === "accepted" || mo.market_status === "dispatched") && !arrived && <p className="small muted">When the delivery arrives, tap <b>Receive</b> on each line. It goes straight into stock.</p>}
+      {s.payment_terms && <p className="small muted" style={{ margin: 0 }}>Payment: {s.payment_terms}</p>}
+      {arrived && (
+        <div className="mk-rate">
+          <h4>Rate {s.trading_name}</h4>
+          {!editing && mo.rating ? (
+            <div><b className="mk-stars">{stars(mo.rating.stars)}</b>{mo.rating.comment && <p className="small">“{mo.rating.comment}”</p>}<button className="btn small ghost" onClick={() => setEditing(true)}>Change</button></div>
+          ) : (
+            <form onSubmit={(e) => void submit(e)}>
+              <div className="mk-star-pick" role="radiogroup" aria-label="Stars">
+                {[1, 2, 3, 4, 5].map((n) => <button type="button" key={n} role="radio" aria-checked={rate.stars === n} className={n <= rate.stars ? "on" : ""} onClick={() => setRate({ ...rate, stars: n })} aria-label={`${n} star${n === 1 ? "" : "s"}`}>★</button>)}
+              </div>
+              <textarea className="input" rows={2} maxLength={500} value={rate.comment} onChange={(e) => setRate({ ...rate, comment: e.target.value })} placeholder="Quality, accuracy, delivery… (other shops see this, not your name)" />
+              {error && <div className="error" role="alert">{error}</div>}
+              <button className="btn small primary" disabled={!rate.stars}>Save rating</button>
+            </form>
+          )}
+        </div>
+      )}
     </>
   );
 }

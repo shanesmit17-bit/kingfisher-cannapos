@@ -52,6 +52,7 @@ export default function ManagerSignIn() {
             <button className="btn primary block" disabled={busy}>{busy ? "Signing in…" : "Continue"}</button>
           </form>
           <Link className="su-cta" to="/signup"><span><b>New to CannaPOS?</b> Start a free 14-day trial for your shop</span><span aria-hidden>→</span></Link>
+          <Link className="su-cta sup" to="/supply"><span><b>A grower or supplier?</b> Sell to shops on KingFisher Market, free</span><span aria-hidden>→</span></Link>
           <div className="status">
             <OnlineStatus signIn />
             <span><button type="button" className="btn ghost small" onClick={reset}>Forgot password</button> <Link to="/signin">Till sign-in</Link></span>

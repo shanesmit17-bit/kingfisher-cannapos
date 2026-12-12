@@ -14,6 +14,8 @@ export type AuthState =
   | { status: "no-access"; session: Session }
   | { status: "needs-mfa"; session: Session; staff: Staff; hasFactor: boolean }
   | { status: "ready"; session: Session; staff: Staff; canApproveMembers: boolean }
+  | { status: "supplier"; session: Session; supplier: SupplierSession }
+  | { status: "supplier-claim"; session: Session; tradingName: string; contactName: string }
   | { status: "error"; message: string };
 
 interface AuthApi {
@@ -26,6 +28,9 @@ interface AuthApi {
   lock: () => Promise<void>;
   unlock: () => void;
 }
+
+// KingFisher Market suppliers sign in with their own account (never staff of a shop).
+export interface SupplierSession { supplier_id: string; trading_name: string; status: "pending" | "approved" | "declined" | "suspended"; verified: boolean; role: "owner" | "staff"; full_name: string }
 
 const Ctx = createContext<AuthApi | null>(null);
 
@@ -77,6 +82,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     if (staffErr) return set({ status: "error", message: "Can't reach CannaPOS right now." });
     if (!staff?.id) {
+      // A KingFisher Market supplier, or a supplier sign-up that still needs its password and name.
+      const { data: sup, error: supErr } = await supabase.rpc("supplier_session");
+      if (supErr) return set({ status: "error", message: "Can't reach CannaPOS right now." });
+      const ss = sup as (SupplierSession & { claim?: boolean; contact_name?: string }) | null;
+      if (ss?.claim) return set({ status: "supplier-claim", session, tradingName: ss.trading_name, contactName: ss.contact_name ?? "" });
+      if (ss?.supplier_id) return set({ status: "supplier", session, supplier: ss });
       // Only an email Shane granted a licence to may set up a business (KingFisher Console).
       const { data: canSetUp, error: setUpErr } = await supabase.rpc("can_set_up");
       if (setUpErr || typeof canSetUp !== "boolean") return set({ status: "error", message: "Can't reach CannaPOS right now." });
