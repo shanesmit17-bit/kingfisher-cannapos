@@ -357,7 +357,7 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
 .hours li:last-child { border-bottom: 0; }
 .hours .input { width: 130px; min-height: 42px; }
 .hours .check { align-items: center; font-weight: 600; }
-@media (max-width: 560px) { .hours li { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .hours li { grid-template-columns: 1fr; } .hours .row { flex-wrap: nowrap; } .hours .input { width: auto; flex: 1 1 0; min-width: 0; padding-left: 10px; padding-right: 6px; } }
 
 /* Product photos */
 .cat-ico.lg { width: 56px; height: 56px; border-radius: 14px; flex: none; }

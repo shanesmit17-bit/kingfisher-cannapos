@@ -113,7 +113,7 @@ export default function Launcher() {
           </Link>
           <div className="lt lt-h lt-soon" aria-disabled="true">
             <span className="lt-ic light"><Icon name="supplier" size={24} /></span>
-            <span className="lt-t"><h3>Supplier market <span className="phase">PHASE 3</span></h3><p>Order from approved growers. Coming later.</p></span>
+            <span className="lt-t"><h3>Supplier market <span className="phase">COMING SOON</span></h3><p>Order stock straight from approved suppliers.</p></span>
           </div>
           {staff.is_superuser && (
             <Link className="lt lt-h lt-su" to="/console" onClick={() => setWorkspace("hq")}>

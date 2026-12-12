@@ -4,6 +4,7 @@ import { supabase, friendlyError, type Shop, type Staff } from "../lib/supabase"
 import { SHOP_TZ, RANGE_LABEL, reportBounds, fmtTime, type Range } from "../lib/checkout";
 import { money } from "../lib/products";
 import Bars from "../components/Bars";
+import Stat from "../components/Stat";
 import type { Report } from "./ReportsPage";
 
 const DAYS = [["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], ["thu", "Thursday"], ["fri", "Friday"], ["sat", "Saturday"], ["sun", "Sunday"], ["hol", "Public holidays"]] as const;
@@ -125,9 +126,10 @@ export default function ShopPage() {
     await load();
   }
 
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  const [archiveCode, setArchiveCode] = useState("");
   async function archive(on: boolean) {
     if (!shop) return;
-    if (on && !window.confirm(`Archive ${shop.name}? Its tills are switched off. Sales history is kept, and you can restore the shop later.`)) return;
     setError(""); setMsg(""); setBusy(true);
     const { error: err } = await supabase.rpc("set_shop_archived", { p_shop_id: shop.id, p_archived: on });
     setBusy(false);
@@ -180,9 +182,7 @@ export default function ShopPage() {
             <h1 style={{ marginTop: 8 }}>{isNew ? "Add a shop" : shop?.name}</h1>
             {shop?.archived_at && <span className="badge off" style={{ marginTop: 8 }}>Archived</span>}
           </div>
-          {shop && (shop.archived_at
-            ? <button className="btn primary" disabled={busy} onClick={() => void archive(false)}>Restore shop</button>
-            : <button className="btn danger" disabled={busy} onClick={() => void archive(true)}>Archive shop</button>)}
+          {shop?.archived_at && <button className="btn primary" disabled={busy} onClick={() => void archive(false)}>Restore shop</button>}
         </div>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
@@ -311,6 +311,24 @@ export default function ShopPage() {
           )}
         </div>
       )}
+      {shop && !shop.archived_at && (
+        <div className="card danger-zone">
+          <div className="row-between" style={{ flexWrap: "wrap", gap: 12 }}>
+            <div><h3>Archive this shop</h3><p className="muted small">Its tills switch off and it leaves your menus. Sales history is kept, and you can restore it any time.</p></div>
+            {!confirmArchive && <button className="btn danger" onClick={() => { setConfirmArchive(true); setArchiveCode(""); }}>Archive shop…</button>}
+          </div>
+          {confirmArchive && (
+            <div className="dz-confirm">
+              <label htmlFor="dz-code">Type the shop code <b className="mono">{shop.code}</b> to confirm</label>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <input id="dz-code" className="input mono" autoComplete="off" value={archiveCode} onChange={(e) => setArchiveCode(e.target.value.toUpperCase())} style={{ maxWidth: 160 }} />
+                <button className="btn danger solid" disabled={busy || archiveCode.trim() !== shop.code} onClick={() => { setConfirmArchive(false); void archive(true); }}>Archive {shop.name}</button>
+                <button className="btn ghost" onClick={() => setConfirmArchive(false)}>Keep it open</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -343,10 +361,10 @@ function Performance({ shopId, tz }: { shopId: string; tz: string }) {
       {!rep && !error && <div className="empty">Loading…</div>}
       {rep && (
         <>
-          <div className="grid tiles" style={{ marginTop: 16 }}>
-            <div className="tile"><div className="small muted">Takings after refunds</div><div className="figure">{money(net)}</div></div>
-            <div className="tile"><div className="small muted">Sales</div><div className="figure">{rep.sales_count}</div></div>
-            <div className="tile"><div className="small muted">Members served</div><div className="figure">{rep.members_served}</div></div>
+          <div className="stats" style={{ marginTop: 16 }}>
+            <Stat tone="" icon="analytics" label="Takings after refunds" value={money(net)} />
+            <Stat tone="dark" icon="checkout" label="Sales" value={rep.sales_count} />
+            <Stat tone="green" icon="members" label="Members served" value={rep.members_served} />
           </div>
           <div className="grid report-grid" style={{ marginTop: 16 }}>
             <div><h4 className="small muted" style={{ marginBottom: 10 }}>PER BUDTENDER</h4>

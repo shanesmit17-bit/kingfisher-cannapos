@@ -276,7 +276,7 @@ a.lt:hover, button.lt:hover { border-color: rgba(31, 209, 224, .45); transform: 
 .lt-h h3 { font-size: 17px; }
 .lt-h p { font-size: 12.5px; }
 .lt-t { min-width: 0; }
-.lt-soon { opacity: .7; }
+.lt-soon { background: rgba(255, 255, 255, .025); } .lt-soon h3, .lt-soon p, .lt-soon .lt-ic { color: var(--ink-muted); } .lt-soon .lt-ic { background: #a9c6cb; }
 .lt-soon .phase { font: 700 10px var(--font-display); letter-spacing: .16em; color: var(--ember); border: 1px solid rgba(255, 138, 42, .5); border-radius: 999px; padding: 2px 8px; }
 .lt-su { grid-column: 1 / -1; background: linear-gradient(90deg, rgba(255, 138, 42, .16), rgba(255, 255, 255, .02) 55%); border-color: rgba(255, 138, 42, .45); }
 a.lt-su:hover { border-color: rgba(255, 138, 42, .7); }
@@ -289,6 +289,17 @@ a.lt-su:hover { border-color: rgba(255, 138, 42, .7); }
   .launch-logo { width: 160px; }
   .launch-greet { margin-top: 22px; }
   .launch-pick { padding: 8px 20px 24px; }
+}
+/* Phones and tablets: mobile browsers (Brave/Chrome on Android) blank out or repaint tiles that combine
+   big blurred shadows, masks and see-through layers while scrolling. Keep it flat and opaque there. */
+@media (max-width: 1100px), (pointer: coarse) {
+  .launch { overflow: visible; background: #05161a; }
+  .launch::before { display: none; }
+  .lt, .lt-hq, .lt-su { box-shadow: none; transition: none; }
+  .lt { background: #0b2228; } .lt-hq { background: linear-gradient(160deg, #0f3a44, #0a262d 60%); } .lt-su { background: linear-gradient(90deg, #2d2114, #0b2228 55%); }
+  .lt-soon { background: #0a1d22; }
+  .lt-mini div, .lt-br { background: #071a1f; }
+  a.lt:hover, button.lt:hover { transform: none; }
 }
 @media (max-width: 640px) {
   .launch-tiles, .launch-tiles.solo { grid-template-columns: minmax(0, 1fr); }
@@ -963,3 +974,15 @@ button.ttag { border: 0; cursor: pointer; font: 600 12.5px var(--font-sans); }
 .cb-missing svg { color: var(--ember); flex: none; margin-top: 1px; }
 .cb-missing > div { display: grid; gap: 3px; } .cb-missing > div span { color: var(--ink-muted); }
 td.mono.inv-no { text-align: left; font-weight: 600; }
+
+/* Danger zone at the bottom of a page (archive a shop etc.): a deliberate, two-step action. */
+.danger-zone { border-color: rgba(201, 54, 54, .35) !important; background: linear-gradient(180deg, rgba(201, 54, 54, .035), #fff 60%); }
+.danger-zone h3 { color: var(--danger); }
+.dz-confirm { display: grid; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px dashed rgba(201, 54, 54, .35); font-size: 13px; }
+.shell.office .btn.danger.solid { background: var(--danger); border-color: var(--danger); color: #fff; }
+.shell.office .btn.danger.solid:disabled { opacity: .45; }
+@media (max-width: 640px) { .stats > .stat:last-child:nth-child(odd) { grid-column: 1 / -1; } }
+/* Touch devices: lighter shadows on gradient figure blocks so mobile browsers don't blank them while scrolling. */
+@media (pointer: coarse) {
+  .stat, .shell.office .tiles > .tile, .bl-hero { box-shadow: 0 6px 14px -8px rgba(6, 34, 42, .3); }
+}
