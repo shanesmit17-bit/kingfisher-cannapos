@@ -6,6 +6,8 @@ import Icon from "./Icon";
 import { OnlineStatus } from "./Online";
 import OutboxBanner from "./OutboxBanner";
 import QuickSearch from "./QuickSearch";
+import { HelpButton, HelpHost } from "./HelpCenter";
+import TourHost from "./Tour";
 import { useOutbox } from "../lib/offline";
 import { useNet } from "../lib/net";
 import { useMyLicence } from "../lib/licence";
@@ -108,7 +110,7 @@ export default function Shell() {
             <span aria-hidden>☰</span> Menu
           </button>
           <Logo />
-          <span className="pill"><OnlineStatus /></span>
+          <span className="row" style={{ gap: 6 }}><span className="pill"><OnlineStatus /></span><HelpButton /></span>
         </header>
         <div className="mobile-outbox"><OutboxBanner /></div>
         {open && (
@@ -130,6 +132,7 @@ export default function Shell() {
               <span className="tb-gap" />
               <span className="desk-only"><OutboxBanner /></span>
               {till && <ShiftPill shopId={till.shopId} />}
+              <HelpButton dark />
               <span className="tb-who"><span className="avatar">{initials(staff.full_name)}</span><span className="desk-only"><b>{staff.full_name.split(" ").map((w, i) => (i ? `${w[0]}.` : w)).join(" ")}</b><small>{ROLE_NAME[staff.role]}</small></span></span>
               <button className="tb-lock" title={lockLabel} aria-label={lockLabel} onClick={() => {
                 const mine = outbox.filter((o) => o.staffId === staff.id && o.tillId === till?.tillId).length;
@@ -142,6 +145,7 @@ export default function Shell() {
               <span className="crumbs">{place}{current && <> / <b>{current.label}</b></>}</span>
               <button className="qs-btn" onClick={() => setSearch(true)} aria-label="Quick search"><Icon name="search" size={17} /><span className="qs-label">Search products, members, screens</span><kbd>Ctrl K</kbd></button>
               <span className="row desk-only" style={{ gap: 8 }}><OutboxBanner />{till && <span className="pill"><Icon name="checkout" size={15} />{till.tillName}</span>}<span className="pill"><OnlineStatus /></span></span>
+              <HelpButton />
             </div>
           )}
           <LicenceBanner />
@@ -157,6 +161,8 @@ export default function Shell() {
           ) : <Outlet />}
         </main>
       </div>
+      <HelpHost />
+      <TourHost />
       {search && <QuickSearch onClose={() => setSearch(false)} shopId={shopId} items={[...HQ_MENU, ...SHOP_MENU].flatMap((g) => g.items).filter((i) => !i.soon && allowed(i) && (isOwner || !HQ_ONLY.includes(i.to)))} />}
     </div>
   );

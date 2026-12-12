@@ -4,6 +4,8 @@ import { Logo } from "./Brand";
 import Icon, { type IconName } from "./Icon";
 import { initials, useAuth } from "../lib/auth";
 import { SUPPLIER_STATUS } from "../lib/market";
+import { HelpButton, HelpHost } from "./HelpCenter";
+import TourHost from "./Tour";
 
 // The supplier portal (KingFisher Market): same light back office, its own short menu.
 const MENU: { to: string; label: string; icon: IconName }[] = [
@@ -11,6 +13,7 @@ const MENU: { to: string; label: string; icon: IconName }[] = [
   { to: "/supplier/orders", label: "Orders", icon: "truck" },
   { to: "/supplier/listings", label: "My listings", icon: "products" },
   { to: "/supplier/profile", label: "Business profile", icon: "supplier" },
+  { to: "/supplier/help", label: "Help centre", icon: "doc" },
 ];
 
 export default function SupplierShell() {
@@ -52,7 +55,7 @@ export default function SupplierShell() {
         <header className="mobile-bar">
           <button className="btn small ghost menu-btn" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)}><span aria-hidden>☰</span> Menu</button>
           <Logo />
-          <span className={`badge ${cls}`}>{s.status === "approved" ? "Live" : label}</span>
+          <span className="row" style={{ gap: 6 }}><span className={`badge ${cls}`}>{s.status === "approved" ? "Live" : label}</span><HelpButton /></span>
         </header>
         {open && (
           <div className="drawer-wrap" onClick={() => setOpen(false)}>
@@ -66,6 +69,8 @@ export default function SupplierShell() {
           <div className="office-bar">
             <span className="crumbs">Supplier portal{current && <> / <b>{current.label}</b></>}</span>
             <span className={`badge ${cls} desk-only`}>{label}</span>
+            <span className="tb-gap" style={{ flex: 1 }} />
+            <HelpButton />
           </div>
           {s.status === "pending" && (
             <div className="licence-banner" role="status"><span><b>KingFisher is reviewing your application.</b> Add your listings now: shops see them as soon as you're approved.</span></div>
@@ -73,6 +78,8 @@ export default function SupplierShell() {
           <Outlet />
         </main>
       </div>
+      <HelpHost />
+      <TourHost />
     </div>
   );
 }

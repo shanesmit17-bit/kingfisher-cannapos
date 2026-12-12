@@ -68,9 +68,10 @@ export const HQ_MENU: MenuGroup[] = [
     { to: "/console", label: "Licensing portal", icon: "crown", roles: OWNER, superuser: true },
     { to: "/console/billing", label: "Billing & plans", icon: "invoice", roles: OWNER, superuser: true },
     { to: "/console/market", label: "Market suppliers", icon: "store", roles: OWNER, superuser: true },
+    { to: "/console/support", label: "Support inbox", icon: "chat", roles: OWNER, superuser: true },
   ] },
 ];
 
 // Screens that only exist in Owner HQ switch the menu to HQ when opened directly.
-export const HQ_ONLY = ["/hq", "/shops", "/users", "/console", "/console/billing", "/console/market", "/settings", "/billing"];
+export const HQ_ONLY = ["/hq", "/shops", "/users", "/console", "/console/billing", "/console/market", "/console/support", "/settings", "/billing"];
 export const SHOP_ONLY = ["/today", "/checkout", "/products", "/stock", "/members", "/approvals", "/tills", "/cash-up", "/sales", "/suppliers", "/orders", "/tabs"];

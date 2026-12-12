@@ -947,6 +947,43 @@ select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select pg_temp.check(jsonb_array_length(public.market_browse() -> 'listings') = 1, 'market: a paused supplier disappears from the market');
 reset role;
 
+-- ───────────── Support (step 5) ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails_with($$select public.report_problem('{"subject":"Hi","body":"x"}')$$, '%title%'), 'support: needs a title');
+select pg_temp.check(pg_temp.fails_with($$select public.report_problem('{"subject":"Printer","body":"x","screenshot_path":"someone-else/00000000-0000-0000-0000-000000000000.jpg"}')$$, '%Screenshot%'), 'support: only your own screenshot');
+select set_config('t.sup1', (public.report_problem(jsonb_build_object('kind', 'problem', 'subject', 'Till froze on pay', 'body', 'Tapped Pay and nothing happened.',
+  'page_path', '/checkout', 'device', jsonb_build_object('browser', 'Chrome 131', 'screen', '1280x800'),
+  'screenshot_path', '00000000-0000-0000-0000-0000000000b1/11111111-2222-3333-4444-555555555555.jpg')) ->> 'id'), false);
+select pg_temp.check((public.my_support_ticket(current_setting('t.sup1')::uuid) ->> 'ticket_no') like 'SUP-0000%'
+  and (public.my_support_ticket(current_setting('t.sup1')::uuid) ->> 'reporter_role') = 'budtender'
+  and (public.my_support_ticket(current_setting('t.sup1')::uuid) ->> 'shop') is not null, 'support: budtender reports a problem from the till');
+select pg_temp.check(jsonb_array_length(public.my_support_tickets()) = 1, 'support: sees own requests');
+select pg_temp.check(pg_temp.fails('select * from support_tickets') and pg_temp.fails('select public.console_support()'), 'support: no direct reads, no inbox');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(jsonb_array_length(public.my_support_tickets()) = 0 and pg_temp.fails(format($$select public.my_support_ticket(%L)$$, current_setting('t.sup1')))
+  and pg_temp.fails(format($$select public.support_reply(%L, 'me too')$$, current_setting('t.sup1'))), 'support: other users (even the owner) cannot read or answer it');
+select pg_temp.check(pg_temp.fails('select public.console_support()'), 'support: a shop owner has no support inbox');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal1');
+select pg_temp.check(pg_temp.fails_with($$select public.report_problem('{"subject":"Spam spam","body":"x"}')$$, '%CannaPOS users%'), 'support: strangers cannot send requests');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a3', 'aal1');
+select pg_temp.check((public.report_problem('{"kind":"question","subject":"How do I add photos?","body":"Where is the camera button?"}') ->> 'reporter_role') = 'supplier', 'support: market suppliers can ask too');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal1');
+select pg_temp.check(pg_temp.fails('select public.console_support()'), 'support: inbox needs two-step');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal2');
+select pg_temp.check((public.console_support() -> 'totals' ->> 'unread')::int = 2, 'support: KingFisher sees new requests');
+select pg_temp.check((public.console_support_ticket(current_setting('t.sup1')::uuid) ->> 'email') is not null
+  and (public.console_support_ticket(current_setting('t.sup1')::uuid) -> 'device' ->> 'browser') = 'Chrome 131', 'support: admin sees who and on what device');
+select pg_temp.check((public.console_support_action(current_setting('t.sup1')::uuid, 'reply', '{"body":"Thanks, fixed in the next update."}') ->> 'status') = 'answered', 'support: reply marks it answered');
+select pg_temp.check(pg_temp.fails_with(format($$select public.console_support_action(%L, 'status', '{"status":"lost"}')$$, current_setting('t.sup1')), '%Unknown%'), 'support: bad status refused');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check((public.my_support_tickets() -> 0 ->> 'unread')::boolean, 'support: reporter sees an unread reply');
+select pg_temp.check(jsonb_array_length(public.my_support_ticket(current_setting('t.sup1')::uuid) -> 'messages') = 1, 'support: reporter reads the reply');
+select pg_temp.check(not (public.my_support_tickets() -> 0 ->> 'unread')::boolean, 'support: reading it clears the badge');
+select pg_temp.check((public.support_reply(current_setting('t.sup1')::uuid, 'Still happens on till 2') ->> 'status') = 'open', 'support: answering reopens it');
+select pg_temp.check((public.support_reply(current_setting('t.sup1')::uuid, '', true) ->> 'status') = 'closed', 'support: reporter closes it as sorted');
+reset role;
+
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');
