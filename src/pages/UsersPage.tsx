@@ -5,7 +5,7 @@ import { staffAdmin } from "../lib/api";
 import { supabase, friendlyError, type Role, type Shop, type Staff } from "../lib/supabase";
 
 const ROLE_NAME: Record<Role, string> = { owner: "Owner", manager: "Manager", budtender: "Budtender", support: "Support" };
-type Dialog = { kind: "edit" | "password" | "pin"; s: Staff } | { kind: "invite" } | null;
+type Dialog = { kind: "edit" | "password" | "pin"; s: Staff } | { kind: "invite" } | { kind: "reset"; staffId?: string; email?: string } | null;
 type Choice = Role | "super";
 
 // Main admin only (Shane): every account in the business, role changes (incl. super user = owner + licensing portal),
@@ -21,6 +21,7 @@ export default function UsersPage() {
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
 
   const load = useCallback(async () => {
     const [st, sh, mfa] = await Promise.all([
@@ -44,7 +45,7 @@ export default function UsersPage() {
   }
 
   async function toggleMfa(on: boolean) {
-    if (!on && !confirm("Switch OFF the authenticator code for everyone in this business? Only do this while testing.")) return;
+    if (!on && !confirm("Switch OFF the authenticator code for every business on CannaPOS, including new sign-ups? Only do this while testing.")) return;
     await run(on ? "Authenticator code is required again." : "Testing mode on: no authenticator code needed.", async () => {
       const { error: err } = await supabase.rpc("set_mfa_required", { p_on: on });
       if (err) throw err;
@@ -94,8 +95,8 @@ export default function UsersPage() {
             <h3>{mfaOn === false ? "Testing mode is ON" : "Authenticator code required"}</h3>
             <p className="small muted" style={{ marginTop: 4 }}>
               {mfaOn === false
-                ? "Owners and managers sign in with email and password only. Switch this back on before real customers use the system."
-                : "Owners and managers enter a 6-digit code from their authenticator app after their password."}
+                ? "Every business on CannaPOS, including brand-new sign-ups, signs in with email and password only. Switch this back on before real customers use the system."
+                : "Owners and managers of every business enter a 6-digit code from their authenticator app after their password."}
             </p>
           </div>
           {mfaOn !== null && (mfaOn
@@ -160,8 +161,24 @@ export default function UsersPage() {
         </table>
       </div>
 
+      <div className="card danger-zone">
+        <div className="row-between" style={{ flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
+          <div style={{ flex: "1 1 320px" }}>
+            <h3>Reset a test account</h3>
+            <p className="small muted" style={{ marginTop: 4 }}>Wipes a login so the same email can sign up again from scratch. Type the email of anyone in this business, or of someone who signed up a test business (that whole test business is wiped). You can also press <b>Edit</b> on a row, then <b>Reset account</b>. Paying clients can never be wiped.</p>
+          </div>
+          <form className="row" style={{ gap: 8, flex: "1 1 320px", justifyContent: "flex-end" }} onSubmit={(e) => { e.preventDefault(); if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(resetEmail.trim())) setDialog({ kind: "reset", email: resetEmail.trim().toLowerCase() }); }}>
+            <input className="input" style={{ maxWidth: 280, minHeight: 42 }} type="email" placeholder="their@email.com" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} aria-label="Email of the account to reset" />
+            <button className="btn danger" disabled={busy || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(resetEmail.trim())}>Look up</button>
+          </form>
+        </div>
+      </div>
+
+      {dialog?.kind === "reset" && <ResetDialog staffId={dialog.staffId} email={dialog.email} busy={busy} onClose={() => setDialog(null)}
+        onReset={(confirmText, label) => void run(label, async () => { await staffAdmin({ action: "reset_account", staff_id: dialog.staffId ?? null, email: dialog.email ?? null, confirm: confirmText }); setResetEmail(""); })} />}
       {dialog?.kind === "edit" && <EditDialog s={dialog.s} shops={shops} self={dialog.s.id === me.id} busy={busy} onClose={() => setDialog(null)}
-        onSave={(body, choice) => void run(`${dialog.s.full_name} saved.`, () => saveEdit(dialog.s, body, choice))} />}
+        onSave={(body, choice) => void run(`${dialog.s.full_name} saved.`, () => saveEdit(dialog.s, body, choice))}
+        onReset={() => setDialog({ kind: "reset", staffId: dialog.s.id })} />}
       {dialog?.kind === "invite" && <InviteDialog busy={busy} onClose={() => setDialog(null)}
         onSave={(name, email) => void run(`Invite sent to ${email}. Once they choose a password from the email, they can open the licensing portal.`, () => staffAdmin({ action: "invite_super", full_name: name, email }))} />}
       {dialog?.kind === "password" && <SecretDialog title={`New password for ${dialog.s.full_name}`} hint="At least 8 characters. Tell them in person, not by message." type="password" busy={busy} onClose={() => setDialog(null)}
@@ -172,7 +189,7 @@ export default function UsersPage() {
   );
 }
 
-function EditDialog({ s, shops, self, busy, onClose, onSave }: { s: Staff; shops: Shop[]; self: boolean; busy: boolean; onClose: () => void; onSave: (b: Record<string, unknown>, choice: Choice) => void }) {
+function EditDialog({ s, shops, self, busy, onClose, onSave, onReset }: { s: Staff; shops: Shop[]; self: boolean; busy: boolean; onClose: () => void; onSave: (b: Record<string, unknown>, choice: Choice) => void; onReset: () => void }) {
   const [name, setName] = useState(s.full_name);
   const [choice, setChoice] = useState<Choice>(s.is_superuser ? "super" : s.role);
   const role: Role = choice === "super" ? "owner" : choice;
@@ -218,6 +235,12 @@ function EditDialog({ s, shops, self, busy, onClose, onSave }: { s: Staff; shops
         )}
         {!self && <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> <span>Account is active</span></label>}
         <button className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save changes"}</button>
+        {!s.is_main_admin && (
+          <div className="reset-row">
+            <span className="small muted">Testing? Wipe this login so the email can sign up again from scratch.</span>
+            <button type="button" className="btn small danger" disabled={busy} onClick={onReset}>Reset account…</button>
+          </div>
+        )}
       </form>
     </div>
   );
@@ -255,6 +278,65 @@ function InviteDialog({ busy, onClose, onSave }: { busy: boolean; onClose: () =>
         <div className="field"><label htmlFor="iv-n">Full name</label><input id="iv-n" className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={120} /></div>
         <div className="field"><label htmlFor="iv-e">Email</label><input id="iv-e" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
         <button className="btn primary" disabled={!ok || busy}>{busy ? "Sending…" : "Send invite"}</button>
+      </form>
+    </div>
+  );
+}
+
+type ResetPreview = {
+  error?: string; scope?: "person" | "business" | "login"; confirm?: string; name?: string; email?: string | null; business?: string;
+  counts?: { logins: number; shops: number; products: number; members: number; sales: number };
+};
+
+// Main admin only: shows exactly what goes, then asks to type the email (or staff code) before anything is wiped.
+function ResetDialog({ staffId, email, busy, onClose, onReset }: { staffId?: string; email?: string; busy: boolean; onClose: () => void; onReset: (confirmText: string, label: string) => void }) {
+  const [p, setP] = useState<ResetPreview | null>(null);
+  const [typed, setTyped] = useState("");
+  useEffect(() => {
+    let live = true;
+    staffAdmin({ action: "reset_preview", staff_id: staffId ?? null, email: email ?? null })
+      .then((r) => { if (live) setP(r as ResetPreview); }, (e) => { if (live) setP({ error: friendlyError(e) }); });
+    return () => { live = false; };
+  }, [staffId, email]);
+  const ok = !!p?.confirm && typed.trim().toLowerCase() === p.confirm.toLowerCase();
+  const who = p?.name ?? p?.email ?? "this account";
+  const label = p?.scope === "business"
+    ? `The test business ${p.business} was wiped. ${p.email ?? "They"} can sign up again from scratch.`
+    : `${who} was reset. ${p?.email ? `${p.email} can sign up again from scratch.` : ""}`;
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-label="Reset account">
+      <form className="modal-card form" onSubmit={(e) => { e.preventDefault(); if (ok && p?.confirm) onReset(typed.trim(), label.trim()); }}>
+        <div className="row-between"><h3>{p?.scope === "business" ? "Wipe test business" : "Reset account"}</h3><button type="button" className="btn small ghost" onClick={onClose}>Close</button></div>
+        {!p && <p className="small muted">Looking up the account…</p>}
+        {p?.error && <div className="error" role="alert">{p.error}</div>}
+        {p?.scope === "person" && (
+          <ul className="reset-list">
+            <li><b>{p.name}</b>{p.email ? ` (${p.email})` : ""} loses their sign-in, PIN, authenticator and licensing portal access.</li>
+            <li>They leave {p.business}. If they already made sales or other records, those stay, marked "Removed account".</li>
+            {p.email && <li>{p.email} can then sign up again at the sign-up page and see the whole process.</li>}
+          </ul>
+        )}
+        {p?.scope === "business" && p.counts && (
+          <ul className="reset-list">
+            <li><b>{p.email}</b> belongs to the trial business <b>{p.business}</b>.</li>
+            <li>Everything in it is deleted for good: {plural(p.counts.shops, "shop")}, {plural(p.counts.products, "product")}, {plural(p.counts.members, "member")}, {plural(p.counts.sales, "sale")}, its history and its trial licence.</li>
+            <li>All {plural(p.counts.logins, "login")} of that business are removed. The email can sign up again from scratch.</li>
+          </ul>
+        )}
+        {p?.scope === "login" && (
+          <ul className="reset-list">
+            <li><b>{p.email}</b> started signing up but never finished. The login and the waiting trial are removed.</li>
+            <li>The email can sign up again from scratch.</li>
+          </ul>
+        )}
+        {p?.confirm && (
+          <div className="field">
+            <label htmlFor="rs-c">To confirm, type {p.confirm.includes("@") ? "the email" : "the staff code"}</label>
+            <input id="rs-c" className="input" autoFocus autoComplete="off" spellCheck={false} placeholder={p.confirm} value={typed} onChange={(e) => setTyped(e.target.value)} />
+          </div>
+        )}
+        {p?.confirm && <button className="btn danger solid" disabled={!ok || busy}>{busy ? "Resetting…" : p.scope === "business" ? "Wipe test business" : "Reset account"}</button>}
       </form>
     </div>
   );
