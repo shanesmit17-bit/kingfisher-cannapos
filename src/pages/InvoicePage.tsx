@@ -39,14 +39,14 @@ export default function InvoicePage() {
           <div><small>BILL TO</small><b>{inv.bill_to.business}</b><span>{inv.bill_to.email}</span><span>Licence #{inv.bill_to.licence_no}</span>{inv.bill_to.vat_number && <span>VAT {inv.bill_to.vat_number}</span>}</div>
           <div><small>PERIOD</small><b>{day(inv.period_start)}</b><span>to {day(inv.period_end)}</span><span className={`inv-stamp ${cls}`}>{inv.status === "paid" ? `Paid ${day(inv.paid_at)}` : label}</span></div>
         </div>
-        <table>
+        <div className="st-scroll"><table>
           <thead><tr><th>Description</th><th className="r">Shops</th><th className="r">Price per shop</th><th className="r">Amount</th></tr></thead>
           <tbody>{inv.lines.map((l, i) => <tr key={i}><td>{l.description}</td><td className="r">{l.qty}</td><td className="r">{money(l.unit_cents)}</td><td className="r">{money(l.amount_cents)}</td></tr>)}</tbody>
           <tfoot>
             {vat && <tr className="inv-sub"><td colSpan={3} className="r">Includes VAT {s.vat_rate}%</td><td className="r">{money(inv.vat_cents)}</td></tr>}
             <tr><td colSpan={3} className="r">Total</td><td className="r">{money(inv.amount_cents)}</td></tr>
           </tfoot>
-        </table>
+        </table></div>
         {inv.status !== "paid" && (
           <div className="pp-note">
             <b>How to pay:</b> card on the Billing screen in CannaPOS{s.bank.account_no ? <>, or EFT to <b>{s.bank.account_name ?? s.name}</b>, {s.bank.bank}, account {s.bank.account_no}{s.bank.branch_code ? `, branch ${s.bank.branch_code}` : ""}. Use <b>{inv.invoice_no}</b> as the reference.</> : <>. EFT details: <i>to be added</i>.</>}

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import jsQR from "jsqr";
 
 interface Props { onResult: (text: string) => void; onClose: () => void; title?: string; hint?: string; barcodes?: boolean }
 
@@ -19,6 +18,9 @@ export default function Scanner({ onResult, onClose, title = "Scan member card",
     const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
     const BD = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => Detector }).BarcodeDetector;
     const detector = BD ? new BD({ formats: barcodes ? ["qr_code", "ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf"] : ["qr_code"] }) : null;
+    // jsQR is only needed when the browser has no built-in scanner (iPad, Firefox, desktop): load it then.
+    let jsQR: typeof import("jsqr").default | null = null;
+    if (!detector) void import("jsqr").then((m) => { jsQR = m.default; });
     let zxing: { decodeFromCanvas: (c: HTMLCanvasElement) => { getText: () => string } } | null = null;
     if (!detector && barcodes) {
       void import("@zxing/browser").then((m) => { zxing = new m.BrowserMultiFormatReader() as unknown as typeof zxing; });
@@ -37,7 +39,7 @@ export default function Scanner({ onResult, onClose, title = "Scan member card",
             const w = 640, h = Math.round((v.videoHeight / v.videoWidth) * 640) || 480;
             canvas.width = w; canvas.height = h;
             ctx.drawImage(v, 0, 0, w, h);
-            text = jsQR(ctx.getImageData(0, 0, w, h).data, w, h)?.data ?? null;
+            text = jsQR ? jsQR(ctx.getImageData(0, 0, w, h).data, w, h)?.data ?? null : null;
             if (!text && zxing) { try { text = zxing.decodeFromCanvas(canvas).getText(); } catch { /* nothing in this frame */ } }
           }
           if (text) { stopped = true; navigator.vibrate?.(60); onResult(text); return; }

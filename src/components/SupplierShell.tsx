@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Logo } from "./Brand";
 import Icon, { type IconName } from "./Icon";
@@ -75,7 +75,7 @@ export default function SupplierShell() {
           {s.status === "pending" && (
             <div className="licence-banner" role="status"><span><b>KingFisher is reviewing your application.</b> Add your listings now: shops see them as soon as you're approved.</span></div>
           )}
-          <Outlet />
+          <Suspense fallback={<div className="page-loading" aria-busy="true" />}><Outlet /></Suspense>
         </main>
       </div>
       <HelpHost />

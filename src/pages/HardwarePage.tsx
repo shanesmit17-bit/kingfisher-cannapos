@@ -4,7 +4,7 @@ import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import {
-  DEFAULT_HW, mergeHw, rememberHw, pair, pairedInfo, forgetPairing, support, sendBytes, Esc, openDrawer, labelBytes, useScale, showOnDisplay,
+  DEFAULT_HW, mergeHw, rememberHw, pair, pairedInfo, forgetPairing, deviceHint, sendBytes, Esc, openDrawer, labelBytes, useScale, showOnDisplay,
   type HardwareConfig, type LinkKind, type Role,
 } from "../lib/hardware";
 import Icon, { type IconName } from "../components/Icon";
@@ -67,7 +67,7 @@ export default function HardwarePage() {
       <div className={`hw-here ${here ? "yes" : ""}`}>
         <Icon name={here ? "checkout" : "alert"} size={20} />
         <div>{here
-          ? <><b>You're on this till.</b> You can pair devices and run tests here. Chrome or Edge is needed for USB and serial devices{support.serial || support.usb ? "" : ", and this browser doesn't support them"}.</>
+          ? <><b>You're on this till.</b> You can pair devices and run tests here. {deviceHint()}</>
           : <><b>You're not on this till.</b> You can change the settings, but pairing a device and testing it must be done on the till tablet or PC itself.</>}</div>
         <span className="pill blue">{count} of 7 in use</span>
       </div>

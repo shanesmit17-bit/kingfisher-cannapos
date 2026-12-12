@@ -368,7 +368,7 @@ function PrintablePo({ po, shopName, shopAddress, shopVat, legal }: { po: Purcha
         <div><small>TO</small><b>{po.suppliers?.name}</b>{po.suppliers?.contact_name && <span>{po.suppliers.contact_name}</span>}{po.suppliers?.phone && <span>{po.suppliers.phone}</span>}{po.suppliers?.email && <span>{po.suppliers.email}</span>}</div>
         <div><small>NEEDED BY</small><b>{po.expected_date ? fmtDay(po.expected_date) : "As soon as possible"}</b></div>
       </div>
-      <table>
+      <div className="st-scroll"><table>
         <thead><tr><th>#</th><th>Product</th><th className="r">Quantity</th><th className="r">Cost price</th><th className="r">Total</th></tr></thead>
         <tbody>
           {lines.map((l, i) => {
@@ -377,7 +377,7 @@ function PrintablePo({ po, shopName, shopAddress, shopVat, legal }: { po: Purcha
           })}
         </tbody>
         <tfoot><tr><td colSpan={4} className="r">Order total</td><td className="r">{money(poTotal(lines))}</td></tr></tfoot>
-      </table>
+      </table></div>
       {po.note && <p className="pp-note"><b>Note:</b> {po.note}</p>}
       <div className="pp-foot">Please quote <b>{po.po_no}</b> on your delivery note and invoice. · Made with CannaPOS · KingFisher Retail Solutions</div>
     </div>

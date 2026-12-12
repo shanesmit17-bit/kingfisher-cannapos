@@ -16,7 +16,9 @@ import "./styles/office.css";
 import App from "./App";
 import { installFocusTrap } from "./lib/focusTrap";
 import { installErrorLog } from "./lib/support";
+import { installNumberFormatFix } from "./lib/locale";
 
+installNumberFormatFix();
 installFocusTrap();
 installErrorLog();
 

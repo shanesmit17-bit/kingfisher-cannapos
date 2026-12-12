@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { setupReturn } from "../lib/importer";
 import { Logo } from "./Brand";
@@ -158,7 +158,7 @@ export default function Shell() {
               <h2>Till locked</h2>
               <p className="muted">This shop's CannaPOS licence is on hold. Please ask your manager.</p>
             </div>
-          ) : <Outlet />}
+          ) : <Suspense fallback={<div className="page-loading" aria-busy="true" />}><Outlet /></Suspense>}
         </main>
       </div>
       <HelpHost />

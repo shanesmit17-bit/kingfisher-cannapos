@@ -3,7 +3,6 @@ import { Link, useParams } from "react-router-dom";
 import CheckIdDialog from "../components/CheckIdDialog";
 import MemberRewardsCard from "../components/MemberRewards";
 import { getSettings } from "../lib/settings";
-import QRCode from "qrcode";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { fmtDate, formatPhone, fullName, STATUS_CLASS, STATUS_LABEL, uploadMemberFile, viewMemberFiles, type FileKind, type MemberProfile as Profile } from "../lib/members";
@@ -33,7 +32,7 @@ export default function MemberProfile() {
     const prof = data as Profile;
     setP(prof);
     setLimits({ daily: prof.daily_limit_g?.toString() ?? "", monthly: prof.monthly_limit_g?.toString() ?? "" });
-    setQr(prof.qr_token ? await QRCode.toDataURL(`KFM:${prof.qr_token}`, { margin: 1, width: 480, errorCorrectionLevel: "M", color: { dark: "#061418", light: "#ffffff" } }) : null);
+    setQr(prof.qr_token ? await (await import("qrcode")).default.toDataURL(`KFM:${prof.qr_token}`, { margin: 1, width: 480, errorCorrectionLevel: "M", color: { dark: "#061418", light: "#ffffff" } }) : null);
   }, [id]);
 
   useEffect(() => { if (token) void load(); }, [load, token]);

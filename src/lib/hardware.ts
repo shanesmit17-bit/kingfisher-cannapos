@@ -81,6 +81,15 @@ const nav = navigator as unknown as {
 };
 export const support = { serial: !!nav.serial, usb: !!nav.usb };
 
+// What this device can do, in plain words (iPads and iPhones can't reach USB or serial devices from any browser).
+export function deviceHint(): string {
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (ios) return "iPads and iPhones can't connect to USB or serial devices from a browser. Use Print window (AirPrint) for slips, a Bluetooth scanner in keyboard mode, and type the weight.";
+  if (support.serial && support.usb) return "This browser can pair USB printers and serial devices (scales, pole displays, cash drawers).";
+  if (support.usb) return "This browser can pair USB printers. Serial devices (scales, pole displays) need Chrome or Edge on a Windows, Mac or Linux computer.";
+  return "This browser can't pair USB or serial devices. Use Chrome or Edge on Windows, Mac, Linux or Android, or keep Print window and typed weights.";
+}
+
 export type Role = "scale" | "receipt" | "drawer" | "label" | "display";
 const pairKey = (role: Role) => `cannapos.pair.${role}`;
 interface Pairing { link: LinkKind; vendorId?: number; productId?: number; name?: string }
@@ -89,14 +98,14 @@ export const forgetPairing = (role: Role) => localStorage.removeItem(pairKey(rol
 
 export async function pair(role: Role, link: LinkKind): Promise<Pairing> {
   if (link === "serial") {
-    if (!nav.serial) throw new Error("This browser can't use serial devices. Use Chrome or Edge.");
+    if (!nav.serial) throw new Error(deviceHint());
     const p = await nav.serial.requestPort();
     const i = p.getInfo();
     const info: Pairing = { link, vendorId: i.usbVendorId, productId: i.usbProductId, name: i.usbVendorId ? `USB-serial ${hex(i.usbVendorId)}:${hex(i.usbProductId ?? 0)}` : "Serial port" };
     localStorage.setItem(pairKey(role), JSON.stringify(info));
     return info;
   }
-  if (!nav.usb) throw new Error("This browser can't use USB printers. Use Chrome or Edge.");
+  if (!nav.usb) throw new Error(deviceHint());
   const d = await nav.usb.requestDevice({ filters: [{ classCode: 7 }, {}] }).catch(() => nav.usb!.requestDevice({ filters: [] }));
   const info: Pairing = { link, vendorId: d.vendorId, productId: d.productId, name: d.productName || `USB ${hex(d.vendorId)}:${hex(d.productId)}` };
   localStorage.setItem(pairKey(role), JSON.stringify(info));
