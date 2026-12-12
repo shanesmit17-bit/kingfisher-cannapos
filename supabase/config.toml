@@ -29,3 +29,7 @@ verify_jwt = false
 [functions.self-signup]
 # Public sign-up form (no session yet). Only allowed origins, honeypot, and per-connection/per-email limits in the database.
 verify_jwt = false
+
+[functions.billing]
+# Card checkout (checks the caller itself), Paystack webhooks (signature checked) and the renewal run (token checked).
+verify_jwt = false

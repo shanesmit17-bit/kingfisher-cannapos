@@ -43,6 +43,9 @@ import Launcher from "./pages/Launcher";
 import SignUp from "./pages/SignUp";
 import Welcome from "./pages/Welcome";
 import ImportPage from "./pages/ImportPage";
+import BillingPage from "./pages/BillingPage";
+import InvoicePage from "./pages/InvoicePage";
+import ConsoleBillingPage from "./pages/ConsoleBillingPage";
 import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
 
 // A fresh profile for every member, so nothing from the previous member can be shown or acted on.
@@ -130,9 +133,13 @@ function Gate() {
             {lead && <Route path="audit" element={<AuditPage />} />}
             {state.staff.role === "owner" && <Route path="hq" element={<HqDashboard />} />}
             {state.staff.role === "owner" && <Route path="shops" element={<ShopsPage />} />}
+            {state.staff.role === "owner" && <Route path="billing" element={<BillingPage />} />}
+            {state.staff.role === "owner" && <Route path="billing/invoices/:id" element={<InvoicePage />} />}
             {state.staff.role === "owner" && <Route path="shops/:id" element={<ShopPage />} />}
             {state.staff.is_superuser && <Route path="users" element={<UsersPage />} />}
             {state.staff.is_superuser && <Route path="console" element={<ConsolePage />} />}
+            {state.staff.is_superuser && <Route path="console/billing" element={<ConsoleBillingPage />} />}
+            {state.staff.is_superuser && <Route path="console/billing/invoices/:id" element={<InvoicePage />} />}
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import Icon from "../components/Icon";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, toCents } from "../lib/products";
@@ -88,7 +89,7 @@ export default function ConsolePage() {
             and a suspended business can still view and export. Member data never shows here.
           </p>
         </div>
-        <button className="btn primary" onClick={() => setGranting(true)}>+ Grant licence</button>
+        <div className="row" style={{ gap: 8 }}><Link className="btn" to="/console/billing"><Icon name="invoice" size={17} />Billing &amp; plans</Link><button className="btn primary" onClick={() => setGranting(true)}>+ Grant licence</button></div>
       </div>
 
       {toast && <div className="notice row" style={{ justifyContent: "space-between" }} role="status"><span>{toast}</span><button className="btn small" onClick={() => setToast("")}>OK</button></div>}
@@ -140,7 +141,7 @@ export default function ConsolePage() {
   );
 }
 
-function Tile({ label, value, sub, tone, mono, onClick }: { label: string; value: ReactNode; sub: string; tone?: "warn" | "danger"; mono?: boolean; onClick?: () => void }) {
+export function Tile({ label, value, sub, tone, mono, onClick }: { label: string; value: ReactNode; sub: string; tone?: "warn" | "danger"; mono?: boolean; onClick?: () => void }) {
   const body = <><div className="small muted">{label}</div><div className={`figure ${tone ?? ""} ${mono ? "money" : ""}`}>{value}</div><div className="small muted">{sub}</div></>;
   return onClick ? <button className="card tile" onClick={onClick}>{body}</button> : <div className="card tile">{body}</div>;
 }

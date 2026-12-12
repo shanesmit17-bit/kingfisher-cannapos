@@ -769,6 +769,67 @@ select pg_temp.check((public.save_supplier(null, 'Back In Business', null, null,
 reset role;
 select pg_temp.check(pg_temp.fails('delete from licence_events'), 'licence history cannot be deleted');
 
+-- ───────────── Billing (step 3) ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(pg_temp.fails_with($$select public.choose_plan('monthly')$$, '%lifetime%'), 'billing: lifetime licence has nothing to pay');
+select pg_temp.check(pg_temp.fails($$select public.console_billing()$$), 'billing: owners cannot open the KingFisher billing console');
+select pg_temp.check(pg_temp.fails($$select * from billing_invoices$$) and pg_temp.fails($$select * from subscriptions$$), 'billing: tables not readable directly');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal2');
+select public.console_action(current_setting('t.lic2')::uuid, 'change_package', '{"package":"monthly"}');
+select pg_temp.check(jsonb_array_length(public.console_billing() -> 'missing') >= 4, 'billing: console lists the placeholders still to fill in');
+select pg_temp.check(pg_temp.fails_with($$select public.console_billing_save('{"config":{"public_key":"sk_live_abc"}}')$$, '%SECRET%'), 'billing: secret keys refused in settings');
+select pg_temp.check(pg_temp.fails_with($$select public.console_billing_save('{"config":{"vat_number":"123"}}')$$, '%VAT%'), 'billing: VAT number checked');
+select public.console_billing_save('{"config":{"bank_name":"FNB","bank_account_no":"62000000000","vat_registered":true,"vat_number":"4000000001"},"plans":[{"code":"monthly","name":"Monthly","period":"monthly","price_cents":115000,"sort":1}]}');
+select pg_temp.check((public.console_billing() -> 'config' ->> 'bank_name') = 'FNB' and (public.console_billing() -> 'plans' -> 0 ->> 'price_cents')::bigint = 115000, 'billing: Shane fills in details and prices');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(pg_temp.fails($$select public.my_billing()$$), 'billing: managers cannot see billing');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1', 'aal2');
+select pg_temp.check((public.my_billing() -> 'pay' ->> 'online')::boolean = false and (public.my_billing() -> 'pay' -> 'eft' ->> 'bank') = 'FNB', 'billing: card off until provider set, EFT details shown');
+select set_config('t.inv1', (public.choose_plan('monthly', 2) ->> 'invoice_id'), false);
+select pg_temp.check((public.billing_invoice(current_setting('t.inv1')::uuid) ->> 'amount_cents')::bigint = 230000
+  and (public.billing_invoice(current_setting('t.inv1')::uuid) ->> 'vat_cents')::bigint = 30000, 'billing: invoice = price per shop × shops, VAT part shown');
+select set_config('t.inv1no', public.billing_invoice(current_setting('t.inv1')::uuid) ->> 'invoice_no', false);
+select pg_temp.check(pg_temp.fails($$select public.billing_payment('{"event_id":"e1","invoice_no":"x","amount_cents":1}')$$), 'billing: owners cannot fake a payment');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(pg_temp.fails_with(format($$select public.billing_invoice(%L)$$, current_setting('t.inv1')), '%not found%'), 'billing: other businesses cannot see the invoice');
+reset role;
+select set_config('t.end0', (select ends_at::text from licences where id = current_setting('t.lic2')::uuid), false);
+select pg_temp.check(pg_temp.fails_with(format($$select public.billing_payment('{"event_id":"ev-1","invoice_no":"%s","amount_cents":1000}')$$, current_setting('t.inv1no')), '%Paid%'), 'billing: underpayment refused');
+select pg_temp.check((public.billing_payment(jsonb_build_object('event_id', 'ev-2', 'invoice_no', current_setting('t.inv1no'), 'amount_cents', 230000, 'ref', 'PSK123', 'card_brand', 'visa', 'card_last4', '4242', 'authorization', 'AUTH_x')) ->> 'status') = 'paid', 'billing: card payment marks the invoice paid');
+select pg_temp.check((public.billing_payment(jsonb_build_object('event_id', 'ev-2', 'invoice_no', current_setting('t.inv1no'), 'amount_cents', 230000)) ->> 'status') = 'duplicate', 'billing: the same webhook twice counts once');
+select pg_temp.check((select ends_at > current_setting('t.end0')::timestamptz and shops_allowed = 2 and package = 'monthly' from licences where id = current_setting('t.lic2')::uuid), 'billing: payment extends the licence and sets the shops');
+select pg_temp.check(exists (select 1 from licence_events where licence_id = current_setting('t.lic2')::uuid and action = 'payment' and amount_cents = 230000), 'billing: payment lands in the income log');
+select pg_temp.check((select status = 'active' and card_last4 = '4242' from subscriptions where licence_id = current_setting('t.lic2')::uuid), 'billing: subscription active with card on file');
+-- Renewal: the period ends, the invoice is made, the card fails, grace, pause, pay, reopen.
+update licences set ends_at = now() + interval '2 days' where id = current_setting('t.lic2')::uuid;
+select pg_temp.check((private.run_billing() ->> 'invoices')::int = 1, 'billing: renewal invoice 7 days before the end');
+select pg_temp.check((private.run_billing() ->> 'invoices')::int = 0, 'billing: only one renewal invoice');
+select pg_temp.check((select count(*) from public.billing_due_charges()) = 0, 'billing: card not charged early');
+update billing_invoices set period_start = now() where licence_id = current_setting('t.lic2')::uuid and status = 'open';
+select pg_temp.check((select count(*) from public.billing_due_charges()) = 1, 'billing: saved card charged on the renewal day');
+select set_config('t.inv2no', (select invoice_no from billing_invoices where licence_id = current_setting('t.lic2')::uuid and status = 'open'), false);
+select set_config('t.inv2', (select id::text from billing_invoices where invoice_no = current_setting('t.inv2no')), false);
+select public.billing_payment_failed(jsonb_build_object('event_id', 'ev-3', 'invoice_no', current_setting('t.inv2no'), 'reason', 'Insufficient funds'));
+select pg_temp.check((select status = 'past_due' and grace_until > now() from subscriptions where licence_id = current_setting('t.lic2')::uuid), 'billing: failed card starts the grace period');
+update licences set ends_at = now() - interval '10 days' where id = current_setting('t.lic2')::uuid;
+update subscriptions set grace_until = now() - interval '1 day' where licence_id = current_setting('t.lic2')::uuid;
+select pg_temp.check((private.run_billing() ->> 'paused')::int = 1, 'billing: paused after the grace period');
+select pg_temp.check((select suspended_at is not null from licences where id = current_setting('t.lic2')::uuid), 'billing: pause uses the licence suspend');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1', 'aal2');
+select pg_temp.check((public.my_licence() ->> 'open_invoice')::boolean and (public.my_billing() -> 'open_invoice') is not null, 'billing: paused owner still sees the invoice to pay');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1', 'aal2');
+select pg_temp.check(pg_temp.fails_with(format($$select public.console_invoice_action(%L, 'mark_paid', '{}')$$, current_setting('t.inv2')::uuid), '%reference%'), 'billing: EFT needs a reference');
+select pg_temp.check((public.console_invoice_action(current_setting('t.inv2')::uuid, 'mark_paid', '{"ref":"EFT 2026-12-20"}') ->> 'status') = 'paid', 'billing: Shane marks an EFT payment');
+select pg_temp.check((public.console_billing() -> 'totals' ->> 'mrr_cents')::bigint = 230000, 'billing: monthly income total');
+reset role;
+select pg_temp.check((select suspended_at is null and ends_at > now() from licences where id = current_setting('t.lic2')::uuid)
+  and (select status from subscriptions where licence_id = current_setting('t.lic2')::uuid) = 'active', 'billing: payment reopens the business automatically');
+-- A trial that ends without a plan pauses after the grace too; Shane's manual pauses are never lifted by a payment.
+select pg_temp.check((select count(*) from licences where package = 'trial' and organisation_id is null) >= 1 and (private.run_billing() ->> 'paused')::int = 0, 'billing: sign-ups not yet set up are left alone');
+select pg_temp.check((select package from licences where licence_no = 1) = 'lifetime' and (select suspended_at is null from licences where licence_no = 1), 'billing: lifetime licences untouched');
+
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');

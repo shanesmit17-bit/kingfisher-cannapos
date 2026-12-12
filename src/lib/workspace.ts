@@ -61,12 +61,14 @@ export const HQ_MENU: MenuGroup[] = [
   { label: "Business", items: [
     { to: "/settings", label: "Business settings", icon: "key", roles: OWNER },
     { to: "/import", label: "Import data", icon: "arrowup", roles: OWNER },
+    { to: "/billing", label: "Billing & plan", icon: "invoice", roles: OWNER },
   ] },
   { label: "KingFisher", items: [
     { to: "/console", label: "Licensing portal", icon: "crown", roles: OWNER, superuser: true },
+    { to: "/console/billing", label: "Billing & plans", icon: "invoice", roles: OWNER, superuser: true },
   ] },
 ];
 
 // Screens that only exist in Owner HQ switch the menu to HQ when opened directly.
-export const HQ_ONLY = ["/hq", "/shops", "/users", "/console", "/settings"];
+export const HQ_ONLY = ["/hq", "/shops", "/users", "/console", "/console/billing", "/settings", "/billing"];
 export const SHOP_ONLY = ["/today", "/checkout", "/products", "/stock", "/members", "/approvals", "/tills", "/cash-up", "/sales", "/suppliers", "/orders", "/tabs"];
