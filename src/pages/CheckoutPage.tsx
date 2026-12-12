@@ -16,6 +16,7 @@ import { POINTS_EVENT, useMemberPoints, type MemberPoints } from "../lib/rewards
 import PaymentDialog from "../components/PaymentDialog";
 import { PrintableReceipt, printReceipt } from "../components/Receipt";
 import { openDrawer, printReceiptHw, showOnDisplay, useHardware, useScale, useWedgeScanner, type HardwareConfig } from "../lib/hardware";
+import { useBusinessSettings } from "../lib/settings";
 
 interface Extra { id: string; counts_to_limit: boolean; grams_per_unit: number | null; vat_rate: number }
 // The cart survives a page reload, but only for the same staff member on the same till.
@@ -72,6 +73,7 @@ export default function CheckoutPage() {
   const hw = useHardware();
   const lastCash = useRef(false);
   const { tab, reload: reloadTab } = useTab(offline ? null : member?.id ?? null);
+  const settings = useBusinessSettings();
   const { points } = useMemberPoints(offline ? null : member?.id ?? null);
   const [payingTab, setPayingTab] = useState(false);
   const [snap, setSnap] = useState<Snapshot | null>(null);
@@ -252,7 +254,8 @@ export default function CheckoutPage() {
   }, [till?.shopId, products, extra, lines, snap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const totals = cartTotals(lines);
-  const needsMember = lines.some((l) => extra[l.productId]?.counts_to_limit);
+  const membersOnly = settings.members_only;
+  const needsMember = membersOnly || lines.some((l) => extra[l.productId]?.counts_to_limit);
   const allowance = member && allow?.memberId === member.id ? allow.data : null;
   const allowanceReady = !member || !!allowance;
   const dailyLeft = allowance?.daily_left_g ?? null;
@@ -577,7 +580,7 @@ export default function CheckoutPage() {
           <div className="row-between"><span>Subtotal</span><b>{money(totals.total - totals.vat)}</b></div>
           <div className="row-between"><span>{vatLabel.replace("VAT included", "VAT")}</span><b>{money(totals.vat)}</b></div>
           {member && dailyLimit !== null && totals.grams > 0 && <div className={`row-between ${overDaily ? "over" : ""}`}><span>Allowance after sale</span><b>{fmtG(afterSale)} / {fmtG(Number(dailyLimit))} g</b></div>}
-          {needsMember && !member && <div className="notice-text small">Choose the member first: this sale has products that need a member.</div>}
+          {needsMember && !member && <div className="notice-text small">{membersOnly ? "Members only: choose the member first." : "Choose the member first: this sale has products that need a member."}</div>}
           {(overDaily || overMonthly) && <div className="error small">Over the member's {overDaily ? "daily" : "monthly"} limit. Take some off.</div>}
           {goneLines.length > 0 && <div className="error small">Remove items that are no longer for sale.</div>}
           <div className="sale-total"><span>Total</span><b>{money(totals.total)}</b></div>

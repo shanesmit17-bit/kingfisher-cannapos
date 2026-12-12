@@ -13,6 +13,7 @@ import TillsPage from "./pages/TillsPage";
 import ShopsPage from "./pages/ShopsPage";
 import StatementPage from "./pages/StatementPage";
 import RewardsPage from "./pages/RewardsPage";
+import SettingsPage from "./pages/SettingsPage";
 import HqDashboard from "./pages/HqDashboard";
 import ShopPage from "./pages/ShopPage";
 import UsersPage from "./pages/UsersPage";
@@ -104,6 +105,7 @@ function Gate() {
             <Route path="members/:id" element={<KeyedMemberProfile />} />
             <Route path="members/:id/statement" element={<StatementPage />} />
             {lead && <Route path="rewards" element={<RewardsPage />} />}
+            {lead && <Route path="settings" element={<SettingsPage />} />}
             {state.canApproveMembers && <Route path="approvals" element={<ApprovalsPage />} />}
             <Route path="products" element={<ProductsPage />} />
             <Route path="products/new" element={lead ? <ProductPage /> : <Navigate to="/products" replace />} />

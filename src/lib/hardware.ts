@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import { getTill } from "./device";
 import { METHOD_LABEL, fmtTime, type Receipt } from "./checkout";
+import { getSettings } from "./settings";
 
 // ───────────────────────── Hardware layer ─────────────────────────
 // Every shop works differently, so each till has its own hardware settings. Everything is OFF by default,
@@ -164,7 +165,10 @@ const r2 = (c: number) => (c / 100).toFixed(2);
 
 export function receiptBytes(r: Receipt, width: 58 | 80, opts: { kick?: 0 | 1 | null; copy?: boolean } = {}) {
   const e = new Esc(width === 58 ? 32 : 48);
-  e.align("c").bold(true).big(true).line("KingFisher").big(false).bold(false).line("CANNAPOS - RETAIL SOLUTIONS").line();
+  const st = getSettings();
+  e.align("c");
+  if (st.receipt_logo) e.bold(true).big(true).line("KingFisher").big(false).bold(false).line("CANNAPOS - RETAIL SOLUTIONS").line();
+  if (st.receipt_header) for (const t of st.receipt_header.split("\n")) e.line(t);
   e.bold(true).line(r.business).bold(false).line(r.shop.name);
   if (r.shop.legal_name && r.shop.legal_name !== r.shop.name) e.line(r.shop.legal_name);
   if (r.shop.address) e.line(r.shop.address);
@@ -172,16 +176,20 @@ export function receiptBytes(r: Receipt, width: 58 | 80, opts: { kick?: 0 | 1 | 
   if (r.shop.vat_number) e.line(`VAT no. ${r.shop.vat_number}`);
   e.bold(true).line(`${r.status === "voided" ? "VOIDED" : r.shop.vat_number ? "TAX INVOICE" : "SALES SLIP"}${opts.copy ? " - COPY" : ""}`).bold(false);
   e.align("l").pair("Sale", r.sale_no).pair("Date", fmtTime(r.created_at, true, r.shop.timezone)).pair("Till", r.till_name).pair("Served by", r.staff_name);
-  if (r.member) e.pair("Member", r.member.member_no);
+  if (r.member && st.receipt_show_member) e.pair("Member", r.member.member_no);
   e.rule();
   for (const l of r.lines) {
     e.pair(l.name, r2(l.line_cents));
-    e.line(`  ${l.sell_by === "gram" ? `${Number(l.qty)} g` : `${Number(l.qty)} x`} @ ${r2(l.unit_price_cents)}${l.sell_by === "gram" ? "/g" : ""}${l.batch_code ? ` Batch ${l.batch_code}` : ""}`);
+    e.line(`  ${l.sell_by === "gram" ? `${Number(l.qty)} g` : `${Number(l.qty)} x`} @ ${r2(l.unit_price_cents)}${l.sell_by === "gram" ? "/g" : ""}${l.batch_code && st.receipt_show_batch ? ` Batch ${l.batch_code}` : ""}`);
   }
-  e.rule().bold(true).pair("TOTAL", `R ${r2(r.total_cents)}`).bold(false).pair("Incl. VAT", r2(r.vat_cents)).pair("Excl. VAT", r2(r.total_cents - r.vat_cents)).rule();
+  e.rule().bold(true).pair("TOTAL", `R ${r2(r.total_cents)}`).bold(false).bold(false);
+  if (r.vat_cents > 0 || st.vat_registered) e.pair("Incl. VAT", r2(r.vat_cents)).pair("Excl. VAT", r2(r.total_cents - r.vat_cents));
+  e.rule();
   for (const p of r.payments) e.pair(METHOD_LABEL[p.method], r2(p.amount_cents));
   if (r.change_cents > 0) e.pair("Change", r2(r.change_cents));
-  e.line().align("c").line(`Thank you for visiting ${r.shop.name}.`).line("Keep this slip for returns.").qr(r.sale_no).line("CannaPOS - KingFisher Retail Solutions");
+  e.line().align("c");
+  for (const t of (st.receipt_footer || `Thank you for visiting ${r.shop.name}.\nKeep this slip for returns.`).split("\n")) e.line(t);
+  e.qr(r.sale_no).line("CannaPOS - KingFisher Retail Solutions");
   if (opts.kick != null) e.kick(opts.kick);
   return e.cut().bytes();
 }

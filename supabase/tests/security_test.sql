@@ -106,7 +106,7 @@ select pg_temp.check(public.member_file_target(current_setting('t.m1')::uuid, 'i
 select pg_temp.check(pg_temp.fails('select public.log_event($$PIN_ACCEPTED$$, null, null)'), 'app cannot write fake audit events');
 select pg_temp.check(not exists (select 1 from pg_proc where proname = 'reveal_member_id_number'), 'full ID number cannot be revealed (function removed)');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
-select pg_temp.check(pg_temp.fails_with(format($$select public.approve_member(%L)$$, current_setting('t.m1')), '%ID photo, selfie and signature%'), 'approver cannot approve without ID files');
+select pg_temp.check(pg_temp.fails_with(format($$select public.approve_member(%L)$$, current_setting('t.m1')), '%Still needed%ID photo%'), 'approver cannot approve without ID files');
 reset role;
 select pg_temp.check((select count(*) from audit_log where table_name = 'member_identity' and after::text like '%id_number%') = 0, 'ID number never written to audit log');
 
@@ -569,6 +569,43 @@ update members set status = 'pending' where id = current_setting('t.m1')::uuid;
 update members set status = 'active' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((select count(*) from loyalty_points where member_id = current_setting('t.m1')::uuid and kind = 'welcome') = 1, 'rewards: welcome points only once');
 update organisations set loyalty_on = false;
+
+-- ───────────── Business settings (works for any shop) ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(pg_temp.fails_with($$select public.set_business_settings('{"members_only": true}')$$, '%Only the owner%'), 'settings: manager cannot change business settings');
+select pg_temp.check((public.business_settings() ->> 'min_age')::int = 18 and not (public.business_settings() ->> 'can_edit')::boolean, 'settings: defaults are how it always worked');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(pg_temp.fails_with($$select public.set_business_settings('{"rocket": 1}')$$, '%Unknown setting%'), 'settings: unknown settings refused');
+select pg_temp.check(pg_temp.fails_with($$select public.set_business_settings('{"min_age": 16}')$$, '%18 to 25%'), 'settings: minimum age never under 18');
+select pg_temp.check(pg_temp.fails_with($$select public.set_business_settings('{"member_prefix": "k1"}')$$, '%capital letters%'), 'settings: member letters checked');
+select pg_temp.check((public.set_business_settings('{"members_only": true, "member_prefix": "KFC", "min_age": 21, "default_daily_limit_g": 10, "approval": "instant", "require_selfie": false, "vat_registered": false}') ->> 'members_only')::boolean, 'settings: owner saves settings');
+select pg_temp.check((select settings ? 'members_only' and not settings ? 'require_id_photo' from organisations where id = (select organisation_id from staff where user_id = '00000000-0000-0000-0000-0000000000a1')), 'settings: only changes are stored');
+select pg_temp.check((select vat_rate from products where id = current_setting('t.p2')::uuid) = 0, 'settings: not VAT registered sets products to 0%');
+select set_config('t.pv', (public.save_product(null, jsonb_build_object('category_id', current_setting('t.papers'), 'name', 'Hemp wick', 'price_cents', 3000, 'vat_rate', 15), null)).id::text, false);
+select pg_temp.check((select vat_rate from products where id = current_setting('t.pv')::uuid) = 0, 'settings: new products follow the business VAT');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check((public.business_settings() ->> 'idle_lock_minutes')::int = 15, 'settings: till can read settings');
+select pg_temp.check(pg_temp.fails(format($$select public.set_business_settings('{"members_only": false}')$$)), 'settings: budtender cannot change settings');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%members only%'), 'settings: members-only refuses walk-ins');
+select set_config('t.os3', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'offline_at', now() - interval '5 minutes',
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))).id::text, false);
+select pg_temp.check((select offline_flags @> array['no_member'] from sales where id = current_setting('t.os3')::uuid), 'settings: offline walk-in in a members-only shop is kept and flagged');
+select pg_temp.check(pg_temp.fails_with(format($$select public.register_member(%L, 'Young', 'Adult', null, null, 'passport', 'ZX998877', %L, 'Lesotho', 'privacy-v1', false)$$, current_setting('t.shop'), (current_date - interval '19 years')::date), '%21 or older%'), 'settings: business minimum age');
+select set_config('t.mnew', (public.register_member(current_setting('t.shop')::uuid, 'Nomsa', 'Dube', null, null, 'passport', 'ZX998878', (current_date - interval '30 years')::date, 'Lesotho', 'privacy-v1', false)).id::text, false);
+select pg_temp.check((select member_no like 'KFC-M%' and status = 'active' and daily_limit_g = 10 from members where id = current_setting('t.mnew')::uuid), 'settings: own member letters, default limit, instant approval');
+select pg_temp.check(pg_temp.fails('select public.add_starter_categories(array[''Seeds''])'), 'settings: budtender cannot add categories');
+select pg_temp.check((select count(*) from public.category_catalogue()) >= 20, 'settings: category catalogue for every kind of shop');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(public.add_starter_categories(array['Seeds', 'Topicals', 'Flower']) = 2, 'settings: starter categories added once');
+select pg_temp.check((select added from public.category_catalogue() where name = 'Seeds'), 'settings: catalogue shows what is added');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select public.set_business_settings('{"vat_registered": true, "members_only": false, "approval": "review", "member_prefix": null, "min_age": 18, "default_daily_limit_g": null, "require_selfie": true}');
+select pg_temp.check((select vat_rate from products where id = current_setting('t.p2')::uuid) = 15, 'settings: VAT back on restores 15%');
+select pg_temp.check((select settings = '{}'::jsonb from organisations where id = (select organisation_id from staff where user_id = '00000000-0000-0000-0000-0000000000a1')), 'settings: back to defaults stores nothing');
+reset role;
+select pg_temp.check((private.run_member_retention() ->> 'archived') is not null, 'settings: privacy clean-up runs with business periods');
 
 -- ───────────── Offline mode ─────────────
 set role authenticated;

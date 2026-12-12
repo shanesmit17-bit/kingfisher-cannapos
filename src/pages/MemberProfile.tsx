@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import MemberRewardsCard from "../components/MemberRewards";
+import { getSettings } from "../lib/settings";
 import QRCode from "qrcode";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
@@ -56,7 +57,8 @@ export default function MemberProfile() {
 
   if (!p) return error ? <div className="error">{error}</div> : <div className="muted">Loading member…</div>;
   const pending = p.status === "pending";
-  const missing = [!p.has_id_photo && "ID photo", !p.has_selfie && "member photo", !p.has_signature && "signature"].filter(Boolean) as string[];
+  const st = getSettings();
+  const missing = [st.require_id_photo && !p.has_id_photo && "ID photo", st.require_selfie && !p.has_selfie && "member photo", st.require_signature && !p.has_signature && "signature"].filter(Boolean) as string[];
 
   return (
     <>
