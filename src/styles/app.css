@@ -440,3 +440,4 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
   border: 1px solid rgba(255, 194, 71, .45); background: rgba(255, 194, 71, .1); font-size: 14px; }
 .licence-banner.red { border-color: rgba(255, 92, 92, .55); background: rgba(255, 92, 92, .12); }
 .pay-modes button { white-space: nowrap; padding-left: 6px; padding-right: 6px; }
+.slip-note { white-space: pre-line; }

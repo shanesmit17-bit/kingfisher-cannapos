@@ -8,6 +8,7 @@ import {
   type HardwareConfig, type LinkKind, type Role,
 } from "../lib/hardware";
 import Icon, { type IconName } from "../components/Icon";
+import { Choice, Field, Toggle } from "../components/Controls";
 
 // Hardware for one till. Settings are saved on the till; pairing and tests only work on the till device itself.
 export default function HardwarePage() {
@@ -160,22 +161,6 @@ function Section({ icon, title, sub, on, children }: { icon: IconName; title: st
     </section>
   );
 }
-function Toggle({ label, hint, value, onChange }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <label className="hw-toggle">
-      <span><b>{label}</b>{hint && <small>{hint}</small>}</span>
-      <input type="checkbox" role="switch" checked={value} onChange={(e) => onChange(e.target.checked)} /><i aria-hidden />
-    </label>
-  );
-}
-function Choice({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: [string, string, string][] }) {
-  return (
-    <div className="hw-choice" role="radiogroup">
-      {options.map(([v, l, h]) => <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}><b>{l}</b>{h && <small>{h}</small>}</button>)}
-    </div>
-  );
-}
-function Field({ label, children }: { label: string; children: ReactNode }) { return <div className="field"><label>{label}</label>{children}</div>; }
 function Baud({ value, onChange }: { value: number; onChange: (b: number) => void }) {
   return <select className="input" value={value} onChange={(e) => onChange(Number(e.target.value))}>{[2400, 4800, 9600, 19200, 38400, 115200].map((b) => <option key={b} value={b}>{b}</option>)}</select>;
 }

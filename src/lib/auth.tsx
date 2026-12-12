@@ -5,6 +5,7 @@ import { supabase, type Staff } from "./supabase";
 import { isNetworkError } from "./checkout";
 import { isOnline, onNetChange, reachable, reportNetwork } from "./net";
 import { canPinUnlock, refreshSnapshot, syncOutbox } from "./offline";
+import { getSettings, refreshSettings } from "./settings";
 
 export type AuthState =
   | { status: "loading" }
@@ -28,9 +29,9 @@ interface AuthApi {
 
 const Ctx = createContext<AuthApi | null>(null);
 
-// Idle lock: everyone after 15 quiet minutes (Shane, 10 Dec). The last activity time is kept on the device,
-// so closing and reopening the browser doesn't restart the clock.
-const IDLE_MS = { budtender: 15 * 60_000, other: 15 * 60_000 };
+// Idle lock: everyone after the business's quiet minutes (default 15, Business settings). The last activity
+// time is kept on the device, so closing and reopening the browser doesn't restart the clock.
+const idleMs = () => Math.max(2, getSettings().idle_lock_minutes || 15) * 60_000;
 const ACTIVE_KEY = "cannapos.lastActive";
 const markActive = () => { try { localStorage.setItem(ACTIVE_KEY, String(Date.now())); } catch { /* private mode */ } };
 const lastActiveAt = () => Number(localStorage.getItem(ACTIVE_KEY) ?? Date.now());
@@ -57,7 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!session) return set({ status: "signed-out" });
     // The idle lock also counts time the browser was closed.
     if (fresh) markActive();
-    const expired = !fresh && Date.now() - lastActiveAt() >= IDLE_MS.other;
+    const expired = !fresh && Date.now() - lastActiveAt() >= idleMs();
     const { data: staff, error: staffErr } = await supabase.rpc("current_staff").single<Staff>();
     if (staffErr && isNetworkError(staffErr)) {
       // No internet: carry on as the person who was signed in, if we know them. Locked with their PIN if they were idle.
@@ -141,11 +142,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const role = state.status === "ready" ? state.staff.role : null;
   useEffect(() => {
     if (!ready) return;
-    const limit = role === "budtender" ? IDLE_MS.budtender : IDLE_MS.other;
+    void refreshSettings();
     markActive();
     let last = 0;
     const mark = () => { const now = Date.now(); if (now - last > 5_000) { last = now; markActive(); } };
-    const check = () => { if (!locked && Date.now() - lastActiveAt() >= limit) void lock(); };
+    const check = () => { if (!locked && Date.now() - lastActiveAt() >= idleMs()) void lock(); };
     const events = ["pointerdown", "pointermove", "keydown", "touchstart", "scroll", "wheel", "input"] as const;
     events.forEach((e) => window.addEventListener(e, mark, { passive: true }));
     const onVisible = () => { if (document.visibilityState === "visible") check(); };
