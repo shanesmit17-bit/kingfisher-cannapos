@@ -192,7 +192,7 @@ function Gate() {
             {state.staff.role === "owner" && <Route path="billing" element={<BillingPage />} />}
             {state.staff.role === "owner" && <Route path="billing/invoices/:id" element={<InvoicePage />} />}
             {state.staff.role === "owner" && <Route path="shops/:id" element={<ShopPage />} />}
-            {state.staff.is_superuser && <Route path="users" element={<UsersPage />} />}
+            {state.staff.is_main_admin && <Route path="users" element={<UsersPage />} />}
             {state.staff.is_superuser && <Route path="console" element={<ConsolePage />} />}
             {state.staff.is_superuser && <Route path="console/support" element={<ConsoleSupportPage />} />}
             {state.staff.is_superuser && <Route path="console/market" element={<ConsoleMarketPage />} />}

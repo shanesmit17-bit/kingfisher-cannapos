@@ -8,7 +8,7 @@ const WS_KEY = "cannapos.workspace";
 export const getWorkspace = (): Workspace => (localStorage.getItem(WS_KEY) === "hq" ? "hq" : "shop");
 export const setWorkspace = (ws: Workspace) => localStorage.setItem(WS_KEY, ws);
 
-export interface MenuItem { to: string; label: string; icon: IconName; roles: Role[]; approvers?: boolean; superuser?: boolean; soon?: boolean; count?: "approvals" }
+export interface MenuItem { to: string; label: string; icon: IconName; roles: Role[]; approvers?: boolean; superuser?: boolean; mainAdmin?: boolean; soon?: boolean; count?: "approvals" }
 export interface MenuGroup { label: string | null; items: MenuItem[] }
 const ALL: Role[] = ["owner", "manager", "budtender"];
 const LEAD: Role[] = ["owner", "manager"];
@@ -52,7 +52,7 @@ export const HQ_MENU: MenuGroup[] = [
   ] },
   { label: "People", items: [
     { to: "/staff", label: "People & logins", icon: "staff", roles: OWNER },
-    { to: "/users", label: "Users & access", icon: "key", roles: OWNER, superuser: true },
+    { to: "/users", label: "Users & access", icon: "key", roles: OWNER, mainAdmin: true },
     { to: "/audit", label: "Audit log", icon: "shield", roles: OWNER },
   ] },
   { label: "Growth", items: [

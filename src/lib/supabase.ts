@@ -26,6 +26,7 @@ export interface Staff {
   email: string | null;
   phone?: string | null;
   is_superuser?: boolean;
+  is_main_admin?: boolean;
   active: boolean;
   created_at: string;
 }
