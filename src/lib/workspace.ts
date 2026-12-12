@@ -35,6 +35,7 @@ export const SHOP_MENU: MenuGroup[] = [
   { label: "Money", items: [
     { to: "/cash-up", label: "Cash-ups", icon: "cash", roles: ALL },
     { to: "/sales", label: "Sales", icon: "receipt", roles: ALL },
+    { to: "/tabs", label: "Member tabs", icon: "invoice", roles: LEAD },
     { to: "/reports", label: "Reports", icon: "analytics", roles: LEAD },
     { to: "/audit", label: "Audit log", icon: "shield", roles: LEAD },
   ] },
@@ -62,4 +63,4 @@ export const HQ_MENU: MenuGroup[] = [
 
 // Screens that only exist in Owner HQ switch the menu to HQ when opened directly.
 export const HQ_ONLY = ["/hq", "/shops", "/users", "/console"];
-export const SHOP_ONLY = ["/today", "/checkout", "/products", "/stock", "/members", "/approvals", "/tills", "/cash-up", "/sales", "/suppliers", "/orders"];
+export const SHOP_ONLY = ["/today", "/checkout", "/products", "/stock", "/members", "/approvals", "/tills", "/cash-up", "/sales", "/suppliers", "/orders", "/tabs"];

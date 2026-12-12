@@ -6,6 +6,7 @@ import { money, per, qty, toCents, useShopChoice, type SellBy, type Supplier } f
 import { PO_STATUS, fmtDay, lineTotal, poTotal, shareText, waNumber, type PoLine, type PurchaseOrder } from "../lib/orders";
 import { PickProduct } from "../components/StockDialogs";
 import Icon from "../components/Icon";
+import { printDoc } from "../lib/print";
 
 // Phase E: one purchase order. Draft = editor with low-stock suggestions; sent = share + receive line by line.
 interface EditLine { product_id: string; name: string; sell_by: SellBy; qty: string; cost: string }
@@ -121,7 +122,7 @@ export default function OrderPage() {
             <button className="btn" disabled={busy} onClick={() => void save(false)}>Save draft</button>
             <button className="btn primary" disabled={busy} onClick={() => void save(true)}><Icon name="truck" size={18} /> Save &amp; send</button>
           </>}
-          {po && po.status !== "draft" && po.status !== "cancelled" && <button className="btn" onClick={() => window.print()}><Icon name="invoice" size={18} /> Print / PDF</button>}
+          {po && po.status !== "draft" && po.status !== "cancelled" && <button className="btn" onClick={() => printDoc()}><Icon name="invoice" size={18} /> Print / PDF</button>}
           {po && (po.status === "draft" || po.status === "sent") && <button className="btn ghost" disabled={busy} onClick={() => void act("cancel")}>Cancel order</button>}
           {po?.status === "part_received" && <button className="btn" disabled={busy} onClick={() => void act("close")}>Close as short</button>}
         </div>
@@ -220,7 +221,7 @@ export default function OrderPage() {
                   <h4>Send it to the supplier</h4>
                   <a className="btn wa" href={wa} target="_blank" rel="noreferrer"><Icon name="arrowup" size={18} /> WhatsApp</a>
                   <a className={`btn ${po.suppliers?.email ? "" : "disabled"}`} href={po.suppliers?.email ? mail : undefined} aria-disabled={!po.suppliers?.email}><Icon name="invoice" size={18} /> Email{po.suppliers?.email ? "" : " (no address)"}</a>
-                  <button className="btn" onClick={() => window.print()}><Icon name="receipt" size={18} /> Print or save as PDF</button>
+                  <button className="btn" onClick={() => printDoc()}><Icon name="receipt" size={18} /> Print or save as PDF</button>
                   <small className="muted">When the delivery arrives, tap <b>Receive</b> on each line. Batch, cost and expiry go straight into stock.</small>
                 </div>
               )}
@@ -279,7 +280,7 @@ function ReceiveLine({ po, line, onClose, onDone }: { po: PurchaseOrder; line: P
   );
 }
 
-// Branded A4 order. Hidden on screen; window.print() shows only this.
+// Branded A4 order. Hidden on screen; printDoc() shows only this.
 function PrintablePo({ po, shopName, shopAddress, shopVat, legal }: { po: PurchaseOrder; shopName: string; shopAddress: string | null; shopVat: string | null; legal: string | null }) {
   const lines = po.purchase_order_lines ?? [];
   return (

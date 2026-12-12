@@ -7,7 +7,7 @@ import { money, toCents } from "../lib/products";
 import { fmtTime } from "../lib/checkout";
 import { useOutbox } from "../lib/offline";
 
-interface Summary { till_id: string; till_name: string; since: string; sales_count: number; sales_cents: number; vat_cents: number; cash_cents: number; card_cents: number; account_cents: number; cash_refunds_cents: number; refunds_cents: number; voids_count: number; last_sale_at: string | null }
+interface Summary { till_id: string; till_name: string; since: string; sales_count: number; sales_cents: number; vat_cents: number; cash_cents: number; card_cents: number; account_cents: number; cash_refunds_cents: number; refunds_cents: number; voids_count: number; last_sale_at: string | null; tab_cash_cents?: number; tab_card_cents?: number }
 interface CashUp { id: string; till_id: string; staff_id: string; period_start: string; period_end: string; float_cents: number; expected_cash_cents: number; counted_cash_cents: number; variance_cents: number; card_cents: number; sales_count: number; sales_cents: number; notes: string | null }
 interface Till { id: string; name: string; shop_id: string }
 
@@ -102,7 +102,7 @@ export default function CashUpPage() {
         <>
           <div className="grid tiles">
             <div className="card tile"><div className="small muted">Sales since {fmtTime(sum.since, true)}</div><div className="figure">{money(Number(sum.sales_cents))}</div><div className="small muted">{sum.sales_count} sales · {sum.voids_count} voided</div></div>
-            <div className="card tile"><div className="small muted">Cash taken</div><div className="figure">{money(Number(sum.cash_cents))}</div><div className="small muted">less {money(Number(sum.cash_refunds_cents))} cash refunds</div></div>
+            <div className="card tile"><div className="small muted">Cash taken</div><div className="figure">{money(Number(sum.cash_cents))}</div><div className="small muted">less {money(Number(sum.cash_refunds_cents))} cash refunds{Number(sum.tab_cash_cents ?? 0) > 0 ? ` · incl. ${money(Number(sum.tab_cash_cents))} tab payments` : ""}</div></div>
             <div className="card tile"><div className="small muted">Card</div><div className="figure">{money(Number(sum.card_cents))}</div><div className="small muted">Check against the card machine's batch total</div></div>
             <div className="card tile"><div className="small muted">On account</div><div className="figure">{money(Number(sum.account_cents))}</div></div>
           </div>
