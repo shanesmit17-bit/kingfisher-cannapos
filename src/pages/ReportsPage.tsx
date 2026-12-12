@@ -184,8 +184,8 @@ export default function ReportsPage() {
 
 const VS: Record<Range, string> = { today: "vs yesterday", yesterday: "vs the day before", week: "vs the 7 days before", month: "vs the same days before" };
 const PREV: Record<Range, string> = { today: "Yesterday", yesterday: "Day before", week: "7 days before", month: "Period before" };
-const PAY_LABEL: Record<string, string> = { cash: "Cash", card: "Card", account: "On account" };
-const PAY_COLOUR: Record<string, string> = { cash: "var(--plume)", card: "var(--turquoise)", account: "var(--ember)" };
+const PAY_LABEL: Record<string, string> = { cash: "Cash", card: "Card", account: "On account", points: "Reward points" };
+const PAY_COLOUR: Record<string, string> = { cash: "var(--plume)", card: "var(--turquoise)", account: "var(--ember)", points: "var(--green)" };
 
 function currentHour(tz: string) {
   return Number(new Date().toLocaleString("en-ZA", { hour: "2-digit", hour12: false, timeZone: tz }).slice(0, 2));

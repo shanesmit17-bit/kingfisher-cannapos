@@ -13,11 +13,13 @@ interface Props {
   initial?: "cash" | "card";
   /** Name of the card machine on the buttons (Tills > Hardware). */
   cardLabel?: string;
+  /** The member's reward points (online, rewards on). Points pay like money. */
+  points?: { balance: number; value_cents: number; point_cents: number; can_redeem: boolean; min_points: number } | null;
 }
 
 type Mode = PayMethod | "split";
 
-export default function PaymentDialog({ total, hasMember, busy, error, onPay, onClose, initial = "cash", cardLabel = "Yoco" }: Props) {
+export default function PaymentDialog({ total, hasMember, busy, error, onPay, onClose, initial = "cash", cardLabel = "Yoco", points = null }: Props) {
   const [mode, setMode] = useState<Mode>(initial);
   const [given, setGiven] = useState("");
   const [split, setSplit] = useState<{ method: PayMethod; amount: string }[]>([{ method: "card", amount: "" }, { method: "cash", amount: "" }]);
@@ -31,16 +33,31 @@ export default function PaymentDialog({ total, hasMember, busy, error, onPay, on
   const splitPaid = splitBad ? NaN : splitRows.reduce((a, r) => a + r.cents, 0);
   const splitLeft = total - splitPaid;
 
+  const canPoints = !!points && points.can_redeem && hasMember;
+  const pointsFull = canPoints && points!.value_cents >= total;
+  const pointsFor = (cents: number) => Math.ceil(cents / (points?.point_cents || 1));
+
   const payments = useMemo<Payment[] | null>(() => {
     if (mode === "cash") return Number.isFinite(givenCents) && givenCents >= total ? [{ method: "cash", amount_cents: total, tendered_cents: givenCents }] : null;
     if (mode === "card") return [{ method: "card", amount_cents: total }];
     if (mode === "account") return hasMember ? [{ method: "account", amount_cents: total }] : null;
+    if (mode === "points") return pointsFull ? [{ method: "points", amount_cents: total }] : null;
     if (splitBad || splitLeft !== 0) return null;
     const rows = splitRows.filter((r) => !r.blank).map((r) => ({ method: r.method, amount_cents: r.cents }));
     if (rows.length === 0) return null;
     if (rows.some((p) => p.method === "account") && !hasMember) return null;
+    const ptsCents = rows.filter((p) => p.method === "points").reduce((a, p) => a + p.amount_cents, 0);
+    if (ptsCents > 0 && (!canPoints || pointsFor(ptsCents) > points!.balance)) return null;
     return rows;
-  }, [mode, givenCents, total, hasMember, splitRows, splitBad, splitLeft]);
+  }, [mode, givenCents, total, hasMember, splitRows, splitBad, splitLeft, canPoints, pointsFull, points]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Points cover part of the bill: put what they are worth on a points row and the rest on cash.
+  const usePointsInSplit = () => {
+    if (!points) return;
+    const p = Math.min(points.value_cents, total);
+    setSplit([{ method: "points", amount: (p / 100).toFixed(2) }, { method: "cash", amount: ((total - p) / 100).toFixed(2) }]);
+    setMode("split");
+  };
 
   const fillRest = (i: number) => setSplit((cur) => {
     const others = cur.reduce((a, x, k) => a + (k === i || !x.amount || !Number.isFinite(toCents(x.amount)) ? 0 : toCents(x.amount)), 0);
@@ -57,8 +74,8 @@ export default function PaymentDialog({ total, hasMember, busy, error, onPay, on
         <div className="pay-total"><span className="small muted">Amount due</span><span className="mono">{money(total)}</span></div>
 
         <div className="segmented pay-modes" role="radiogroup" aria-label="Payment method">
-          {(["cash", "card", "account", "split"] as Mode[]).map((m) => (
-            <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)} disabled={m === "account" && !hasMember}>
+          {(["cash", "card", "account", ...(canPoints ? ["points"] : []), "split"] as Mode[]).map((m) => (
+            <button key={m} role="radio" aria-checked={mode === m} onClick={() => (m === "points" && !pointsFull ? usePointsInSplit() : setMode(m))} disabled={m === "account" && !hasMember}>
               {m === "split" ? "Split" : METHOD_LABEL[m]}
             </button>
           ))}
@@ -80,12 +97,20 @@ export default function PaymentDialog({ total, hasMember, busy, error, onPay, on
         )}
         {mode === "card" && <p className="notice-text">Key <b className="mono">{money(total)}</b> into the card machine. When it says <b>Approved</b>, confirm below.</p>}
         {mode === "account" && <p className="notice-text">Puts <b className="mono">{money(total)}</b> on the member's account, to be settled later.</p>}
+        {points && hasMember && (
+          <div className={`pay-points ${canPoints ? "" : "off"}`}>
+            <span className="pp-star" aria-hidden>★</span>
+            <div><b>{points.balance.toLocaleString("en-ZA")} points</b><small>{canPoints ? `worth ${money(points.value_cents)}` : `can be used from ${points.min_points.toLocaleString("en-ZA")} points`}</small></div>
+            {canPoints && mode !== "points" && !(mode === "split" && split.some((x) => x.method === "points")) && <button className="btn small" onClick={() => (pointsFull ? setMode("points") : usePointsInSplit())}>{pointsFull ? "Pay with points" : "Use points"}</button>}
+          </div>
+        )}
+        {mode === "points" && <p className="notice-text">Pays <b className="mono">{money(total)}</b> with <b>{pointsFor(total).toLocaleString("en-ZA")} points</b>. {(points!.balance - pointsFor(total)).toLocaleString("en-ZA")} points left after this.</p>}
         {mode === "split" && (
           <div className="grid" style={{ gap: 10 }}>
             {split.map((s, i) => (
               <div key={i} className="row split-row">
                 <select className="input" value={s.method} onChange={(e) => setSplit((cur) => cur.map((x, j) => (j === i ? { ...x, method: e.target.value as PayMethod } : x)))} aria-label="Method">
-                  <option value="cash">Cash</option><option value="card">Card</option>{hasMember && <option value="account">On account</option>}
+                  <option value="cash">Cash</option><option value="card">Card</option>{hasMember && <option value="account">On account</option>}{canPoints && <option value="points">Points</option>}
                 </select>
                 <input className="input mono" inputMode="decimal" placeholder="0.00" value={s.amount} onChange={(e) => setSplit((cur) => cur.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} aria-label="Amount (R)" />
                 <button className="btn small" onClick={() => fillRest(i)}>Rest</button>

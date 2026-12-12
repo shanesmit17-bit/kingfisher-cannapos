@@ -1,7 +1,7 @@
 import type { SellBy } from "./products";
 
-export type PayMethod = "cash" | "card" | "account";
-export const METHOD_LABEL: Record<PayMethod, string> = { cash: "Cash", card: "Card", account: "On account" };
+export type PayMethod = "cash" | "card" | "account" | "points";
+export const METHOD_LABEL: Record<PayMethod, string> = { cash: "Cash", card: "Card", account: "On account", points: "Points" };
 
 export interface CartLine {
   productId: string;

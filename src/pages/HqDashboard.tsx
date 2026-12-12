@@ -30,15 +30,20 @@ export default function HqDashboard() {
   const [d, setD] = useState<Hq | null>(null);
   const [error, setError] = useState("");
   const [updated, setUpdated] = useState<Date | null>(null);
+  const [ins, setIns] = useState<Insights | null>(null);
 
   useEffect(() => {
     if (!token) return;
     let live = true;
-    const pull = () => void supabase.rpc("hq_dashboard", { p_period: period }).then(({ data, error: err }) => {
-      if (!live) return;
-      if (err) return setError(friendlyError(err));
-      setError(""); setD(data as Hq); setUpdated(new Date());
-    });
+    const pull = () => {
+      void supabase.rpc("hq_dashboard", { p_period: period }).then(({ data, error: err }) => {
+        if (!live) return;
+        if (err) return setError(friendlyError(err));
+        setError(""); setD(data as Hq); setUpdated(new Date());
+      });
+      // Insights are extras: the dashboard still works if they fail.
+      void supabase.rpc("hq_insights", { p_period: period }).then(({ data }) => { if (live && data) setIns(data as Insights); });
+    };
     pull();
     const timer = window.setInterval(pull, 60_000);
     return () => { live = false; window.clearInterval(timer); };
@@ -120,6 +125,108 @@ export default function HqDashboard() {
             ))}
           </ul>
         </aside>
+      </div>
+
+      {ins && <HqInsights ins={ins} />}
+    </>
+  );
+}
+
+// ───────── Insights (Phase 2): what sells, who sells, when, how loyal, what is owed ─────────
+interface Insights {
+  top_products: { id: string; name: string; sell_by: "gram" | "unit"; qty: number; cents: number }[];
+  categories: { name: string; cents: number }[];
+  budtenders: { id: string; name: string; role: string; shop: string | null; sales: number; cents: number; avg_cents: number }[];
+  heat: { d: number; h: number; n: number }[];
+  members: { buyers: number; returning: number; visits_per_member: number | null; spend_per_member_cents: number; walk_in_sales: number };
+  owed: { tabs_cents: number; tabs_count: number; points_on: boolean; points: number; points_cents: number; points_paid_cents: number };
+}
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const CAT_COL = ["#0a8fb8", "#1fd1e0", "#ff8a2a", "#1f9a49", "#7a5af5", "#c9a227", "#9db8bf"];
+
+function HqInsights({ ins }: { ins: Insights }) {
+  const maxP = Math.max(...ins.top_products.map((p) => p.cents), 1);
+  const catTotal = ins.categories.reduce((a, c) => a + c.cents, 0);
+  const cats = ins.categories.length > 6 ? [...ins.categories.slice(0, 5), { name: "Other", cents: ins.categories.slice(5).reduce((a, c) => a + c.cents, 0) }] : ins.categories;
+  const hours = ins.heat.length ? Array.from({ length: Math.max(...ins.heat.map((x) => x.h)) - Math.min(...ins.heat.map((x) => x.h)) + 1 }, (_, i) => Math.min(...ins.heat.map((x) => x.h)) + i) : [];
+  const span = hours.length < 8 && hours.length ? Array.from({ length: 8 }, (_, i) => Math.max(0, Math.min(hours[0], 16)) + i) : hours;
+  const maxH = Math.max(...ins.heat.map((x) => x.n), 1);
+  const cell = (d: number, h: number) => ins.heat.find((x) => x.d === d && x.h === h)?.n ?? 0;
+  const busiest = ins.heat.reduce<{ d: number; h: number; n: number } | null>((a, x) => (!a || x.n > a.n ? x : a), null);
+  const m = ins.members;
+  const retPct = m.buyers ? Math.round((m.returning / m.buyers) * 100) : 0;
+  return (
+    <>
+      <div className="ins-title"><h2>Insights</h2><span className="muted small">Same period, all your branches</span></div>
+      <div className="ins-grid">
+        <div className="inv-card ins">
+          <div className="inv-top"><h3>Best sellers</h3></div>
+          {ins.top_products.length === 0 && <div className="empty-note">No sales in this period yet.</div>}
+          {ins.top_products.map((p, i) => (
+            <Link key={p.id} to={`/products/${p.id}`} className="ins-bar">
+              <span className="nm"><b>{i + 1}. {p.name}</b><small>{p.sell_by === "gram" ? `${Number(p.qty).toLocaleString("en-ZA", { maximumFractionDigits: 1 })} g` : `${Number(p.qty).toLocaleString("en-ZA")} sold`}</small></span>
+              <span className="v">{money(p.cents)}</span>
+              <i style={{ width: `${(p.cents / maxP) * 100}%` }} />
+            </Link>
+          ))}
+        </div>
+
+        <div className="inv-card ins">
+          <div className="inv-top"><h3>Top budtenders</h3></div>
+          {ins.budtenders.length === 0 && <div className="empty-note">No sales in this period yet.</div>}
+          {ins.budtenders.map((b, i) => (
+            <div key={b.id} className="ins-bt">
+              <span className={`av-br c${i % 4}`}>{initials(b.name)}</span>
+              <span className="nm"><b>{b.name}</b><small>{b.shop ?? "All branches"} · {b.sales} sale{b.sales === 1 ? "" : "s"}</small></span>
+              <span className="v"><b>{money(b.cents)}</b><small>avg {money(b.avg_cents)}</small></span>
+            </div>
+          ))}
+        </div>
+
+        <div className="inv-card ins">
+          <div className="inv-top"><h3>Busiest times</h3>{busiest && <span className="small muted">Peak {DAYS[busiest.d - 1]} {String(busiest.h).padStart(2, "0")}:00</span>}</div>
+          {span.length === 0 ? <div className="empty-note">No sales in this period yet.</div> : (
+            <div className="heat" style={{ gridTemplateColumns: `34px repeat(${span.length}, minmax(0, 1fr))` }} role="img" aria-label="Sales by weekday and hour">
+              {DAYS.map((dn, di) => (
+                <div key={dn} className="heat-row">
+                  <span className="hd">{dn}</span>
+                  {span.map((h) => { const n = cell(di + 1, h); return <span key={h} className="hc" title={`${dn} ${h}:00 · ${n} sale${n === 1 ? "" : "s"}`} style={{ opacity: n ? 0.18 + (n / maxH) * 0.82 : 1, background: n ? "#0a8fb8" : undefined }} />; })}
+                </div>
+              ))}
+              <div className="heat-row foot"><span />{span.map((h, i) => <span key={h} className="hh">{i % 2 === 0 ? String(h).padStart(2, "0") : ""}</span>)}</div>
+            </div>
+          )}
+        </div>
+
+        <div className="inv-card ins">
+          <div className="inv-top"><h3>What sells</h3></div>
+          {catTotal === 0 ? <div className="empty-note">No sales in this period yet.</div> : (<>
+            <div className="mix-bar">{cats.map((c, i) => <span key={c.name} style={{ flex: c.cents, background: CAT_COL[i % CAT_COL.length] }} title={c.name} />)}</div>
+            <ul className="mix-legend">
+              {cats.map((c, i) => <li key={c.name}><i style={{ background: CAT_COL[i % CAT_COL.length] }} /><span>{c.name}</span><b>{Math.round((c.cents / catTotal) * 100)}%</b></li>)}
+            </ul>
+          </>)}
+        </div>
+
+        <div className="inv-card ins">
+          <div className="inv-top"><h3>Member loyalty</h3></div>
+          <div className="ins-ring">
+            <svg viewBox="0 0 42 42" aria-hidden><circle cx="21" cy="21" r="16" fill="none" stroke="#e3eef0" strokeWidth="6" /><circle cx="21" cy="21" r="16" fill="none" stroke="#1f9a49" strokeWidth="6" strokeDasharray={`${retPct} ${100 - retPct}`} strokeDashoffset="25" pathLength={100} strokeLinecap="round" /></svg>
+            <div><b>{retPct}%</b><small>of {m.buyers} member{m.buyers === 1 ? "" : "s"} came back</small></div>
+          </div>
+          <dl className="ins-dl">
+            <dt>Visits per member</dt><dd>{m.visits_per_member ?? "–"}</dd>
+            <dt>Spend per member</dt><dd>{money(m.spend_per_member_cents)}</dd>
+            <dt>Sales without a member</dt><dd>{m.walk_in_sales}</dd>
+          </dl>
+        </div>
+
+        <div className="inv-card ins">
+          <div className="inv-top"><h3>Money owed</h3></div>
+          <Link to="/tabs" className="ins-owed"><span>Member tabs</span><b className={ins.owed.tabs_cents > 0 ? "warn" : ""}>{money(ins.owed.tabs_cents)}</b><small>{ins.owed.tabs_count} open tab{ins.owed.tabs_count === 1 ? "" : "s"} · owed to you</small></Link>
+          <Link to="/rewards" className="ins-owed"><span>Reward points</span><b>{money(ins.owed.points_cents)}</b><small>{ins.owed.points_on ? `${ins.owed.points.toLocaleString("en-ZA")} points · owed to members` : "Rewards are off"}</small></Link>
+          {ins.owed.points_paid_cents > 0 && <div className="small muted">{money(ins.owed.points_paid_cents)} paid with points in this period</div>}
+        </div>
       </div>
     </>
   );

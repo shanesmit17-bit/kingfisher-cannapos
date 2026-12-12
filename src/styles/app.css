@@ -302,7 +302,7 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
 .pay-card { max-width: 560px; }
 .pay-total { display: flex; justify-content: space-between; align-items: baseline; padding: 16px 18px; border-radius: var(--radius); background: var(--surface-0); border: 1px solid rgba(91, 227, 58, .35); }
 .pay-total .mono { font-size: 34px; font-weight: 700; color: var(--green); }
-.pay-modes { width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }
+.pay-modes { width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .pay-input { font-size: 26px; min-height: 60px; }
 .pay-change { display: flex; justify-content: space-between; align-items: baseline; padding: 12px 16px; border-radius: var(--radius); background: rgba(91, 227, 58, .08); border: 1px solid rgba(91, 227, 58, .3); }
 .pay-change .mono { font-size: 22px; font-weight: 700; color: var(--green); }
@@ -439,3 +439,4 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
 .licence-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-radius: var(--radius);
   border: 1px solid rgba(255, 194, 71, .45); background: rgba(255, 194, 71, .1); font-size: 14px; }
 .licence-banner.red { border-color: rgba(255, 92, 92, .55); background: rgba(255, 92, 92, .12); }
+.pay-modes button { white-space: nowrap; padding-left: 6px; padding-right: 6px; }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import MemberRewardsCard from "../components/MemberRewards";
 import QRCode from "qrcode";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
@@ -69,6 +70,7 @@ export default function MemberProfile() {
           </div>
           <div className="muted mono" style={{ marginTop: 6 }}>{p.member_no} · {p.home_shop_name} · joined {fmtDate(p.created_at)}</div>
         </div>
+        {!pending && <Link to={`/members/${id}/statement`} className="btn small profile-stmt">Statement</Link>}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
 
@@ -166,6 +168,7 @@ export default function MemberProfile() {
         )}
       </div>
 
+      {p.status !== "pending" && <MemberRewardsCard memberId={id} canAdjust={state.status === "ready" && state.staff.role !== "budtender"} />}
       {p.status !== "pending" && <MemberTabCard memberId={id} />}
 
       {p.can_manage && p.status !== "pending" && (

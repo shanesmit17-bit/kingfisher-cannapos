@@ -18,7 +18,7 @@ function greeting(): string {
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
 const initialsOf = (n: string) => n.split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
-const PAID: Record<string, string> = { cash: "Cash", card: "Card", account: "Account" };
+const PAID: Record<string, string> = { cash: "Cash", card: "Card", account: "Account", points: "Points" };
 
 // The shop's "Today" page (restructure Phase A, mockups v2): four figure blocks, quick actions, live sales and stock watch.
 export default function Today() {

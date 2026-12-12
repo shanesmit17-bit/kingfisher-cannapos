@@ -219,7 +219,7 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
             </ul>
             <label className="check"><input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} /> Put items back in stock (untick if damaged or opened)</label>
             <div className="segmented" role="radiogroup" aria-label="Refund to">
-              {(["cash", "card", "account"] as PayMethod[]).filter((m) => m !== "account" || r.member).map((m) => <button key={m} role="radio" aria-checked={method === m} onClick={() => setMethod(m)}>{METHOD_LABEL[m]}</button>)}
+              {(["cash", "card", "account", "points"] as PayMethod[]).filter((m) => (m !== "account" && m !== "points") || r.member).map((m) => <button key={m} role="radio" aria-checked={method === m} onClick={() => setMethod(m)}>{METHOD_LABEL[m]}</button>)}
             </div>
             <div className="field"><label htmlFor="rr">Reason</label><input id="rr" className="input" placeholder="e.g. Member changed their mind" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
             {error && <div className="error" role="alert">{error}</div>}
