@@ -128,14 +128,26 @@ export default function ShopPage() {
 
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveCode, setArchiveCode] = useState("");
+  const [staffOff, setStaffOff] = useState(false);
+  const [openShops, setOpenShops] = useState<number | null>(null);
+  const [dzError, setDzError] = useState("");
+  const activeStaff = staff.filter((s) => s.active && !s.is_main_admin);
+  async function startArchive() {
+    setDzError(""); setArchiveCode(""); setStaffOff(false); setConfirmArchive(true); setOpenShops(null);
+    const { count } = await supabase.from("shops").select("id", { count: "exact", head: true }).is("archived_at", null);
+    setOpenShops(count ?? null);
+  }
   async function archive(on: boolean) {
     if (!shop) return;
-    setError(""); setMsg(""); setBusy(true);
-    const { error: err } = await supabase.rpc("set_shop_archived", { p_shop_id: shop.id, p_archived: on });
+    setError(""); setMsg(""); setDzError(""); setBusy(true);
+    const { error: err } = await supabase.rpc("set_shop_archived", { p_shop_id: shop.id, p_archived: on, p_staff_off: on && staffOff });
     setBusy(false);
-    if (err) return setError(friendlyError(err));
-    setMsg(on ? "Shop archived." : "Shop restored. Register a till for it under Tills.");
+    // Archive lives at the bottom of the page: show what happened right there, not only at the top.
+    if (err) { if (on) setDzError(friendlyError(err)); else setError(friendlyError(err)); return; }
+    setConfirmArchive(false);
+    setMsg(on ? `${shop.name} is archived. Its tills are switched off${staffOff && activeStaff.length ? " and so are its staff" : ""}. You can restore it any time.` : "Shop restored. Register a till for it under Tills.");
     await load();
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function savePhone(s: Staff) {
@@ -315,16 +327,30 @@ export default function ShopPage() {
         <div className="card danger-zone">
           <div className="row-between" style={{ flexWrap: "wrap", gap: 12 }}>
             <div><h3>Archive this shop</h3><p className="muted small">Its tills switch off and it leaves your menus. Sales history is kept, and you can restore it any time.</p></div>
-            {!confirmArchive && <button className="btn danger" onClick={() => { setConfirmArchive(true); setArchiveCode(""); }}>Archive shop…</button>}
+            {!confirmArchive && <button className="btn danger" onClick={() => void startArchive()}>Archive shop…</button>}
           </div>
-          {confirmArchive && (
+          {confirmArchive && openShops === 1 && (
             <div className="dz-confirm">
+              <div className="error" role="alert">This is your only open shop, so it can't be archived. Add your new shop first, then archive this one.</div>
+              <div><button className="btn ghost" onClick={() => setConfirmArchive(false)}>OK</button></div>
+            </div>
+          )}
+          {confirmArchive && openShops !== 1 && (
+            <div className="dz-confirm">
+              {activeStaff.length > 0 && (
+                <label className="check dz-staff">
+                  <input type="checkbox" checked={staffOff} onChange={(e) => setStaffOff(e.target.checked)} />
+                  <span>Also switch off its {activeStaff.length === 1 ? "staff member" : `${activeStaff.length} staff`} ({activeStaff.map((s) => s.full_name).join(", ")}). You can switch them on again, or move them to another shop, under People &amp; logins.</span>
+                </label>
+              )}
               <label htmlFor="dz-code">Type the shop code <b className="mono">{shop.code}</b> to confirm</label>
               <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <input id="dz-code" className="input mono" autoComplete="off" value={archiveCode} onChange={(e) => setArchiveCode(e.target.value.toUpperCase())} style={{ maxWidth: 160 }} />
-                <button className="btn danger solid" disabled={busy || archiveCode.trim() !== shop.code} onClick={() => { setConfirmArchive(false); void archive(true); }}>Archive {shop.name}</button>
+                <button className="btn danger solid" disabled={busy || archiveCode.trim() !== shop.code || (activeStaff.length > 0 && !staffOff)} onClick={() => void archive(true)}>{busy ? "Archiving…" : `Archive ${shop.name}`}</button>
                 <button className="btn ghost" onClick={() => setConfirmArchive(false)}>Keep it open</button>
               </div>
+              {activeStaff.length > 0 && !staffOff && <p className="small muted">Tick the box above first: a shop can't be archived while its staff can still sign in to it.</p>}
+              {dzError && <div className="error" role="alert">{dzError}</div>}
             </div>
           )}
         </div>
