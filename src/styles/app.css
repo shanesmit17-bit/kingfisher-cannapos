@@ -441,3 +441,19 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
 .licence-banner.red { border-color: rgba(255, 92, 92, .55); background: rgba(255, 92, 92, .12); }
 .pay-modes button { white-space: nowrap; padding-left: 6px; padding-right: 6px; }
 .slip-note { white-space: pre-line; }
+
+/* Sign-up (step 2) */
+.su { gap: 22px; }
+.su-ticks, .su-next { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.su-ticks li, .su-next li { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; align-items: center; font-size: 14.5px; color: var(--ink-muted); }
+.su-ticks b, .su-next b { color: var(--ink); }
+.su-ticks .kfi { width: 32px; height: 32px; padding: 7px; border-radius: 10px; background: rgba(31, 209, 224, .12); color: var(--turquoise); }
+.su-next li i { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; font-style: normal; font-weight: 800; background: rgba(255, 138, 42, .14); color: var(--ember); }
+.su-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.su-accept { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 13px; color: var(--ink-muted); cursor: pointer; }
+.su-accept input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--turquoise); }
+.su-mail { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; color: #05161a; background: linear-gradient(135deg, #1fd1e0, #5be33a); box-shadow: 0 0 40px rgba(31, 209, 224, .35); }
+.su-cta { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 16px; border-radius: var(--radius); text-decoration: none; color: var(--ink-muted); font-size: 14px;
+  border: 1px solid rgba(255, 138, 42, .35); background: linear-gradient(120deg, rgba(255, 138, 42, .12), rgba(255, 138, 42, .02)); }
+.su-cta b { color: var(--ink); } .su-cta span[aria-hidden] { color: var(--ember); font-size: 18px; }
+.su-cta:hover { border-color: var(--ember); }

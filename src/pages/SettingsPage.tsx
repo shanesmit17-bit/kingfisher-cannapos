@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Icon, { type IconName } from "../components/Icon";
-import CategoryIcon from "../components/CategoryIcon";
-import { Choice, Field, Toggle } from "../components/Controls";
+import CategoryPicker from "../components/CategoryPicker";
+import { Card, Choice, Field, Toggle } from "../components/Controls";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { DEFAULT_SETTINGS, rememberSettings, type BusinessSettings } from "../lib/settings";
@@ -12,7 +12,6 @@ const TABS: [Tab, string, IconName][] = [
   ["business", "Business", "shops"], ["members", "Members", "members"], ["receipts", "Tax & receipts", "receipt"],
   ["products", "Products", "products"], ["privacy", "Privacy & security", "shield"],
 ];
-interface CatalogueItem { name: string; sell_by: "gram" | "unit"; counts_to_limit: boolean; icon: string; grp: string; added: boolean }
 type Draft = Omit<BusinessSettings, "can_edit">;
 const numOrNull = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
 
@@ -25,14 +24,11 @@ export default function SettingsPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
-  const [cat, setCat] = useState<CatalogueItem[]>([]);
-  const [pick, setPick] = useState<string[]>([]);
 
   const load = (s: BusinessSettings) => { setSaved(s); const { can_edit: _c, ...rest } = s; void _c; setD({ ...DEFAULT_SETTINGS, ...rest }); rememberSettings(s); };
   useEffect(() => {
     if (!token) return;
     void supabase.rpc("business_settings").then(({ data, error: err }) => (err ? setError(friendlyError(err)) : load(data as BusinessSettings)));
-    void supabase.rpc("category_catalogue").then(({ data }) => setCat((data as CatalogueItem[] | null) ?? []));
   }, [token]);
 
   const edit = !!saved?.can_edit;
@@ -52,16 +48,6 @@ export default function SettingsPage() {
     load(data as BusinessSettings);
     flash("Saved. Every till picks this up straight away. ✓");
   }
-  async function addCats() {
-    setBusy(true); setError("");
-    const { data, error: err } = await supabase.rpc("add_starter_categories", { p_names: pick });
-    setBusy(false);
-    if (err) return setError(friendlyError(err));
-    setPick([]);
-    void supabase.rpc("category_catalogue").then(({ data: c }) => setCat((c as CatalogueItem[] | null) ?? []));
-    flash(`${data as number} categor${data === 1 ? "y" : "ies"} added to Inventory.`);
-  }
-  const groups = [...new Set(cat.map((c) => c.grp))];
 
   return (
     <>
@@ -128,25 +114,7 @@ export default function SettingsPage() {
 
         {tab === "products" && (
           <Card icon="products" title="Product categories" sub="Tick what you sell and add it to Inventory. Categories you already have are marked.">
-            {groups.map((g) => (
-              <div key={g} className="bs-grp">
-                <h4>{g}</h4>
-                <div className="bs-cats">
-                  {cat.filter((c) => c.grp === g).map((c) => {
-                    const on = c.added || pick.includes(c.name);
-                    return (
-                      <button type="button" key={c.name} className={`bs-cat ${c.added ? "have" : on ? "on" : ""}`} aria-pressed={on} disabled={c.added}
-                        onClick={() => setPick((p) => (p.includes(c.name) ? p.filter((x) => x !== c.name) : [...p, c.name]))}>
-                        <CategoryIcon icon={c.icon} size={22} />
-                        <span><b>{c.name}</b><small>{c.sell_by === "gram" ? "by weight" : "by unit"}{c.counts_to_limit ? " · counts to limit" : ""}</small></span>
-                        <i aria-hidden>{c.added ? "In use" : on ? "✓" : "+"}</i>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-            <div className="row"><button type="button" className="btn primary" disabled={pick.length === 0 || busy} onClick={() => void addCats()}>Add {pick.length || ""} to Inventory</button></div>
+            <CategoryPicker onError={setError} onAdded={(n) => flash(`${n} categor${n === 1 ? "y" : "ies"} added to Inventory.`)} />
           </Card>
         )}
 
@@ -176,14 +144,6 @@ export default function SettingsPage() {
   );
 }
 
-function Card({ icon, title, sub, children }: { icon: IconName; title: string; sub: string; children: ReactNode }) {
-  return (
-    <section className="hw-card on bs-card">
-      <header><span className="ic"><Icon name={icon} size={20} /></span><div><h3>{title}</h3><small>{sub}</small></div></header>
-      <div className="hw-body">{children}</div>
-    </section>
-  );
-}
 
 // A live slip so the owner sees what members get.
 function SlipPreview({ d }: { d: Draft }) {

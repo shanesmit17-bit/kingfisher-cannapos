@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import CheckIdDialog from "../components/CheckIdDialog";
 import MemberRewardsCard from "../components/MemberRewards";
 import { getSettings } from "../lib/settings";
 import QRCode from "qrcode";
@@ -14,6 +15,7 @@ export default function MemberProfile() {
   const { id = "" } = useParams();
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";
+  const [checkId, setCheckId] = useState(false);
   const [p, setP] = useState<Profile | null>(null);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
@@ -75,6 +77,13 @@ export default function MemberProfile() {
         {!pending && <Link to={`/members/${id}/statement`} className="btn small profile-stmt">Statement</Link>}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
+      {p.id_check_due && (
+        <div className="card checkid-panel">
+          <div><h3>Check ID on this visit</h3><p className="small muted" style={{ marginTop: 4 }}>Imported from the previous system. Check the ID document and take the privacy notice before the next sale.</p></div>
+          <button className="btn primary" onClick={() => setCheckId(true)}>Check ID</button>
+        </div>
+      )}
+      {checkId && <CheckIdDialog member={p} onClose={() => setCheckId(false)} onDone={() => { setCheckId(false); flash("ID checked ✓"); void load(); }} />}
 
       {pending && p.can_approve && (
         <div className="card approve-panel">

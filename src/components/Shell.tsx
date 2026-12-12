@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { setupReturn } from "../lib/importer";
 import { Logo } from "./Brand";
 import Icon from "./Icon";
 import { OnlineStatus } from "./Online";
@@ -144,6 +145,9 @@ export default function Shell() {
             </div>
           )}
           <LicenceBanner />
+          {setupReturn.get() && staff.role === "owner" && (
+            <div className="setup-back"><Icon name="spark" size={16} /><span>You're setting up your business.</span><Link to="/welcome" className="btn small primary">Back to setup</Link></div>
+          )}
           {licence?.state === "suspended" && staff.role === "budtender" ? (
             <div className="card center-card">
               <img src="/brand/kingfisher-mark-hd.webp" alt="" width={72} />

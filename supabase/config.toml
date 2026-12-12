@@ -25,3 +25,7 @@ verify_jwt = false
 [functions.licence-admin]
 # The function checks the caller itself (KingFisher system admin with two-step, through is_platform_admin).
 verify_jwt = false
+
+[functions.self-signup]
+# Public sign-up form (no session yet). Only allowed origins, honeypot, and per-connection/per-email limits in the database.
+verify_jwt = false

@@ -14,6 +14,7 @@ import Scanner from "../components/Scanner";
 import { PayTab, useTab } from "../components/MemberTab";
 import { POINTS_EVENT, useMemberPoints, type MemberPoints } from "../lib/rewards";
 import PaymentDialog from "../components/PaymentDialog";
+import CheckIdDialog from "../components/CheckIdDialog";
 import { PrintableReceipt, printReceipt } from "../components/Receipt";
 import { openDrawer, printReceiptHw, showOnDisplay, useHardware, useScale, useWedgeScanner, type HardwareConfig } from "../lib/hardware";
 import { useBusinessSettings } from "../lib/settings";
@@ -266,7 +267,8 @@ export default function CheckoutPage() {
   const blocked = lines.length === 0 || (needsMember && !member) || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
   const rates = [...new Set(lines.map((l) => l.vatRate))];
   const vatLabel = rates.length === 1 ? `VAT included (${rates[0]}%)` : "VAT included";
-  const modalOpen = !!paying || !!done || !!scan || payingTab;
+  const [checkId, setCheckId] = useState(false);
+  const modalOpen = !!paying || !!done || !!scan || payingTab || checkId;
   const memberUsuals = member && usuals?.memberId === member.id ? usuals.data : null;
   // Gentle upsell: the member's most frequent buy that isn't in this sale yet and is in stock.
   const hint = memberUsuals?.usuals.map((u) => known.current.get(u.product_id)).find((p) => p && p.on_hand > 0 && !inCart(p.id)) ?? null;
@@ -431,7 +433,9 @@ export default function CheckoutPage() {
               <div style={{ minWidth: 0 }}><b>{fullName(member)}</b><small>{member.member_no} · member</small></div>
             </div>
             <div className="serve-tags">
-              <span className="ttag ok"><Icon name="shield" size={14} />ID verified</span>
+              {member.id_check_due
+                ? <button className="ttag warn" onClick={() => setCheckId(true)}><Icon name="idcard" size={14} />Check ID now</button>
+                : <span className="ttag ok"><Icon name="shield" size={14} />ID verified</span>}
               {memberUsuals && memberUsuals.visits >= 5 && <span className="ttag"><Icon name="star" size={14} />Regular</span>}
             </div>
             {points?.on && (
@@ -617,6 +621,7 @@ export default function CheckoutPage() {
           {done.receipt && <PrintableReceipt r={done.receipt} />}
         </div>
       )}
+      {checkId && member && <CheckIdDialog member={member} onClose={() => setCheckId(false)} onDone={(m) => { setCheckId(false); setMember(m); }} />}
       {payingTab && tab && <PayTab tab={tab} onClose={() => setPayingTab(false)} onDone={() => { setPayingTab(false); void reloadTab(); }} />}
     </div>
   );

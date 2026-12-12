@@ -20,11 +20,19 @@ export default function Launcher() {
   const { state, lock } = useAuth();
   const nav = useNavigate();
   const [data, setData] = useState<Overview | null>(null);
+  const [setup, setSetup] = useState<number | null>(null);
   const token = state.status === "ready" ? state.session.access_token : "";
   useEffect(() => {
     if (!token) return;
     void supabase.rpc("workspace_overview").then(({ data: d }) => { if (d) setData(d as Overview); });
-  }, [token]);
+    // A new business goes through the setup wizard first (unless the owner chose "Finish later" in this session).
+    void supabase.rpc("setup_status").then(({ data: s }) => {
+      const st = s as { needs_wizard?: boolean; progress?: Record<string, string> } | null;
+      if (!st?.needs_wizard) return;
+      if (sessionStorage.getItem("cannapos.setupLater")) setSetup(Object.keys(st.progress ?? {}).length);
+      else nav("/welcome", { replace: true });
+    });
+  }, [token, nav]);
   if (state.status !== "ready") return null;
   const { staff } = state;
   const owner = staff.role === "owner";
@@ -55,6 +63,10 @@ export default function Launcher() {
         </div>
       </section>
       <section className="launch-pick">
+        {setup !== null && (
+          <Link className="launch-setup" to="/welcome"><span className="lt-ic ember"><Icon name="spark" size={22} /></span>
+            <span><b>Finish setting up</b><small>{setup} of 7 steps done. Pick up where you left off.</small></span><Icon name="right" size={18} /></Link>
+        )}
         <div className="launch-head"><h2>Choose your workspace</h2><span className="pill"><OnlineStatus /></span></div>
         <div className={`launch-tiles${owner ? "" : " solo"}`}>
           {owner && (
