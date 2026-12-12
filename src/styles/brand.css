@@ -342,3 +342,16 @@ th.num, td.num { text-align: right; }
 .cd-total { display: flex; justify-content: space-between; align-items: baseline; padding: 2.4vh 3vw; border-radius: 24px; background: rgba(31, 209, 224, .12); border: 1px solid rgba(31, 209, 224, .4); box-shadow: 0 0 60px rgba(31, 209, 224, .18); }
 .cd-total span { font: 700 clamp(18px, 2vw, 26px) var(--font-display); letter-spacing: .2em; text-transform: uppercase; color: rgba(244, 251, 252, .75); }
 .cd-total b { font: 800 clamp(44px, 7vw, 100px) var(--font-sans); font-variant-numeric: tabular-nums; }
+
+/* ───────── Phase 2: Rewards at the till ───────── */
+.serve-points { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 9px 12px; border-radius: 12px; background: rgba(31, 209, 224, .1); color: #8be9f1; font-size: 13.5px; }
+.serve-points span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; } .serve-points b { color: #fff; }
+.serve-points small { color: rgba(244, 251, 252, .6); font-size: 12.5px; }
+.sp-star { color: #1fd1e0; font-size: 15px; }
+.pay-points { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: rgba(31, 209, 224, .1); border: 1px solid rgba(31, 209, 224, .35); }
+.pay-points.off { opacity: .7; background: rgba(255, 255, 255, .04); border-color: rgba(255, 255, 255, .1); }
+.pay-points > div { flex: 1; display: grid; }
+.pay-points small { opacity: .75; font-size: 12.5px; }
+.pp-star { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(135deg, #1fd1e0, #0a8fb8); color: #fff; font-size: 16px; flex: none; }
+.done-points { display: inline-flex; align-items: center; gap: 10px; justify-content: center; padding: 8px 14px; border-radius: 99px; background: rgba(31, 209, 224, .12); color: #8be9f1; font-size: 14px; margin: 2px auto; }
+.done-points b { color: #fff; } .done-points small { opacity: .7; }

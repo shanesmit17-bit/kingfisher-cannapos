@@ -513,6 +513,63 @@ select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check(pg_temp.fails(format($$select public.set_till_hardware(%L, '{}')$$, current_setting('t.till2'))), 'hardware: stranger cannot change hardware');
 reset role;
 
+-- ───────────── Rewards, statements, HQ insights ─────────────
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(pg_temp.fails_with('select public.set_loyalty(true, 1000, 10, 100, 50)', '%Only the owner%'), 'rewards: manager cannot change settings');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(pg_temp.fails_with('select public.set_loyalty(true, 1000, 600, 100, 50)', '%more than half%'), 'rewards: silly rates refused');
+select pg_temp.check((public.set_loyalty(true, 1000, 10, 100, 50) -> 'settings' ->> 'on')::boolean, 'rewards: owner switches rewards on');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select set_config('t.r0', (public.member_points(current_setting('t.m1')::uuid) ->> 'balance'), false);
+select set_config('t.rs1', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'member_id', current_setting('t.m1'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 4)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 10000))))).id::text, false);
+select pg_temp.check((public.member_points(current_setting('t.m1')::uuid) ->> 'balance')::int = current_setting('t.r0')::int + 10, 'rewards: R100 earns 10 points');
+select pg_temp.check(pg_temp.fails('select public.adjust_points(''' || current_setting('t.m1') || ''', 200, ''gift'')'), 'rewards: budtender cannot adjust points');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'points', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%can be used from 100%'), 'rewards: minimum before points can be used');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(pg_temp.fails_with(format($$select public.adjust_points(%L, -100000, 'oops')$$, current_setting('t.m1')), '%more than the member has%'), 'rewards: balance never below zero');
+select pg_temp.check((public.adjust_points(current_setting('t.m1')::uuid, 200, 'Launch gift') ->> 'balance')::int = current_setting('t.r0')::int + 210, 'rewards: manager adds points with a reason');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 10)), 'payments', jsonb_build_array(jsonb_build_object('method', 'points', 'amount_cents', 25000))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%Not enough points%'), 'rewards: cannot spend more points than held');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'points', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%needs a member%'), 'rewards: walk-ins cannot pay with points');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'offline_at', now(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'points', 'amount_cents', 1000), jsonb_build_object('method', 'cash', 'amount_cents', 1500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%needs the internet%'), 'rewards: no points offline');
+select set_config('t.rs2', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'member_id', current_setting('t.m1'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 2)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'points', 'amount_cents', 2000), jsonb_build_object('method', 'cash', 'amount_cents', 3000))))).id::text, false);
+select pg_temp.check((public.member_points(current_setting('t.m1')::uuid) ->> 'balance')::int = current_setting('t.r0')::int + 210 - 200 + 3, 'rewards: pay R20 with 200 points, earn only on the R30 cash');
+select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'cash_cents')::bigint >= 3000, 'rewards: points never count as cash in the cash-up');
+select public.void_sale(current_setting('t.rs2')::uuid, 'Member changed mind');
+select pg_temp.check((public.member_points(current_setting('t.m1')::uuid) ->> 'balance')::int = current_setting('t.r0')::int + 210, 'rewards: a void hands the points back');
+select public.refund_sale(current_setting('t.rs1')::uuid, current_setting('t.till2')::uuid,
+  (select jsonb_build_array(jsonb_build_object('sale_line_id', id, 'qty', 2)) from sale_lines where sale_id = current_setting('t.rs1')::uuid limit 1), 'points', 'Wrong papers');
+select pg_temp.check((public.member_points(current_setting('t.m1')::uuid) ->> 'balance')::int = current_setting('t.r0')::int + 210 - 5 + 500, 'rewards: refund takes back half the earned points and pays R50 as points');
+select pg_temp.check((select count(*) from loyalty_points) = 0, 'rewards: budtender cannot read the points table');
+select set_config('t.stmt', public.member_statement(current_setting('t.m1')::uuid, current_date - 1, current_date + 1)::text, false);
+select pg_temp.check(jsonb_array_length(current_setting('t.stmt')::jsonb -> 'purchases') >= 2 and (current_setting('t.stmt')::jsonb -> 'points' ->> 'closing')::int = (public.member_points(current_setting('t.m1')::uuid) ->> 'balance')::int, 'statement: purchases and points add up');
+select pg_temp.check((current_setting('t.stmt')::jsonb -> 'tab' ->> 'closing_cents')::bigint = 0, 'statement: settled tab closes at zero');
+select pg_temp.check(pg_temp.fails_with(format($$select public.member_statement(%L, current_date, current_date - 5)$$, current_setting('t.m1')), '%start and end%'), 'statement: dates must make sense');
+select pg_temp.check(pg_temp.fails('select public.hq_insights(''week'')'), 'insights: budtender cannot see HQ insights');
+select pg_temp.check(pg_temp.fails('select public.loyalty_overview()'), 'rewards: budtender cannot see the rewards page');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select set_config('t.ins', public.hq_insights('week')::text, false);
+select pg_temp.check(jsonb_array_length(current_setting('t.ins')::jsonb -> 'top_products') >= 1 and jsonb_array_length(current_setting('t.ins')::jsonb -> 'heat') >= 1, 'insights: best sellers and busy hours');
+select pg_temp.check((current_setting('t.ins')::jsonb -> 'owed' ->> 'points')::int >= 705, 'insights: points owed to members');
+select pg_temp.check((public.loyalty_overview() ->> 'members_with_points')::int >= 1, 'rewards: manager sees the rewards page');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check(pg_temp.fails(format($$select public.member_points(%L)$$, current_setting('t.m1'))), 'rewards: stranger cannot see points');
+select pg_temp.check(pg_temp.fails(format($$select public.member_statement(%L, current_date, current_date)$$, current_setting('t.m1'))), 'statement: stranger cannot see a statement');
+reset role;
+select pg_temp.check(pg_temp.fails('delete from loyalty_points'), 'rewards: points history cannot be deleted');
+update members set status = 'pending' where id = current_setting('t.m1')::uuid;
+update members set status = 'active' where id = current_setting('t.m1')::uuid;
+select pg_temp.check((select points from loyalty_points where member_id = current_setting('t.m1')::uuid and kind = 'welcome') = 50, 'rewards: welcome points on approval');
+update members set status = 'pending' where id = current_setting('t.m1')::uuid;
+update members set status = 'active' where id = current_setting('t.m1')::uuid;
+select pg_temp.check((select count(*) from loyalty_points where member_id = current_setting('t.m1')::uuid and kind = 'welcome') = 1, 'rewards: welcome points only once');
+update organisations set loyalty_on = false;
+
 -- ───────────── Offline mode ─────────────
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');

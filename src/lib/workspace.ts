@@ -36,6 +36,7 @@ export const SHOP_MENU: MenuGroup[] = [
     { to: "/cash-up", label: "Cash-ups", icon: "cash", roles: ALL },
     { to: "/sales", label: "Sales", icon: "receipt", roles: ALL },
     { to: "/tabs", label: "Member tabs", icon: "invoice", roles: LEAD },
+    { to: "/rewards", label: "Rewards", icon: "star", roles: LEAD },
     { to: "/reports", label: "Reports", icon: "analytics", roles: LEAD },
     { to: "/audit", label: "Audit log", icon: "shield", roles: LEAD },
   ] },
@@ -53,7 +54,7 @@ export const HQ_MENU: MenuGroup[] = [
     { to: "/audit", label: "Audit log", icon: "shield", roles: OWNER },
   ] },
   { label: "Growth", items: [
-    { to: "#loyalty", label: "Loyalty", icon: "star", roles: OWNER, soon: true },
+    { to: "/rewards", label: "Rewards", icon: "star", roles: OWNER },
     { to: "#market", label: "Supplier market", icon: "supplier", roles: OWNER, soon: true },
   ] },
   { label: "KingFisher", items: [

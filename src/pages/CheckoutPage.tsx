@@ -12,6 +12,7 @@ import Icon from "../components/Icon";
 import { SALE_EVENT } from "../components/Shell";
 import Scanner from "../components/Scanner";
 import { PayTab, useTab } from "../components/MemberTab";
+import { POINTS_EVENT, useMemberPoints, type MemberPoints } from "../lib/rewards";
 import PaymentDialog from "../components/PaymentDialog";
 import { PrintableReceipt, printReceipt } from "../components/Receipt";
 import { openDrawer, printReceiptHw, showOnDisplay, useHardware, useScale, useWedgeScanner, type HardwareConfig } from "../lib/hardware";
@@ -20,7 +21,7 @@ interface Extra { id: string; counts_to_limit: boolean; grams_per_unit: number |
 // The cart survives a page reload, but only for the same staff member on the same till.
 interface Saved { staffId: string; tillId: string; lines: CartLine[]; member: Member | null; ref: string }
 interface SaleDraft { ref: string; payments: Payment[]; payload: Record<string, unknown> }
-interface Done { id: string; sale_no: string; total_cents: number; change_cents: number; receipt: Receipt | null; receiptError: string; offline?: boolean }
+interface Done { id: string; sale_no: string; total_cents: number; change_cents: number; receipt: Receipt | null; receiptError: string; offline?: boolean; points?: { earned: number; used: number; balance: number } }
 const CART_KEY = "cannapos.cart";
 const WEIGHTS = [1, 3.5, 7, 14];
 interface Usuals { visits: number; last_visit: string | null; avg_basket_cents: number | null; usuals: { product_id: string; name: string; times: number }[] }
@@ -71,6 +72,7 @@ export default function CheckoutPage() {
   const hw = useHardware();
   const lastCash = useRef(false);
   const { tab, reload: reloadTab } = useTab(offline ? null : member?.id ?? null);
+  const { points } = useMemberPoints(offline ? null : member?.id ?? null);
   const [payingTab, setPayingTab] = useState(false);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const outbox = useOutbox();
@@ -322,9 +324,22 @@ export default function CheckoutPage() {
     setBusy(false); setPaying(null);
     window.dispatchEvent(new Event(SALE_EVENT));
     setDone({ id: sale.id, sale_no: sale.sale_no, total_cents: Number(sale.total_cents), change_cents: Number(sale.change_cents), receipt: null, receiptError: "" });
+    if (member && points?.on) void loadPoints(member.id, sale.id, sale.sale_no);
     setLines([]); setMember(null); setRef(newRef()); setNotice("");
     void loadReceipt(sale.id);
     void loadProducts();
+  }
+
+  // Rewards: what this sale earned and used, for the "Sale complete" card.
+  async function loadPoints(memberId: string, saleId: string, saleNo: string) {
+    const { data } = await supabase.rpc("member_points", { p_member_id: memberId });
+    const p = data as MemberPoints | null;
+    if (!p) return;
+    const mine = p.lines.filter((l) => l.ref === saleNo);
+    const earned = mine.filter((l) => l.kind === "earn").reduce((a, l) => a + l.points, 0);
+    const used = -mine.filter((l) => l.kind === "redeem").reduce((a, l) => a + l.points, 0);
+    setDone((d) => (d && d.id === saleId ? { ...d, points: { earned, used, balance: p.balance } } : d));
+    window.dispatchEvent(new Event(POINTS_EVENT));
   }
 
   // No internet: the sale is kept on this till and sent by itself when the connection is back.
@@ -416,6 +431,9 @@ export default function CheckoutPage() {
               <span className="ttag ok"><Icon name="shield" size={14} />ID verified</span>
               {memberUsuals && memberUsuals.visits >= 5 && <span className="ttag"><Icon name="star" size={14} />Regular</span>}
             </div>
+            {points?.on && (
+              <div className="serve-points"><span><span className="sp-star" aria-hidden>★</span>Rewards <b>{points.balance.toLocaleString("en-ZA")} pts</b></span><small>{points.can_redeem ? `worth ${money(points.value_cents)}` : `usable from ${points.min_points.toLocaleString("en-ZA")}`}</small></div>
+            )}
             {tab && tab.balance_cents > 0 && (
               <div className="serve-tab"><span><Icon name="invoice" size={16} />On tab <b>{money(tab.balance_cents)}</b></span><button className="linkbtn" onClick={() => setPayingTab(true)}>Take payment</button></div>
             )}
@@ -573,7 +591,7 @@ export default function CheckoutPage() {
 
       {scan && <Scanner barcodes={scan === "product"} title={scan === "member" ? "Scan member card" : "Scan product"} hint={scan === "member" ? undefined : "Hold the barcode or CannaPOS QR label inside the frame."}
         onClose={() => setScan(null)} onResult={(t) => { if (scan === "member") void onMemberScan(t); else { setScan(null); void findByCode(t); } }} />}
-      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
+      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} points={points?.on && !offline ? points : null} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
       {done && (
         <div className="modal" role="dialog" aria-modal aria-label="Sale complete">
           <div className="modal-card success-card" style={{ textAlign: "center" }}>
@@ -584,6 +602,9 @@ export default function CheckoutPage() {
             {done.change_cents > 0 ? (
               <div className="pay-change big"><span>Change to give</span><span className="mono">{money(done.change_cents)}</span></div>
             ) : <div className="mono" style={{ fontSize: 28, fontWeight: 700 }}>{money(done.total_cents)}</div>}
+            {done.points && (done.points.earned > 0 || done.points.used > 0) && (
+              <div className="done-points"><span aria-hidden>★</span>{done.points.earned > 0 && <b>+{done.points.earned.toLocaleString("en-ZA")} points</b>}{done.points.used > 0 && <b>−{done.points.used.toLocaleString("en-ZA")} used</b>}<small>Balance {done.points.balance.toLocaleString("en-ZA")}</small></div>
+            )}
             {done.receiptError && <div className="error small">The sale is saved, but the receipt didn't load. <button className="linkbtn" onClick={() => void loadReceipt(done.id)}>Try again</button></div>}
             <div className="row" style={{ justifyContent: "center", flexWrap: "wrap" }}>
               <button className="btn" disabled={!done.receipt} onClick={() => done.receipt && void printHw(done.receipt)}>{done.receipt ? "Print receipt" : "Loading receipt…"}</button>
