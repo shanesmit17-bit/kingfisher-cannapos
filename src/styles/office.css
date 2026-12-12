@@ -1496,3 +1496,9 @@ td.mono.inv-no { text-align: left; font-weight: 600; }
 .su-list li > :last-child { flex: none; }
 @media (max-width: 560px) { .su-list li { flex-wrap: wrap; } .su-list .su-who { flex-basis: calc(100% - 50px); } .su-list li > :last-child { margin-left: 50px; } }
 .su-who { display: grid; min-width: 0; flex: 1; } .su-who b, .su-who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .su-who small { color: var(--ink-muted); font-size: 12.5px; }
+
+/* Users & access > Reset account */
+.reset-list { margin: 4px 0 6px; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; color: var(--ink-soft, #33474d); }
+.reset-list b { color: var(--ink, #0b2228); }
+.reset-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 4px; padding-top: 14px; border-top: 1px dashed rgba(201, 54, 54, .3); }
+td .su-badge { white-space: nowrap; }

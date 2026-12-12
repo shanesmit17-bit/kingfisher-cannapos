@@ -1031,6 +1031,67 @@ update staff set active = false where id = current_setting('t.inv')::uuid;
 select pg_temp.check(not exists (select 1 from platform_admins where user_id = '00000000-0000-0000-0000-0000000000a4'), 'super: switching a super user off removes the portal');
 select pg_temp.check((select count(*) from audit_log where action in ('SUPER_USER_GRANTED', 'SUPER_USER_REMOVED', 'SUPER_USER_INVITED')) >= 5, 'super: every change is logged');
 
+-- ───────────── Testing mode for every business + Reset account ─────────────
+insert into auth.users values ('00000000-0000-0000-0000-0000000000a5','trial@example.com');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select public.set_mfa_required(false);
+reset role;
+select pg_temp.check(not exists (select 1 from organisations where mfa_required), 'testmode: the switch covers every business');
+set role service_role;
+select pg_temp.check((public.self_signup_trial('trial@example.com', 'Trial Shop', 'ipT') ->> 'status') = 'new', 'reset: a test business signs up');
+reset role;
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a5', 'aal1');
+select set_config('t.torg', public.bootstrap_organisation('Trial Shop', 'Trial Branch', 'TS', 'Trial Owner')::text, false);
+reset role;
+select pg_temp.check((select not mfa_required from organisations where id = current_setting('t.torg')::uuid), 'testmode: a brand-new business starts in testing mode (no authenticator page)');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a5', 'aal1');
+select public.add_starter_categories(array['Flower']);
+select set_config('t.tprod', (public.save_product(null, jsonb_build_object('category_id', (select id from categories where organisation_id = current_setting('t.torg')::uuid limit 1), 'name', 'Test Bud', 'price_cents', 9000), null)).id::text, false);
+select public.receive_stock((select id from shops where organisation_id = current_setting('t.torg')::uuid), current_setting('t.tprod')::uuid, (public.save_supplier(null, 'Test Grower', 'Tom', '0820000000', null, null, false)).id, 'TB-1', 20, 4000, null, 'test');
+reset role;
+select pg_temp.check((select count(*) from stock_moves where organisation_id = current_setting('t.torg')::uuid) > 0 and (select count(*) from audit_log where organisation_id = current_setting('t.torg')::uuid) > 0, 'reset: the test business has stock and history');
+
+set role service_role;
+select pg_temp.check((public.admin_reset_preview(current_setting('t.owner')::uuid, current_setting('t.owner')::uuid, null) ->> 'error') like '%main admin%', 'reset: the main admin can never be reset');
+select pg_temp.check(pg_temp.fails_with(format($$select public.admin_reset_preview(%L, %L, null)$$, current_setting('t.mgr'), current_setting('t.inv')), '%main admin%'), 'reset: only the main admin resets accounts');
+select pg_temp.check((public.admin_reset_preview(current_setting('t.owner')::uuid, current_setting('t.inv')::uuid, null) ->> 'confirm') = 'investor@example.com', 'reset: preview asks to type the email');
+select pg_temp.check(pg_temp.fails_with(format($$select public.admin_reset_account(%L, %L, null, 'yes')$$, current_setting('t.owner'), current_setting('t.inv')), '%exactly%'), 'reset: nothing happens without the typed email');
+select set_config('t.r1', public.admin_reset_account(current_setting('t.owner')::uuid, current_setting('t.inv')::uuid, null, ' Investor@Example.com ')::text, false);
+select pg_temp.check((current_setting('t.r1')::jsonb -> 'user_ids') ? '00000000-0000-0000-0000-0000000000a4', 'reset: the login is handed over for deletion');
+select pg_temp.check(not exists (select 1 from staff where user_id = '00000000-0000-0000-0000-0000000000a4' or lower(email) = 'investor@example.com'), 'reset: the person is gone from the business');
+select pg_temp.check(not exists (select 1 from platform_admins where user_id = '00000000-0000-0000-0000-0000000000a4'), 'reset: no licensing portal left');
+select pg_temp.check((public.self_signup_trial('investor@example.com', 'Investor Shop', 'ipI') ->> 'status') = 'new', 'reset: the same email can sign up from scratch');
+select pg_temp.check((public.admin_reset_preview(current_setting('t.owner')::uuid, null, 'investor@example.com') ->> 'scope') = 'login', 'reset: an unfinished sign-up can be reset too');
+select public.admin_reset_account(current_setting('t.owner')::uuid, null, 'investor@example.com', 'investor@example.com');
+select pg_temp.check(not exists (select 1 from licences where owner_email = 'investor@example.com'), 'reset: the unfinished sign-up is gone');
+
+select pg_temp.check((public.admin_reset_preview(current_setting('t.owner')::uuid, null, 'trial@example.com') ->> 'scope') = 'business', 'reset: a trial business login wipes that test business');
+select pg_temp.check((public.admin_reset_preview(current_setting('t.owner')::uuid, null, 'owner@example.com') ->> 'error') like '%main admin%', 'reset: the main admin is refused by email too');
+select pg_temp.check((public.admin_reset_preview(current_setting('t.owner')::uuid, null, 'second@example.com') ->> 'error') like '%Only trial%', 'reset: a paying or licensed client can never be wiped');
+select set_config('t.r2', public.admin_reset_account(current_setting('t.owner')::uuid, null, 'trial@example.com', 'TRIAL@example.com')::text, false);
+reset role;
+select pg_temp.check((current_setting('t.r2')::jsonb -> 'user_ids') ? '00000000-0000-0000-0000-0000000000a5', 'reset: every login of the test business is handed over');
+select pg_temp.check(not exists (select 1 from organisations where id = current_setting('t.torg')::uuid)
+   and not exists (select 1 from licences where owner_email = 'trial@example.com')
+   and not exists (select 1 from stock_moves where organisation_id = current_setting('t.torg')::uuid)
+   and not exists (select 1 from audit_log where organisation_id = current_setting('t.torg')::uuid)
+   and not exists (select 1 from products where organisation_id = current_setting('t.torg')::uuid), 'reset: the test business is wiped completely');
+select pg_temp.check(pg_temp.fails_with('delete from audit_log', '%cannot be changed%') and pg_temp.fails_with('delete from stock_moves', '%cannot be changed%'), 'reset: append-only guards are back after the wipe');
+select pg_temp.check(pg_temp.fails_with('delete from sales', '%cannot be deleted%'), 'reset: sales stay undeletable');
+set role service_role;
+select pg_temp.check((public.self_signup_trial('trial@example.com', 'Trial Shop', 'ipT2') ->> 'status') = 'new', 'reset: the test owner can sign up again');
+select pg_temp.check((public.admin_reset_preview(current_setting('t.owner')::uuid, null, 'nobody@example.com') ->> 'error') like '%can sign up already%', 'reset: unknown email explained');
+reset role;
+select pg_temp.check((select count(*) from audit_log where action in ('ACCOUNT_RESET', 'TEST_BUSINESS_WIPED')) >= 3, 'reset: every reset is logged');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select public.set_mfa_required(true);
+reset role;
+select pg_temp.check(not exists (select 1 from organisations where not mfa_required), 'testmode: switching it off again covers every business');
+
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');

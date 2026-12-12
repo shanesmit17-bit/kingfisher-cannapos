@@ -1,7 +1,8 @@
 // Staff management for owners and managers (two-step verified sessions only).
 // Actions: create (manager or budtender), set_active, reset_pin.
 // Main admin only (Shane): super_update (name, role, shop, login email, active), set_password, reset_mfa,
-// invite_super (a new person straight in as a super user: owner + licensing portal).
+// invite_super (a new person straight in as a super user: owner + licensing portal),
+// reset_preview / reset_account (wipe a login so the same email can sign up from scratch; a trial business goes completely).
 import { createClient } from "npm:@supabase/supabase-js@2.87.0";
 import { isAllowedOrigin, json, preflight, PUBLISHABLE_KEY, readObject, SECRET_KEY } from "../_shared/http.ts";
 
@@ -151,6 +152,54 @@ Deno.serve(async (req) => {
       return json(req, { error: "Could not add the super user. Check the details and try again." }, 400);
     }
     return json(req, { staff_id: staff.id, staff_code: staff.staff_code });
+  }
+
+  if (action === "reset_preview" || action === "reset_account") {
+    if (!me.is_main_admin) return json(req, { error: "Only the main admin can reset accounts" }, 403);
+    const staffId = body.staff_id == null || body.staff_id === "" ? null : String(body.staff_id);
+    if (staffId !== null && !UUID.test(staffId)) return json(req, { error: "Bad request" }, 400);
+    const email = staffId ? null : String(body.email ?? "").trim().toLowerCase();
+    if (!staffId && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email ?? "")) return json(req, { error: "Type the email address of the account" }, 400);
+
+    if (action === "reset_preview") {
+      const { data, error } = await admin.rpc("admin_reset_preview", { p_actor_staff_id: me.id, p_staff_id: staffId, p_email: email });
+      if (error) return json(req, { error: "Could not look up that account. Try again." }, 400);
+      return json(req, data as Record<string, unknown>);
+    }
+
+    const { data, error } = await admin.rpc("admin_reset_account", {
+      p_actor_staff_id: me.id, p_staff_id: staffId, p_email: email, p_confirm: String(body.confirm ?? ""),
+    });
+    if (error) {
+      console.error("staff-admin: reset failed", error.message);
+      const msg = error.message ?? "";
+      return json(req, { error: /exactly|main admin|Only trial|not found|supplier|sign up already|wiped/i.test(msg) ? msg : "Could not reset the account. Nothing was changed." }, 400);
+    }
+    const result = data as { scope: string; user_ids: string[]; organisation_id: string | null; record_kept: boolean };
+    // The logins: delete them. If one is still named in history (for example licence events), free its email instead.
+    let parked = 0;
+    for (const id of result.user_ids ?? []) {
+      const del = await admin.auth.admin.deleteUser(id);
+      if (del.error) {
+        const park = await admin.auth.admin.updateUserById(id, { email: `removed-${id}@removed.invalid`, email_confirm: true, ban_duration: "876000h" });
+        if (park.error) console.error("staff-admin: login not removed", id, park.error.message); else parked++;
+      }
+    }
+    // A wiped test business: its photos and ID files too (best effort; the records are gone already).
+    if (result.organisation_id) {
+      const org = result.organisation_id;
+      const clear = async (bucket: string, prefix: string, depth: number): Promise<void> => {
+        const { data: items } = await admin.storage.from(bucket).list(prefix, { limit: 1000 });
+        const files: string[] = [];
+        for (const it of items ?? []) {
+          if (it.id) files.push(`${prefix}/${it.name}`);
+          else if (depth > 0) await clear(bucket, `${prefix}/${it.name}`, depth - 1);
+        }
+        if (files.length) await admin.storage.from(bucket).remove(files);
+      };
+      try { await clear("product-images", org, 0); await clear("member-ids", org, 1); } catch (e) { console.error("staff-admin: files not removed", org, e); }
+    }
+    return json(req, { ok: true, scope: result.scope, record_kept: result.record_kept, logins: (result.user_ids ?? []).length, parked });
   }
 
   if (action === "super_update" || action === "set_password" || action === "reset_mfa") {
