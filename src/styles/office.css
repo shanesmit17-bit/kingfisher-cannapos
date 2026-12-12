@@ -1487,3 +1487,12 @@ td.mono.inv-no { text-align: left; font-weight: 600; }
   .cs-list button { grid-template-columns: minmax(0, 1fr); }
   .cs-meta { grid-column: 1; grid-row: auto; display: flex; justify-content: space-between; align-items: center; }
 }
+
+/* ───────── Users & access: super users (licensing portal access) ───────── */
+.su-card { border-color: #f3dcc4; background: linear-gradient(135deg, #fffaf4, #fff 60%); }
+.su-list { list-style: none; margin: 14px 0 10px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 10px; }
+.su-list li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: #fff; border: 1px solid var(--line-soft); min-width: 0; }
+.su-list .avatar { flex: none; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; font: 700 13px var(--font-display); color: #fff; background: linear-gradient(135deg, #ff9f43, #e0581a); }
+.su-list li > :last-child { flex: none; }
+@media (max-width: 560px) { .su-list li { flex-wrap: wrap; } .su-list .su-who { flex-basis: calc(100% - 50px); } .su-list li > :last-child { margin-left: 50px; } }
+.su-who { display: grid; min-width: 0; flex: 1; } .su-who b, .su-who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .su-who small { color: var(--ink-muted); font-size: 12.5px; }

@@ -58,7 +58,7 @@ export default function Shell() {
   }, [token, approver, loc.pathname]);
   if (state.status !== "ready") return null;
   const { staff } = state;
-  const allowed = (i: MenuItem) => i.roles.includes(staff.role) && (!i.approvers || state.canApproveMembers) && (!i.superuser || !!staff.is_superuser);
+  const allowed = (i: MenuItem) => i.roles.includes(staff.role) && (!i.approvers || state.canApproveMembers) && (!i.superuser || !!staff.is_superuser) && (!i.mainAdmin || !!staff.is_main_admin);
   const source = ws === "hq" && isOwner ? HQ_MENU : SHOP_MENU;
   const groups = source.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
   const till = getTill();
@@ -89,7 +89,7 @@ export default function Shell() {
           <span className="avatar">{initials(staff.full_name)}</span>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 600 }}>{staff.full_name}</div>
-            <div className="small muted">{ROLE_NAME[staff.role]}{staff.is_superuser ? " · Super user" : ""}</div>
+            <div className="small muted">{ROLE_NAME[staff.role]}{staff.is_main_admin ? " · Main admin" : staff.is_superuser ? " · Super user" : ""}</div>
           </div>
         </div>
         <button className="btn small block lock-btn" title={lockLabel} onClick={() => {

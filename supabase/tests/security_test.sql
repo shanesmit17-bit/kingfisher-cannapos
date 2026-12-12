@@ -389,6 +389,7 @@ reset role;
 -- ───────────── Super user + testing mode ─────────────
 -- (the migration marks existing founding owners and switches existing businesses to testing mode; repeat it for this test business)
 update staff set is_superuser = true where role = 'owner' and created_by is null;
+update staff set is_main_admin = true where role = 'owner' and created_by is null;
 update organisations set mfa_required = false;
 select pg_temp.check((select is_superuser from staff where id = current_setting('t.owner')::uuid), 'founding owner is the super user');
 select pg_temp.check(not (select is_superuser from staff where role = 'manager' limit 1), 'manager is not a super user');
@@ -396,7 +397,7 @@ set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal1');
 select pg_temp.check(public.session_ok() and not public.mfa_required(), 'testing mode: owner works without the authenticator');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal1');
-select pg_temp.check(pg_temp.fails_with('select public.set_mfa_required(false)', '%super user%'), 'only the super user changes testing mode');
+select pg_temp.check(pg_temp.fails_with('select public.set_mfa_required(false)', '%main admin%'), 'only the main admin changes testing mode');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal1');
 select public.set_mfa_required(true);
 select pg_temp.check(not public.session_ok() and public.mfa_required(), 'with the authenticator back on, aal1 is refused');
@@ -983,6 +984,52 @@ select pg_temp.check(not (public.my_support_tickets() -> 0 ->> 'unread')::boolea
 select pg_temp.check((public.support_reply(current_setting('t.sup1')::uuid, 'Still happens on till 2') ->> 'status') = 'open', 'support: answering reopens it');
 select pg_temp.check((public.support_reply(current_setting('t.sup1')::uuid, '', true) ->> 'status') = 'closed', 'support: reporter closes it as sorted');
 reset role;
+
+-- ───────────── Super users (main admin grants the licensing portal) ─────────────
+insert into auth.users values ('00000000-0000-0000-0000-0000000000a4','investor@example.com');
+insert into platform_admins (user_id) values ('00000000-0000-0000-0000-0000000000a1') on conflict do nothing;
+select set_config('t.mgr', (select id::text from staff where user_id = '00000000-0000-0000-0000-0000000000c1'), false);
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(public.is_main_admin(), 'super: Shane is the main admin');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_super_user(%L, true)$$, current_setting('t.bud')), '%sign-in email%'), 'super: a budtender needs a sign-in email first');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_super_user(%L, false)$$, current_setting('t.owner')), '%always%'), 'super: the main admin stays a super user');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(not public.is_main_admin() and not public.is_platform_admin(), 'super: a manager has no portal');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_super_user(%L, true)$$, current_setting('t.mgr')), '%main admin%'), 'super: only the main admin makes super users');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check((select is_superuser and role = 'owner' and shop_id is null from public.set_super_user(current_setting('t.mgr')::uuid, true)), 'super: main admin makes the manager a super user (owner)');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(public.is_platform_admin() and (public.console_overview() -> 'clients') is not null, 'super: a super user opens the licensing portal');
+select pg_temp.check(pg_temp.fails_with(format($$select public.set_super_user(%L, false)$$, current_setting('t.mgr')), '%main admin%'), 'super: a super user cannot change super users');
+select pg_temp.check(pg_temp.fails_with('select public.set_mfa_required(true)', '%main admin%'), 'super: testing mode stays with the main admin');
+reset role;
+set role service_role;
+select pg_temp.check(pg_temp.fails_with(format($$select public.admin_super_update_staff(%L, %L, null, 'budtender', %L, null, null)$$, current_setting('t.mgr'), current_setting('t.owner'), current_setting('t.shop')), '%Not allowed%'), 'super: a super user cannot edit other accounts');
+select pg_temp.check(pg_temp.fails_with(format($$select public.admin_create_super_user(%L, '00000000-0000-0000-0000-0000000000a4', 'Investor', 'investor@example.com')$$, current_setting('t.mgr')), '%main admin%'), 'super: only the main admin invites super users');
+select set_config('t.inv', (public.admin_create_super_user(current_setting('t.owner')::uuid, '00000000-0000-0000-0000-0000000000a4', 'Investor', 'Investor@Example.com')).id::text, false);
+select pg_temp.check((select is_superuser and role = 'owner' and email = 'investor@example.com' and staff_code like 'GS-%' from staff where id = current_setting('t.inv')::uuid), 'super: invited by email straight in as a super user');
+select pg_temp.check((public.admin_super_update_staff(current_setting('t.owner')::uuid, current_setting('t.mgr')::uuid, null, 'manager', current_setting('t.shop')::uuid, null, null)).is_superuser = false, 'super: making them a manager again removes super user');
+reset role;
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(not public.is_platform_admin() and pg_temp.fails('select public.console_overview()'), 'super: removed super user loses the portal at once');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a4', 'aal2');
+select pg_temp.check(public.is_platform_admin() and not public.is_main_admin(), 'super: the investor opens the portal, is not main admin');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select public.set_super_user(current_setting('t.inv')::uuid, false);
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a4', 'aal2');
+select pg_temp.check(not public.is_platform_admin(), 'super: main admin takes the portal away again');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select public.set_super_user(current_setting('t.inv')::uuid, true);
+reset role;
+select pg_temp.check(pg_temp.fails_with(format($$update staff set active = false where id = %L$$, current_setting('t.owner')), '%main admin%'), 'super: main admin cannot be switched off');
+select pg_temp.check(pg_temp.fails_with(format($$update staff set role = 'manager' where id = %L$$, current_setting('t.owner')), '%main admin%'), 'super: main admin cannot be demoted');
+select pg_temp.check(pg_temp.fails_with($$delete from platform_admins where user_id = '00000000-0000-0000-0000-0000000000a1'$$, '%main admin%'), 'super: main admin keeps the portal');
+select pg_temp.check(pg_temp.fails($$update staff set is_main_admin = true where id = current_setting('t.inv')::uuid$$), 'super: there is only one main admin');
+update staff set active = false where id = current_setting('t.inv')::uuid;
+select pg_temp.check(not exists (select 1 from platform_admins where user_id = '00000000-0000-0000-0000-0000000000a4'), 'super: switching a super user off removes the portal');
+select pg_temp.check((select count(*) from audit_log where action in ('SUPER_USER_GRANTED', 'SUPER_USER_REMOVED', 'SUPER_USER_INVITED')) >= 5, 'super: every change is logged');
 
 -- ───────────── Retention ─────────────
 update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;

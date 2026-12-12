@@ -5,10 +5,11 @@ import { staffAdmin } from "../lib/api";
 import { supabase, friendlyError, type Role, type Shop, type Staff } from "../lib/supabase";
 
 const ROLE_NAME: Record<Role, string> = { owner: "Owner", manager: "Manager", budtender: "Budtender", support: "Support" };
-type Dialog = { kind: "edit" | "password" | "pin"; s: Staff } | null;
+type Dialog = { kind: "edit" | "password" | "pin"; s: Staff } | { kind: "invite" } | null;
+type Choice = Role | "super";
 
-// Super user only: every account in the business, role changes, sign-in details, password/PIN/authenticator resets,
-// and the testing-mode switch for the authenticator step.
+// Main admin only (Shane): every account in the business, role changes (incl. super user = owner + licensing portal),
+// sign-in details, password/PIN/authenticator resets, and the testing-mode switch for the authenticator step.
 export default function UsersPage() {
   const { state } = useAuth();
   const me = state.status === "ready" ? state.staff : null;
@@ -53,12 +54,34 @@ export default function UsersPage() {
   const shopName = (id: string | null) => shops.find((s) => s.id === id)?.name ?? (id ? "Archived shop" : "All shops");
   const shown = staff.filter((s) => !q.trim() || `${s.full_name} ${s.staff_code} ${s.email ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()));
 
-  if (!me?.is_superuser) return <div className="card empty">Only the super user can open this page.</div>;
+  if (!me?.is_main_admin) return <div className="card empty">Only the main admin can open this page.</div>;
+
+  const supers = staff.filter((s) => s.is_superuser && s.active);
+  // Role changes go in two steps when super user is involved: the Console access, then the account itself.
+  async function saveEdit(s: Staff, body: Record<string, unknown>, choice: Choice) {
+    const wasSuper = !!s.is_superuser;
+    if (wasSuper && choice !== "super") {
+      const { error: err } = await supabase.rpc("set_super_user", { p_staff_id: s.id, p_on: false });
+      if (err) throw err;
+    }
+    await staffAdmin({ action: "super_update", staff_id: s.id, ...body });
+    if (!wasSuper && choice === "super") {
+      const { error: err } = await supabase.rpc("set_super_user", { p_staff_id: s.id, p_on: true });
+      if (err) throw err;
+    }
+  }
+  async function removeSuper(s: Staff) {
+    if (!confirm(`Take the licensing portal away from ${s.full_name}? They stay an owner of the business.`)) return;
+    await run(`${s.full_name} is no longer a super user.`, async () => {
+      const { error: err } = await supabase.rpc("set_super_user", { p_staff_id: s.id, p_on: false });
+      if (err) throw err;
+    });
+  }
 
   return (
     <>
       <div>
-        <div className="row" style={{ gap: 10 }}><span className="su-badge"><Icon name="crown" size={13} />Super user</span><span className="eyebrow">Admin</span></div>
+        <div className="row" style={{ gap: 10 }}><span className="su-badge"><Icon name="crown" size={13} />Main admin</span><span className="eyebrow">Admin</span></div>
         <h1 style={{ marginTop: 8 }}>Users &amp; access</h1>
         <p className="muted" style={{ marginTop: 6 }}>Edit any account, change roles and shops, and reset sign-in details. Every change is recorded in the audit log.</p>
       </div>
@@ -81,6 +104,28 @@ export default function UsersPage() {
         </div>
       </div>
 
+      <div className="card su-card">
+        <div className="row-between" style={{ flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <h3>Licensing portal access</h3>
+            <p className="small muted" style={{ marginTop: 4 }}>Super users are owners who can also open the KingFisher Console: licences, billing, market suppliers and support. Only you can add or remove them, and nobody can remove you.</p>
+          </div>
+          <button className="btn primary" onClick={() => setDialog({ kind: "invite" })}><Icon name="plus" size={16} />Add a super user</button>
+        </div>
+        <ul className="su-list">
+          {supers.map((s) => (
+            <li key={s.id}>
+              <span className="avatar">{s.full_name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
+              <span className="su-who"><b>{s.full_name}</b><small>{s.email ?? s.staff_code}</small></span>
+              {s.is_main_admin
+                ? <span className="su-badge"><Icon name="crown" size={13} />Main admin</span>
+                : <button className="btn small ghost" disabled={busy} onClick={() => void removeSuper(s)}>Remove</button>}
+            </li>
+          ))}
+        </ul>
+        <p className="small muted">Someone who already has an account? Press <b>Edit</b> on their row below and choose <b>Super user</b>.</p>
+      </div>
+
       <div className="card table-wrap">
         <div className="row-between" style={{ flexWrap: "wrap", gap: 12 }}>
           <h3>All accounts ({staff.length})</h3>
@@ -91,8 +136,8 @@ export default function UsersPage() {
           <tbody>
             {shown.map((s) => (
               <tr key={s.id}>
-                <td><b>{s.full_name}</b><div className="small muted mono">{s.staff_code}{s.is_superuser ? " · Super user" : ""}</div></td>
-                <td><span className={`badge ${s.role}`}>{ROLE_NAME[s.role]}</span></td>
+                <td><b>{s.full_name}</b><div className="small muted mono">{s.staff_code}{s.is_main_admin ? " · Main admin" : ""}</div></td>
+                <td>{s.is_superuser ? <span className="su-badge"><Icon name="crown" size={12} />Super user</span> : <span className={`badge ${s.role}`}>{ROLE_NAME[s.role]}</span>}</td>
                 <td className="muted">{shopName(s.shop_id)}</td>
                 <td className="muted small">{s.role === "budtender" ? "Staff code + PIN" : s.email ?? "—"}</td>
                 <td>{s.active ? <span className="badge ok">Active</span> : <span className="badge off">Off</span>}</td>
@@ -116,7 +161,9 @@ export default function UsersPage() {
       </div>
 
       {dialog?.kind === "edit" && <EditDialog s={dialog.s} shops={shops} self={dialog.s.id === me.id} busy={busy} onClose={() => setDialog(null)}
-        onSave={(body) => void run(`${dialog.s.full_name} saved.`, () => staffAdmin({ action: "super_update", staff_id: dialog.s.id, ...body }))} />}
+        onSave={(body, choice) => void run(`${dialog.s.full_name} saved.`, () => saveEdit(dialog.s, body, choice))} />}
+      {dialog?.kind === "invite" && <InviteDialog busy={busy} onClose={() => setDialog(null)}
+        onSave={(name, email) => void run(`Invite sent to ${email}. Once they choose a password from the email, they can open the licensing portal.`, () => staffAdmin({ action: "invite_super", full_name: name, email }))} />}
       {dialog?.kind === "password" && <SecretDialog title={`New password for ${dialog.s.full_name}`} hint="At least 8 characters. Tell them in person, not by message." type="password" busy={busy} onClose={() => setDialog(null)}
         onSave={(v) => void run(`${dialog.s.full_name}'s password was changed.`, () => staffAdmin({ action: "set_password", staff_id: dialog.s.id, password: v }))} />}
       {dialog?.kind === "pin" && <SecretDialog title={`New PIN for ${dialog.s.full_name}`} hint="6 digits, used to sign in on a till." type="pin" busy={busy} onClose={() => setDialog(null)}
@@ -125,9 +172,10 @@ export default function UsersPage() {
   );
 }
 
-function EditDialog({ s, shops, self, busy, onClose, onSave }: { s: Staff; shops: Shop[]; self: boolean; busy: boolean; onClose: () => void; onSave: (b: Record<string, unknown>) => void }) {
+function EditDialog({ s, shops, self, busy, onClose, onSave }: { s: Staff; shops: Shop[]; self: boolean; busy: boolean; onClose: () => void; onSave: (b: Record<string, unknown>, choice: Choice) => void }) {
   const [name, setName] = useState(s.full_name);
-  const [role, setRole] = useState<Role>(s.role);
+  const [choice, setChoice] = useState<Choice>(s.is_superuser ? "super" : s.role);
+  const role: Role = choice === "super" ? "owner" : choice;
   const [shop, setShop] = useState(s.shop_id ?? shops[0]?.id ?? "");
   const [email, setEmail] = useState(s.email ?? "");
   const [password, setPassword] = useState("");
@@ -139,7 +187,7 @@ function EditDialog({ s, shops, self, busy, onClose, onSave }: { s: Staff; shops
     onSave({
       full_name: name.trim(), role, shop_id: role === "owner" ? null : shop, active,
       email: role === "budtender" ? null : email.trim(), ...(promoting || password ? { password } : {}),
-    });
+    }, choice);
   }
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label={`Edit ${s.full_name}`}>
@@ -148,11 +196,12 @@ function EditDialog({ s, shops, self, busy, onClose, onSave }: { s: Staff; shops
         <div className="field"><label htmlFor="u-n">Full name</label><input id="u-n" className="input" value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={120} /></div>
         <div className="field"><label>Role</label>
           <div className="segmented" role="radiogroup" aria-label="Role">
-            {(["owner", "manager", "budtender"] as Role[]).map((r) => (
-              <button key={r} type="button" role="radio" aria-checked={role === r} disabled={self && r !== "owner"} onClick={() => setRole(r)}>{ROLE_NAME[r]}</button>
+            {(["super", "owner", "manager", "budtender"] as Choice[]).map((r) => (
+              <button key={r} type="button" role="radio" aria-checked={choice === r} disabled={self && r !== choice} onClick={() => setChoice(r)}>{r === "super" ? "Super user" : ROLE_NAME[r]}</button>
             ))}
           </div>
-          {self && <span className="small muted">You can't change your own role.</span>}
+          {self && <p className="small muted" style={{ margin: "6px 0 0" }}>You're the main admin: your role can't change.</p>}
+          {!self && choice === "super" && <p className="small muted" style={{ margin: "6px 0 0" }}>Owner of the business, plus the licensing portal (KingFisher Console).</p>}
         </div>
         {role !== "owner" && (
           <div className="field"><label htmlFor="u-s">Shop</label>
@@ -189,6 +238,23 @@ function SecretDialog({ title, hint, type, busy, onClose, onSave }: { title: str
           <span className="small muted">{hint}</span>
         </div>
         <button className="btn primary" disabled={!ok || busy}>{busy ? "Saving…" : "Save"}</button>
+      </form>
+    </div>
+  );
+}
+
+function InviteDialog({ busy, onClose, onSave }: { busy: boolean; onClose: () => void; onSave: (name: string, email: string) => void }) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const ok = name.trim().length >= 2 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-label="Add a super user">
+      <form className="modal-card form" onSubmit={(e) => { e.preventDefault(); if (ok) onSave(name.trim(), email.trim().toLowerCase()); }}>
+        <div className="row-between"><h3>Add a super user</h3><button type="button" className="btn small ghost" onClick={onClose}>Close</button></div>
+        <p className="small muted">They get an email to choose a password. Then they sign in like you do and see the licensing portal. They join this business as an owner.</p>
+        <div className="field"><label htmlFor="iv-n">Full name</label><input id="iv-n" className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={120} /></div>
+        <div className="field"><label htmlFor="iv-e">Email</label><input id="iv-e" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+        <button className="btn primary" disabled={!ok || busy}>{busy ? "Sending…" : "Send invite"}</button>
       </form>
     </div>
   );

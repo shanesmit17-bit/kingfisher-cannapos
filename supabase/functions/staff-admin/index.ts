@@ -1,6 +1,7 @@
 // Staff management for owners and managers (two-step verified sessions only).
 // Actions: create (manager or budtender), set_active, reset_pin.
-// Super user only (the founding owner): super_update (name, role, shop, login email, active), set_password, reset_mfa.
+// Main admin only (Shane): super_update (name, role, shop, login email, active), set_password, reset_mfa,
+// invite_super (a new person straight in as a super user: owner + licensing portal).
 import { createClient } from "npm:@supabase/supabase-js@2.87.0";
 import { isAllowedOrigin, json, preflight, PUBLISHABLE_KEY, readObject, SECRET_KEY } from "../_shared/http.ts";
 
@@ -27,7 +28,7 @@ Deno.serve(async (req) => {
     global: { headers: { Authorization: authHeader } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data: me, error: meErr } = await caller.rpc("current_staff").single<{ id: string | null; role: string; shop_id: string | null; organisation_id: string; is_superuser: boolean }>();
+  const { data: me, error: meErr } = await caller.rpc("current_staff").single<{ id: string | null; role: string; shop_id: string | null; organisation_id: string; is_superuser: boolean; is_main_admin?: boolean }>();
   const { data: sessionOk } = await caller.rpc("session_ok");
   if (meErr || !me?.id || !sessionOk || !["owner", "manager"].includes(me.role)) {
     return json(req, { error: "Only a verified owner or manager can manage staff" }, 403);
@@ -123,8 +124,37 @@ Deno.serve(async (req) => {
     return json(req, { ok: true });
   }
 
+  if (action === "invite_super") {
+    if (!me.is_main_admin) return json(req, { error: "Only the main admin can add super users" }, 403);
+    const fullName = String(body.full_name ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
+    if (fullName.length < 2 || fullName.length > 120 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      return json(req, { error: "Check the name and email address" }, 400);
+    }
+    const { data: reserved } = await admin.rpc("licence_email_reserved", { p_email: email });
+    if (reserved !== false) return json(req, { error: "That email is waiting to set up its own CannaPOS business. Use another email." }, 400);
+    const origin = req.headers.get("origin") ?? "";
+    const created = await admin.auth.admin.inviteUserByEmail(email, isAllowedOrigin(origin) ? { redirectTo: `${origin}/set-password` } : undefined);
+    if (created.error || !created.data.user) {
+      const exists = /already|registered|exists/i.test(created.error?.message ?? "");
+      return json(req, { error: exists ? "That email already has an account. If they work here, make them a super user from their row instead." : "Could not send the invite. Try again." }, 400);
+    }
+    const userId = created.data.user.id;
+    const { data: staff, error } = await admin.rpc("admin_create_super_user", {
+      p_actor_staff_id: me.id, p_user_id: userId, p_full_name: fullName, p_email: email,
+    }).single<{ id: string; staff_code: string }>();
+    if (error || !staff) {
+      const { data: saved } = await admin.from("staff").select("id, staff_code").eq("user_id", userId).maybeSingle();
+      if (saved) return json(req, { staff_id: saved.id, staff_code: saved.staff_code });
+      try { await admin.auth.admin.deleteUser(userId); } catch (e) { console.error("staff-admin: orphan account not removed", userId, e); }
+      console.error("staff-admin: invite_super failed", error?.message);
+      return json(req, { error: "Could not add the super user. Check the details and try again." }, 400);
+    }
+    return json(req, { staff_id: staff.id, staff_code: staff.staff_code });
+  }
+
   if (action === "super_update" || action === "set_password" || action === "reset_mfa") {
-    if (!me.is_superuser) return json(req, { error: "Only the super user can do this" }, 403);
+    if (!me.is_main_admin) return json(req, { error: "Only the main admin can do this" }, 403);
     const staffId = String(body.staff_id ?? "");
     if (!UUID.test(staffId)) return json(req, { error: "Bad request" }, 400);
     const { data: target } = await admin.from("staff").select("id, user_id, role, email, organisation_id").eq("id", staffId).maybeSingle();
