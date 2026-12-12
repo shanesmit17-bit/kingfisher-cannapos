@@ -31,9 +31,9 @@ export default function SupplierSignUp() {
 
   return (
     <div className="split">
-      <BrandPanel product="KingFisher Market" />
+      <BrandPanel sub="Reach CannaPOS shops on KingFisher Market. Free to list." />
       <main className="panel">
-        <div className="meta"><Link to="/manager">Already a supplier? Sign in</Link></div>
+        <div className="meta"><Link to="/signin">Already a supplier? Sign in</Link></div>
         {!sent ? (
           <div className="inner su su-wide">
             <div>

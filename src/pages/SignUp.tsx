@@ -30,9 +30,9 @@ export default function SignUp() {
 
   return (
     <div className="split">
-      <BrandPanel product="Start your free trial" />
+      <BrandPanel sub="Members, stock and a fast counter till. Free for 14 days, no card needed." />
       <main className="panel">
-        <div className="meta"><Link to="/manager">Already have an account? Sign in</Link></div>
+        <div className="meta"><Link to="/signin">Already have an account? Sign in</Link></div>
         {!sent ? (
           <div className="inner su">
             <div>
