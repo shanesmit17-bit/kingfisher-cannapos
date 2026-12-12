@@ -3,8 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-
 import { AuthProvider, useAuth } from "./lib/auth";
 import { isConfigured } from "./lib/supabase";
 import Shell from "./components/Shell";
-import TillSignIn from "./pages/TillSignIn";
-import ManagerSignIn from "./pages/ManagerSignIn";
+import SignIn from "./pages/SignIn";
 import SetPassword from "./pages/SetPassword";
 import Mfa from "./pages/Mfa";
 import Setup from "./pages/Setup";
@@ -96,8 +95,8 @@ function Gate() {
     case "signed-out":
       return (
         <Suspense fallback={<Loading />}><Routes>
-          <Route path="/manager" element={<ManagerSignIn />} />
-          <Route path="/signin" element={<TillSignIn />} />
+          <Route path="/manager" element={<SignIn />} />
+          <Route path="/signin" element={<SignIn />} />
           <Route path="/signup" element={<SignUp />} />
           <Route path="/supply" element={<SupplierSignUp />} />
           <Route path="*" element={<Navigate to="/signin" replace />} />

@@ -36,7 +36,7 @@ Then **Actions → Deploy database → Run workflow**. Green tick = the database
 ## D. First sign-in (owner)
 
 1. Supabase → **Authentication → Users → Add user → Create new user**: your email and a strong password, tick "Auto confirm".
-2. Open the Cloudflare address → **Manager or owner sign-in** → sign in.
+2. Open the Cloudflare address → pick **Owner or manager** → sign in.
 3. Fill in **Set up your business**.
 4. Scan the QR code with Google or Microsoft Authenticator, type the code. You're in.
 5. **Tills → Register this device as a till** on the counter tablet, then **Staff → Add staff member** for each budtender.
