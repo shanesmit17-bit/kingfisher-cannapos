@@ -111,10 +111,11 @@ export default function Launcher() {
             <span className="lt-t"><h3>Open a till</h3><p>Sell on this device, tagged to you.</p></span>
             <span className="lt-go"><Icon name="right" size={18} /></span>
           </Link>
-          <div className="lt lt-h lt-soon" aria-disabled="true">
-            <span className="lt-ic light"><Icon name="supplier" size={24} /></span>
-            <span className="lt-t"><h3>Supplier market <span className="phase">COMING SOON</span></h3><p>Order stock straight from approved suppliers.</p></span>
-          </div>
+          <Link className="lt lt-h" to="/market">
+            <span className="lt-ic light"><Icon name="store" size={24} /></span>
+            <span className="lt-t"><h3>KingFisher Market</h3><p>Order stock straight from approved suppliers, delivered into your stock.</p></span>
+            <span className="lt-go"><Icon name="right" size={18} /></span>
+          </Link>
           {staff.is_superuser && (
             <Link className="lt lt-h lt-su" to="/console" onClick={() => setWorkspace("hq")}>
               <span className="lt-ic ember"><Icon name="crown" size={24} /></span>

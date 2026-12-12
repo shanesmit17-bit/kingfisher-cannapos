@@ -5,6 +5,7 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { money, useShopChoice } from "../lib/products";
 import { PO_STATUS, fmtDay, poTotal, type PoStatus, type PurchaseOrder } from "../lib/orders";
 import Icon from "../components/Icon";
+import { MARKET_STATUS } from "../lib/market";
 
 // Phase E: purchase orders for one shop. Draft -> Sent -> (Part) received.
 type Tab = "open" | "draft" | "received" | "cancelled" | "all";
@@ -55,6 +56,7 @@ export default function OrdersPage() {
               {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           )}
+          <button className="btn" onClick={() => nav("/market")}><Icon name="store" size={18} /> KingFisher Market</button>
           <button className="btn primary" onClick={() => nav("/orders/new")}><Icon name="plus" size={18} /> New order</button>
         </div>
       </div>
@@ -85,12 +87,12 @@ export default function OrdersPage() {
           <div className="inv-foot">{tab === "open" ? "No orders waiting for delivery." : "Nothing here yet."} Start one with <b>New order</b>; low-stock products are suggested for you.</div>
         )}
         {rows.map((o) => {
-          const [label, tone] = PO_STATUS[o.status];
+          const [label, tone] = o.market_status && o.status !== "received" && o.status !== "part_received" ? MARKET_STATUS[o.market_status] : PO_STATUS[o.status];
           const lines = o.purchase_order_lines ?? [];
           const left = lines.filter((l) => Number(l.received_qty) < Number(l.qty)).length;
           return (
             <button key={o.id} className="inv-row po-grid" onClick={() => nav(`/orders/${o.id}`)}>
-              <span className="nm"><b>{o.po_no}</b><small>{o.note ?? ""}</small></span>
+              <span className="nm"><b>{o.po_no}{o.market_supplier_id && <em className="mk-tag">Market</em>}</b><small>{o.note ?? ""}</small></span>
               <span className="nm"><b>{o.suppliers?.name ?? "–"}</b><small>{o.suppliers?.contact_name ?? ""}</small></span>
               <span><span className={`pill ${tone}`}>{label}</span>{o.status === "part_received" && <small className="po-left">{left} line{left === 1 ? "" : "s"} short</small>}</span>
               <span className="r cv">{lines.length}</span>

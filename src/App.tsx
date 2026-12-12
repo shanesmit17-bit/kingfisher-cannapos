@@ -46,6 +46,20 @@ import ImportPage from "./pages/ImportPage";
 import BillingPage from "./pages/BillingPage";
 import InvoicePage from "./pages/InvoicePage";
 import ConsoleBillingPage from "./pages/ConsoleBillingPage";
+import ConsoleMarketPage from "./pages/ConsoleMarketPage";
+import MarketPage from "./pages/market/MarketPage";
+import MarketListingPage from "./pages/market/MarketListingPage";
+import MarketSupplierPage from "./pages/market/MarketSupplierPage";
+import MarketCartPage from "./pages/market/MarketCartPage";
+import SupplierShell from "./components/SupplierShell";
+import SupplierSignUp from "./pages/supplier/SupplierSignUp";
+import SupplierClaim from "./pages/supplier/SupplierClaim";
+import SupplierHome from "./pages/supplier/SupplierHome";
+import SupplierListings from "./pages/supplier/SupplierListings";
+import ListingEditor from "./pages/supplier/ListingEditor";
+import SupplierOrders from "./pages/supplier/SupplierOrders";
+import SupplierOrder from "./pages/supplier/SupplierOrder";
+import SupplierProfile from "./pages/supplier/SupplierProfile";
 import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
 
 // A fresh profile for every member, so nothing from the previous member can be shown or acted on.
@@ -63,6 +77,11 @@ function KeyedOrder() {
   return <OrderPage key={id} />;
 }
 
+function KeyedListing() {
+  const { id } = useParams();
+  return <ListingEditor key={id ?? "new"} />;
+}
+
 function Gate() {
   const { state, locked } = useAuth();
   if (state.status === "ready" && locked) return <PinLock />;
@@ -75,7 +94,27 @@ function Gate() {
           <Route path="/manager" element={<ManagerSignIn />} />
           <Route path="/signin" element={<TillSignIn />} />
           <Route path="/signup" element={<SignUp />} />
+          <Route path="/supply" element={<SupplierSignUp />} />
           <Route path="*" element={<Navigate to="/signin" replace />} />
+        </Routes>
+      );
+    case "supplier-claim":
+      return <SupplierClaim />;
+    case "supplier":
+      // KingFisher Market suppliers get their own portal, never the shop screens.
+      return (
+        <Routes>
+          <Route path="/set-password" element={<SetPassword />} />
+          <Route element={<SupplierShell />}>
+            <Route path="supplier" element={<SupplierHome />} />
+            <Route path="supplier/listings" element={<SupplierListings />} />
+            <Route path="supplier/listings/new" element={<KeyedListing />} />
+            <Route path="supplier/listings/:id" element={<KeyedListing />} />
+            <Route path="supplier/orders" element={<SupplierOrders />} />
+            <Route path="supplier/orders/:id" element={<SupplierOrder />} />
+            <Route path="supplier/profile" element={<SupplierProfile />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/supplier" replace />} />
         </Routes>
       );
     case "needs-setup":
@@ -125,6 +164,10 @@ function Gate() {
             {lead && <Route path="suppliers/:id" element={<KeyedSupplier />} />}
             {lead && <Route path="orders" element={<OrdersPage />} />}
             {lead && <Route path="tabs" element={<TabsPage />} />}
+            {lead && <Route path="market" element={<MarketPage />} />}
+            {lead && <Route path="market/l/:id" element={<MarketListingPage />} />}
+            {lead && <Route path="market/s/:id" element={<MarketSupplierPage />} />}
+            {lead && <Route path="market/cart" element={<MarketCartPage />} />}
             {lead && <Route path="orders/new" element={<OrderPage />} />}
             {lead && <Route path="orders/:id" element={<KeyedOrder />} />}
             {lead && <Route path="staff" element={<StaffPage />} />}
@@ -138,6 +181,7 @@ function Gate() {
             {state.staff.role === "owner" && <Route path="shops/:id" element={<ShopPage />} />}
             {state.staff.is_superuser && <Route path="users" element={<UsersPage />} />}
             {state.staff.is_superuser && <Route path="console" element={<ConsolePage />} />}
+            {state.staff.is_superuser && <Route path="console/market" element={<ConsoleMarketPage />} />}
             {state.staff.is_superuser && <Route path="console/billing" element={<ConsoleBillingPage />} />}
             {state.staff.is_superuser && <Route path="console/billing/invoices/:id" element={<InvoicePage />} />}
           </Route>

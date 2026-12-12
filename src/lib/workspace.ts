@@ -23,6 +23,7 @@ export const SHOP_MENU: MenuGroup[] = [
     { to: "/products", label: "Inventory", icon: "products", roles: ALL },
     { to: "/stock", label: "Stock movements", icon: "stock", roles: LEAD },
     { to: "/orders", label: "Purchase orders", icon: "truck", roles: LEAD },
+    { to: "/market", label: "KingFisher Market", icon: "store", roles: LEAD },
     { to: "/stock-take", label: "Stock take", icon: "target", roles: ALL },
     { to: "/suppliers", label: "Suppliers", icon: "supplier", roles: LEAD },
     { to: "/import", label: "Import data", icon: "arrowup", roles: LEAD },
@@ -56,7 +57,7 @@ export const HQ_MENU: MenuGroup[] = [
   ] },
   { label: "Growth", items: [
     { to: "/rewards", label: "Rewards", icon: "star", roles: OWNER },
-    { to: "#market", label: "Supplier market", icon: "supplier", roles: OWNER, soon: true },
+    { to: "/market", label: "KingFisher Market", icon: "store", roles: OWNER },
   ] },
   { label: "Business", items: [
     { to: "/settings", label: "Business settings", icon: "key", roles: OWNER },
@@ -66,9 +67,10 @@ export const HQ_MENU: MenuGroup[] = [
   { label: "KingFisher", items: [
     { to: "/console", label: "Licensing portal", icon: "crown", roles: OWNER, superuser: true },
     { to: "/console/billing", label: "Billing & plans", icon: "invoice", roles: OWNER, superuser: true },
+    { to: "/console/market", label: "Market suppliers", icon: "store", roles: OWNER, superuser: true },
   ] },
 ];
 
 // Screens that only exist in Owner HQ switch the menu to HQ when opened directly.
-export const HQ_ONLY = ["/hq", "/shops", "/users", "/console", "/console/billing", "/settings", "/billing"];
+export const HQ_ONLY = ["/hq", "/shops", "/users", "/console", "/console/billing", "/console/market", "/settings", "/billing"];
 export const SHOP_ONLY = ["/today", "/checkout", "/products", "/stock", "/members", "/approvals", "/tills", "/cash-up", "/sales", "/suppliers", "/orders", "/tabs"];
