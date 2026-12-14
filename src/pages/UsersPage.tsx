@@ -196,7 +196,7 @@ export default function UsersPage() {
           ? `Login created for ${String(b.email)}. They sign in with that password and land in the setup wizard for ${String(b.business_name)}.`
           : `Super user ${String(b.full_name)} created. They sign in with that password.`, () => staffAdmin({ action: "create_login", ...b }))} />}
       {dialog?.kind === "purge" && <PurgeDialog email={dialog.email} busy={busy} onClose={() => setDialog(null)}
-        onPurge={(typed) => void run(`${dialog.email} was purged. It can now sign up as a first-time user.`, async () => { await staffAdmin({ action: "purge_login", email: dialog.email, confirm: typed }); setPurgeEmail(""); })} />}
+        onPurge={(typed, orgs) => void run(`${dialog.email} was purged. It can now sign up as a first-time user.`, async () => { await staffAdmin({ action: "purge_login", email: dialog.email, confirm: typed, expect_orgs: orgs }); setPurgeEmail(""); })} />}
       {dialog?.kind === "reset" && <ResetDialog staffId={dialog.staffId} email={dialog.email} busy={busy} onClose={() => setDialog(null)}
         onReset={(confirmText, label) => void run(label, async () => { await staffAdmin({ action: "reset_account", staff_id: dialog.staffId ?? null, email: dialog.email ?? null, confirm: confirmText }); setResetEmail(""); })} />}
       {dialog?.kind === "edit" && <EditDialog s={dialog.s} shops={shops} self={dialog.s.id === me.id} busy={busy} onClose={() => setDialog(null)}
@@ -420,7 +420,7 @@ type PurgePreview = {
 };
 
 // Main admin only: lists everything tied to the email, then asks to type it before anything is deleted.
-function PurgeDialog({ email, busy, onClose, onPurge }: { email: string; busy: boolean; onClose: () => void; onPurge: (typed: string) => void }) {
+function PurgeDialog({ email, busy, onClose, onPurge }: { email: string; busy: boolean; onClose: () => void; onPurge: (typed: string, orgs: string[]) => void }) {
   const [p, setP] = useState<PurgePreview | null>(null);
   const [typed, setTyped] = useState("");
   useEffect(() => {
@@ -433,7 +433,7 @@ function PurgeDialog({ email, busy, onClose, onPurge }: { email: string; busy: b
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="Purge login">
-      <form className="modal-card form" onSubmit={(e) => { e.preventDefault(); if (ok) onPurge(typed.trim()); }}>
+      <form className="modal-card form" onSubmit={(e) => { e.preventDefault(); if (ok) onPurge(typed.trim(), (p?.businesses ?? []).map((b) => b.organisation_id)); }}>
         <div className="row-between"><h3>Purge login</h3><button type="button" className="btn small ghost" onClick={onClose}>Close</button></div>
         {!p && <p className="small muted">Looking up everything tied to {email}…</p>}
         {p?.error && <div className="error" role="alert">{p.error}</div>}

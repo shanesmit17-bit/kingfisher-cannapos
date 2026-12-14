@@ -63,18 +63,24 @@ revoke all on function public.admin_purge_preview(uuid, text) from public, anon,
 grant execute on function public.admin_purge_preview(uuid, text) to service_role;
 
 -- Returns the sign-ins the staff-admin function must delete, and the wiped businesses (for their files).
-create or replace function public.admin_purge_login(p_actor_staff_id uuid, p_email text, p_confirm text)
+-- p_expect_orgs: the businesses the main admin saw in the preview. If the scope changed since, nothing happens.
+create or replace function public.admin_purge_login(p_actor_staff_id uuid, p_email text, p_confirm text, p_expect_orgs uuid[] default '{}')
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   a public.staff; plan jsonb; v_email text; x jsonb; t public.staff; v_users uuid[]; v_orgs uuid[] := '{}'; v_kept int := 0;
 begin
   select * into a from public.staff where id = p_actor_staff_id and active and is_main_admin;
   if a.id is null then raise exception 'Only the main admin can purge logins'; end if;
+  -- Same lock as business setup / licence grants, taken BEFORE the plan, so the plan can't go stale underneath us.
+  perform pg_advisory_xact_lock(hashtext(lower(trim(coalesce(p_email, '')))));
   plan := private.purge_plan(a, p_email);
   if plan ? 'error' then raise exception '%', plan ->> 'error'; end if;
   v_email := plan ->> 'email';
   if lower(trim(coalesce(p_confirm, ''))) <> v_email then raise exception 'Type % exactly to confirm', v_email; end if;
-  perform pg_advisory_xact_lock(hashtext(v_email));
+  if (select coalesce(array_agg((b ->> 'organisation_id')::uuid order by b ->> 'organisation_id'), '{}') from jsonb_array_elements(plan -> 'businesses') b)
+     is distinct from (select coalesce(array_agg(o order by o::text), '{}') from unnest(coalesce(p_expect_orgs, '{}')) o) then
+    raise exception 'This account changed since you looked. Close and look it up again. Nothing was changed.';
+  end if;
   select coalesce(array_agg(id), '{}') into v_users from auth.users where lower(email) = v_email;
 
   -- Whole businesses this email owns alone (their other logins go too).
@@ -113,7 +119,8 @@ begin
       delete from public.market_listings where supplier_id = (x ->> 'supplier_id')::uuid;
       delete from public.market_suppliers where id = (x ->> 'supplier_id')::uuid;
     exception when foreign_key_violation then
-      update public.market_suppliers set email = null, status = 'declined', review_note = 'Login purged'
+      -- Has orders: keep the record for the shops' history, free the email (it is required and unique).
+      update public.market_suppliers set email = 'removed-' || id || '@removed.invalid', status = 'declined', review_note = 'Login purged'
        where id = (x ->> 'supplier_id')::uuid;
     end;
   end loop;
@@ -135,5 +142,5 @@ begin
                              'waiting_licences', plan -> 'waiting_licences', 'records_kept', v_kept));
   return jsonb_build_object('user_ids', to_jsonb(v_users), 'organisation_ids', to_jsonb(v_orgs), 'records_kept', v_kept);
 end $$;
-revoke all on function public.admin_purge_login(uuid, text, text) from public, anon, authenticated;
-grant execute on function public.admin_purge_login(uuid, text, text) to service_role;
+revoke all on function public.admin_purge_login(uuid, text, text, uuid[]) from public, anon, authenticated;
+grant execute on function public.admin_purge_login(uuid, text, text, uuid[]) to service_role;
