@@ -47,12 +47,12 @@ begin
   return v_id;
 end $$;
 
--- True when a till was ever used: anyone signed in on it (it may hold offline sales not sent yet),
+-- True when a till was ever used or is paired now: a paired device may hold offline sales not sent yet,
 -- or it has sales, refunds, cash-ups or tab payments. A used till keeps its ID and shop for good.
 create or replace function private.till_has_history(p_till_id uuid)
 returns boolean language sql stable security definer set search_path = public
 as $$
-  select exists (select 1 from public.tills where id = p_till_id and last_seen_at is not null)
+  select exists (select 1 from public.tills where id = p_till_id and (last_seen_at is not null or paired_at is not null))
       or exists (select 1 from public.sales where till_id = p_till_id) or exists (select 1 from public.refunds where till_id = p_till_id)
       or exists (select 1 from public.cash_ups where till_id = p_till_id) or exists (select 1 from public.account_payments where till_id = p_till_id)
 $$;
@@ -70,7 +70,7 @@ begin
       raise exception 'Only the owner can move a till to another shop';
     end if;
     if private.till_has_history(v.id) then
-      raise exception 'This till has already been used, so it stays with its shop. Add a new till in the other shop instead.';
+      raise exception 'This till is paired or has been used, so it stays with its shop. Unpair it first if it was never used, or add a new till in the other shop.';
     end if;
     delete from public.till_secrets where till_id = v.id;
     delete from public.staff_till_binding where till_id = v.id;

@@ -119,9 +119,10 @@ export default function TillsPage() {
     const moved = tills.find((x) => x.id === edit.id)?.shop_id !== edit.shopId;
     const ok = await run(() => supabase.rpc("update_till", { p_till_id: edit.id, p_name: edit.name, p_shop_id: edit.shopId }), moved ? "Till moved. Pair a device to it again." : "Till saved.");
     if (!ok) return;
-    if (moved && thisTill?.tillId === edit.id) { forgetTill(); setThisTill(null); }
-    else if (thisTill?.tillId === edit.id) {
-      const reg = { ...thisTill, tillName: edit.name.trim(), shopId: edit.shopId, shopName: shopName(edit.shopId) };
+    const cur = getTill(); // re-read: the reload may have cleared it
+    if (moved && cur?.tillId === edit.id) { forgetTill(); setThisTill(null); }
+    else if (cur?.tillId === edit.id) {
+      const reg = { ...cur, tillName: edit.name.trim(), shopId: edit.shopId, shopName: shopName(edit.shopId) };
       saveTill(reg); setThisTill(reg);
     }
     setEdit(null);
