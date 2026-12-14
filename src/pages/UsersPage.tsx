@@ -41,8 +41,9 @@ export default function UsersPage() {
   async function run(label: string, fn: () => Promise<unknown>) {
     setError(""); setMsg(""); setBusy(true);
     try { await fn(); setMsg(label); setDialog(null); await load(); }
-    catch (e) { setError(friendlyError(e)); }
-    finally { setBusy(false); }
+    // Close the dialog so the message is not hidden behind it, and bring it into view.
+    catch (e) { setError(friendlyError(e)); setDialog(null); }
+    finally { setBusy(false); window.scrollTo({ top: 0, behavior: "smooth" }); }
   }
 
   async function toggleMfa(on: boolean) {
