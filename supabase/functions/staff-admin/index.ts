@@ -295,10 +295,13 @@ Deno.serve(async (req) => {
       return json(req, { ok: true, staff_code: staff.staff_code });
     }
     // Owner: the licence is granted as the main admin (console rules apply), then the owner sets up their business.
-    const { error } = await caller.rpc("console_grant", { p: { email, business_name: business, package: pkg, shops_allowed: 1, note: `Login created by main admin for ${fullName}` } });
+    // A unique note marks the licence this request makes, so a lost answer can be checked afterwards.
+    const note = `Login created by main admin for ${fullName} (ref ${crypto.randomUUID()})`;
+    const { error } = await caller.rpc("console_grant", { p: { email, business_name: business, package: pkg, shops_allowed: 1, note } });
     if (error) {
       // The grant may have saved even though the answer got lost: then keep the login, it is ready to use.
-      const { data: granted } = await admin.from("licences").select("id").is("organisation_id", null).ilike("owner_email", email).gte("created_at", new Date(Date.now() - 120_000).toISOString()).maybeSingle();
+      const { data: granted, error: lookErr } = await admin.from("licences").select("id").eq("notes", note).maybeSingle();
+      if (lookErr) return json(req, { error: leftOver }, 400); // can't tell: keep the login rather than strand a licence
       if (granted) return json(req, { ok: true });
       const msg = error.message ?? "";
       if (!(await undo())) return json(req, { error: leftOver }, 400);
