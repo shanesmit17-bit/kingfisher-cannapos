@@ -104,7 +104,7 @@ export default function TillsPage() {
     setBusy(false);
     if (err) return setError(friendlyError(err));
     if (thisTill?.tillId === t.id) { forgetTill(); setThisTill(null); }
-    setNote(data === "deleted" ? `${t.name} deleted.` : `${t.name} removed. It had sales, so it's kept under "Show removed" for your records.`);
+    setNote(data === "deleted" ? `${t.name} deleted.` : `${t.name} removed. It has been used, so it's kept under "Show removed" for your records.`);
     await load();
   }
 

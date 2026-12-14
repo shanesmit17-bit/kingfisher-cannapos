@@ -47,11 +47,13 @@ begin
   return v_id;
 end $$;
 
--- True when a till has sales, refunds, cash-ups or tab payments (its history must stay with its shop).
+-- True when a till was ever used: anyone signed in on it (it may hold offline sales not sent yet),
+-- or it has sales, refunds, cash-ups or tab payments. A used till keeps its ID and shop for good.
 create or replace function private.till_has_history(p_till_id uuid)
 returns boolean language sql stable security definer set search_path = public
 as $$
-  select exists (select 1 from public.sales where till_id = p_till_id) or exists (select 1 from public.refunds where till_id = p_till_id)
+  select exists (select 1 from public.tills where id = p_till_id and last_seen_at is not null)
+      or exists (select 1 from public.sales where till_id = p_till_id) or exists (select 1 from public.refunds where till_id = p_till_id)
       or exists (select 1 from public.cash_ups where till_id = p_till_id) or exists (select 1 from public.account_payments where till_id = p_till_id)
 $$;
 revoke execute on function private.till_has_history(uuid) from public, anon, authenticated;
@@ -68,7 +70,7 @@ begin
       raise exception 'Only the owner can move a till to another shop';
     end if;
     if private.till_has_history(v.id) then
-      raise exception 'This till already has sales, so it stays with its shop. Add a new till in the other shop instead.';
+      raise exception 'This till has already been used, so it stays with its shop. Add a new till in the other shop instead.';
     end if;
     delete from public.till_secrets where till_id = v.id;
     delete from public.staff_till_binding where till_id = v.id;
@@ -103,7 +105,7 @@ begin
   update public.tills set paired_at = null where id = v.id;
 end $$;
 
--- Remove a till. Never used for sales: deleted. Has history: hidden (removed) so old sales and cash-ups keep their till.
+-- Remove a till. Never used: deleted. Used: hidden (removed) so old sales and cash-ups keep their till.
 create or replace function public.delete_till(p_till_id uuid)
 returns text language plpgsql security definer set search_path = public
 as $$
