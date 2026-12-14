@@ -24,7 +24,7 @@ installNumberFormatFix();
 installFocusTrap();
 installErrorLog();
 // A phone or tablet paired to a till that no longer exists drops back to the normal sign-in.
-if (isConfigured) void verifyTill((fn, args) => supabase.rpc(fn, args));
+if (isConfigured) void verifyTill((fn, args) => supabase.rpc(fn, args), () => supabase.auth.signOut({ scope: "local" }));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
