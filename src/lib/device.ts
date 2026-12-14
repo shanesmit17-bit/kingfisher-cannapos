@@ -27,3 +27,19 @@ export function saveTill(t: TillRegistration): void {
 export function forgetTill(): void {
   localStorage.removeItem(KEY);
 }
+
+/**
+ * Checks this device's till pairing with the server. If the till was removed, unpaired or its shop deleted,
+ * the device forgets it and reloads into the normal sign-in. Offline or any error: keeps the pairing (load-shedding safe).
+ */
+export async function verifyTill(rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>): Promise<void> {
+  const t = getTill();
+  if (!t || !navigator.onLine) return;
+  try {
+    const { data, error } = await rpc("till_check", { p_till_id: t.tillId, p_till_secret: t.tillSecret });
+    if (!error && data === "gone" && getTill()?.tillId === t.tillId) {
+      forgetTill();
+      location.reload();
+    }
+  } catch { /* offline or server busy: try again next start */ }
+}
