@@ -202,6 +202,114 @@ Deno.serve(async (req) => {
     return json(req, { ok: true, scope: result.scope, record_kept: result.record_kept, logins: (result.user_ids ?? []).length, parked });
   }
 
+  if (action === "purge_preview" || action === "purge_login") {
+    if (!me.is_main_admin) return json(req, { error: "Only the main admin can purge logins" }, 403);
+    const email = String(body.email ?? "").trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json(req, { error: "Type the email address of the login" }, 400);
+    if (action === "purge_preview") {
+      const { data, error } = await admin.rpc("admin_purge_preview", { p_actor_staff_id: me.id, p_email: email });
+      if (error) return json(req, { error: "Could not look up that email. Try again." }, 400);
+      return json(req, data as Record<string, unknown>);
+    }
+    const expect = Array.isArray(body.expect_orgs) ? body.expect_orgs.map(String).filter((x: string) => UUID.test(x)) : [];
+    const { data, error } = await admin.rpc("admin_purge_login", { p_actor_staff_id: me.id, p_email: email, p_confirm: String(body.confirm ?? ""), p_expect_orgs: expect });
+    if (error) {
+      console.error("staff-admin: purge failed", error.message);
+      const msg = error.message ?? "";
+      return json(req, { error: /exactly|main admin|Nothing in CannaPOS|wiped|changed since/i.test(msg) ? msg : "Could not purge the login. Nothing was changed." }, 400);
+    }
+    const result = data as { user_ids: string[]; organisation_ids: string[]; records_kept: number };
+    let removed = 0;
+    const stuck: string[] = [];
+    for (const id of [...new Set(result.user_ids ?? [])]) {
+      const del = await admin.auth.admin.deleteUser(id);
+      if (!del.error) { removed++; continue; }
+      // Still named in history somewhere: free the email and lock the old login instead.
+      const park = await admin.auth.admin.updateUserById(id, { email: `removed-${id}@removed.invalid`, email_confirm: true, ban_duration: "876000h" });
+      if (park.error) { console.error("staff-admin: login not removed", id, park.error.message); stuck.push(id); }
+    }
+    // Files of wiped businesses. Relist each folder until it is empty (deleting shifts the pages).
+    let filesOk = true;
+    const clear = async (bucket: string, prefix: string, depth: number): Promise<void> => {
+      for (let round = 0; round < 50; round++) {
+        const { data: items, error: listErr } = await admin.storage.from(bucket).list(prefix, { limit: 1000 });
+        if (listErr) { filesOk = false; console.error("staff-admin: list failed", bucket, prefix, listErr.message); return; }
+        const files = (items ?? []).filter((it) => it.id).map((it) => `${prefix}/${it.name}`);
+        for (const it of items ?? []) if (!it.id && depth > 0) await clear(bucket, `${prefix}/${it.name}`, depth - 1);
+        if (!files.length) return;
+        const { error: rmErr } = await admin.storage.from(bucket).remove(files);
+        if (rmErr) { filesOk = false; console.error("staff-admin: remove failed", bucket, prefix, rmErr.message); return; }
+      }
+    };
+    for (const org of result.organisation_ids ?? []) {
+      try { await clear("product-images", org, 0); await clear("member-ids", org, 1); } catch (e) { filesOk = false; console.error("staff-admin: files not removed", org, e); }
+    }
+    if (stuck.length || !filesOk) {
+      return json(req, { ok: false, partial: true, error: `The records were purged, but ${stuck.length ? "the old sign-in could not be removed" : "some files could not be removed"}. Purge the same email again to finish.` }, 207);
+    }
+    return json(req, { ok: true, logins: removed, businesses: (result.organisation_ids ?? []).length, records_kept: result.records_kept });
+  }
+
+  if (action === "create_login") {
+    // Main admin makes a sign-in directly, with a password they hand over in person (no invite email needed).
+    // kind "owner": a new business owner with a waiting licence, who lands in the setup wizard at first sign-in.
+    // kind "super": a super user in the main admin's business.
+    if (!me.is_main_admin) return json(req, { error: "Only the main admin can create logins" }, 403);
+    const kind = String(body.kind ?? "");
+    const fullName = String(body.full_name ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
+    const password = String(body.password ?? "");
+    const pkg = String(body.package ?? "trial");
+    const business = String(body.business_name ?? "").trim();
+    if (!["owner", "super"].includes(kind) || fullName.length < 2 || fullName.length > 120 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      return json(req, { error: "Check the name and email address" }, 400);
+    }
+    if (password.length < 10 || password.length > 72) return json(req, { error: "Use a password of 10 to 72 characters" }, 400);
+    if (kind === "owner" && (!["trial", "monthly", "yearly", "lifetime"].includes(pkg) || business.length < 2 || business.length > 120)) {
+      return json(req, { error: "Check the business name and licence" }, 400);
+    }
+    if (kind === "super") {
+      const { data: reserved } = await admin.rpc("licence_email_reserved", { p_email: email });
+      if (reserved !== false) return json(req, { error: "That email is waiting to set up its own CannaPOS business. Use another email." }, 400);
+    }
+    const created = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } });
+    if (created.error || !created.data.user) {
+      const exists = /already|registered|exists/i.test(created.error?.message ?? "");
+      return json(req, { error: exists ? "That email already has a login. Purge it first if it should start again." : /password/i.test(created.error?.message ?? "") ? "That password is too weak. Use 10+ characters, mixing letters and numbers." : "Could not create the login. Try again." }, 400);
+    }
+    const userId = created.data.user.id;
+    // Returns false when the new login could not be removed again.
+    const undo = async (): Promise<boolean> => {
+      try {
+        const { error } = await admin.auth.admin.deleteUser(userId);
+        if (error) { console.error("staff-admin: orphan login not removed", userId, error.message); return false; }
+        return true;
+      } catch (e) { console.error("staff-admin: orphan login not removed", userId, e); return false; }
+    };
+    const leftOver = "The login was made but the next step failed. Purge this email, then try again.";
+    if (kind === "super") {
+      const { data: staff, error } = await admin.rpc("admin_create_super_user", {
+        p_actor_staff_id: me.id, p_user_id: userId, p_full_name: fullName, p_email: email,
+      }).single<{ id: string; staff_code: string }>();
+      if (error || !staff) { return json(req, { error: (await undo()) ? "Could not add the super user. Check the details and try again." : leftOver }, 400); }
+      return json(req, { ok: true, staff_code: staff.staff_code });
+    }
+    // Owner: the licence is granted as the main admin (console rules apply), then the owner sets up their business.
+    // A unique note marks the licence this request makes, so a lost answer can be checked afterwards.
+    const note = `Login created by main admin for ${fullName} (ref ${crypto.randomUUID()})`;
+    const { error } = await caller.rpc("console_grant", { p: { email, business_name: business, package: pkg, shops_allowed: 1, note } });
+    if (error) {
+      // The grant may have saved even though the answer got lost: then keep the login, it is ready to use.
+      const { data: granted, error: lookErr } = await admin.from("licences").select("id").eq("notes", note).maybeSingle();
+      if (lookErr) return json(req, { error: leftOver }, 400); // can't tell: keep the login rather than strand a licence
+      if (granted) return json(req, { ok: true });
+      const msg = error.message ?? "";
+      if (!(await undo())) return json(req, { error: leftOver }, 400);
+      return json(req, { error: /already|waiting|email/i.test(msg) ? msg : "Could not grant the licence. Nothing was created." }, 400);
+    }
+    return json(req, { ok: true });
+  }
+
   if (action === "super_update" || action === "set_password" || action === "reset_mfa") {
     if (!me.is_main_admin) return json(req, { error: "Only the main admin can do this" }, 403);
     const staffId = String(body.staff_id ?? "");

@@ -5,7 +5,7 @@ import { staffAdmin } from "../lib/api";
 import { supabase, friendlyError, type Role, type Shop, type Staff } from "../lib/supabase";
 
 const ROLE_NAME: Record<Role, string> = { owner: "Owner", manager: "Manager", budtender: "Budtender", support: "Support" };
-type Dialog = { kind: "edit" | "password" | "pin"; s: Staff } | { kind: "invite" } | { kind: "reset"; staffId?: string; email?: string } | null;
+type Dialog = { kind: "edit" | "password" | "pin"; s: Staff } | { kind: "invite" } | { kind: "reset"; staffId?: string; email?: string } | { kind: "create" } | { kind: "purge"; email: string } | null;
 type Choice = Role | "super";
 
 // Main admin only (Shane): every account in the business, role changes (incl. super user = owner + licensing portal),
@@ -22,6 +22,7 @@ export default function UsersPage() {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
+  const [purgeEmail, setPurgeEmail] = useState("");
 
   const load = useCallback(async () => {
     const [st, sh, mfa] = await Promise.all([
@@ -174,6 +175,28 @@ export default function UsersPage() {
         </div>
       </div>
 
+      <div className="card danger-zone">
+        <div className="row-between" style={{ flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
+          <div style={{ flex: "1 1 320px" }}>
+            <h3>Create or purge a login</h3>
+            <p className="small muted" style={{ marginTop: 4 }}><b>Create</b> makes a sign-in straight away with a password you hand over (a new business owner, or a super user). <b>Purge</b> removes an email from CannaPOS completely, in any business: the sign-in, staff records, a business they own alone, supplier logins and waiting licences, so the email can start again as a first-time user. Purging can't be undone.</p>
+          </div>
+          <div className="row" style={{ gap: 8, flex: "1 1 320px", justifyContent: "flex-end", flexWrap: "wrap" }}>
+            <button className="btn primary" disabled={busy} onClick={() => setDialog({ kind: "create" })}>Create login</button>
+            <form className="row" style={{ gap: 8 }} onSubmit={(e) => { e.preventDefault(); if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(purgeEmail.trim())) setDialog({ kind: "purge", email: purgeEmail.trim().toLowerCase() }); }}>
+              <input className="input" style={{ maxWidth: 260, minHeight: 42 }} type="email" placeholder="their@email.com" value={purgeEmail} onChange={(e) => setPurgeEmail(e.target.value)} aria-label="Email of the login to purge" />
+              <button className="btn danger" disabled={busy || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(purgeEmail.trim())}>Purge…</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      {dialog?.kind === "create" && <CreateLoginDialog busy={busy} onClose={() => setDialog(null)}
+        onSave={(b) => void run(b.kind === "owner"
+          ? `Login created for ${String(b.email)}. They sign in with that password and land in the setup wizard for ${String(b.business_name)}.`
+          : `Super user ${String(b.full_name)} created. They sign in with that password.`, () => staffAdmin({ action: "create_login", ...b }))} />}
+      {dialog?.kind === "purge" && <PurgeDialog email={dialog.email} busy={busy} onClose={() => setDialog(null)}
+        onPurge={(typed, orgs) => void run(`${dialog.email} was purged. It can now sign up as a first-time user.`, async () => { await staffAdmin({ action: "purge_login", email: dialog.email, confirm: typed, expect_orgs: orgs }); setPurgeEmail(""); })} />}
       {dialog?.kind === "reset" && <ResetDialog staffId={dialog.staffId} email={dialog.email} busy={busy} onClose={() => setDialog(null)}
         onReset={(confirmText, label) => void run(label, async () => { await staffAdmin({ action: "reset_account", staff_id: dialog.staffId ?? null, email: dialog.email ?? null, confirm: confirmText }); setResetEmail(""); })} />}
       {dialog?.kind === "edit" && <EditDialog s={dialog.s} shops={shops} self={dialog.s.id === me.id} busy={busy} onClose={() => setDialog(null)}
@@ -337,6 +360,100 @@ function ResetDialog({ staffId, email, busy, onClose, onReset }: { staffId?: str
           </div>
         )}
         {p?.confirm && <button className="btn danger solid" disabled={!ok || busy}>{busy ? "Resetting…" : p.scope === "business" ? "Wipe test business" : "Reset account"}</button>}
+      </form>
+    </div>
+  );
+}
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+function CreateLoginDialog({ busy, onClose, onSave }: { busy: boolean; onClose: () => void; onSave: (b: Record<string, unknown>) => void }) {
+  const [kind, setKind] = useState<"owner" | "super">("owner");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [business, setBusiness] = useState("");
+  const [pkg, setPkg] = useState("trial");
+  const ok = name.trim().length >= 2 && EMAIL_RE.test(email.trim()) && password.length >= 10 && password.length <= 72
+    && (kind === "super" || business.trim().length >= 2);
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-label="Create a login">
+      <form className="modal-card form" onSubmit={(e) => { e.preventDefault(); if (ok) onSave({ kind, full_name: name.trim(), email: email.trim().toLowerCase(), password, business_name: business.trim(), package: pkg }); }}>
+        <div className="row-between"><h3>Create a login</h3><button type="button" className="btn small ghost" onClick={onClose}>Close</button></div>
+        <div className="field">
+          <label htmlFor="cl-k">Who is it for?</label>
+          <select id="cl-k" className="input" value={kind} onChange={(e) => setKind(e.target.value as "owner" | "super")}>
+            <option value="owner">A new business owner (gets a licence and the setup wizard)</option>
+            <option value="super">A super user in this business (licensing portal)</option>
+          </select>
+        </div>
+        <div className="field"><label htmlFor="cl-n">Full name</label><input id="cl-n" className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={120} /></div>
+        <div className="field"><label htmlFor="cl-e">Email</label><input id="cl-e" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+        <div className="field">
+          <label htmlFor="cl-p">Password</label>
+          <input id="cl-p" className="input" type="password" autoComplete="new-password" maxLength={72} value={password} onChange={(e) => setPassword(e.target.value)} />
+          <span className="small muted">At least 10 characters. Hand it over in person, not by message.</span>
+        </div>
+        {kind === "owner" && (
+          <>
+            <div className="field"><label htmlFor="cl-b">Business name</label><input id="cl-b" className="input" value={business} onChange={(e) => setBusiness(e.target.value)} maxLength={120} /></div>
+            <div className="field">
+              <label htmlFor="cl-l">Licence</label>
+              <select id="cl-l" className="input" value={pkg} onChange={(e) => setPkg(e.target.value)}>
+                <option value="trial">Trial (14 days)</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option><option value="lifetime">Lifetime</option>
+              </select>
+              <span className="small muted">You can change it later in the Licence console.</span>
+            </div>
+          </>
+        )}
+        <button className="btn primary" disabled={!ok || busy}>{busy ? "Creating…" : "Create login"}</button>
+      </form>
+    </div>
+  );
+}
+
+type PurgePreview = {
+  error?: string; email?: string; confirm?: string; has_login?: boolean; waiting_licences?: number;
+  people?: { staff_id: string; name: string; business: string }[];
+  businesses?: { organisation_id: string; business: string; shops: number; members: number; products: number; sales: number; logins: number }[];
+  suppliers?: { supplier_id: string; name: string }[];
+};
+
+// Main admin only: lists everything tied to the email, then asks to type it before anything is deleted.
+function PurgeDialog({ email, busy, onClose, onPurge }: { email: string; busy: boolean; onClose: () => void; onPurge: (typed: string, orgs: string[]) => void }) {
+  const [p, setP] = useState<PurgePreview | null>(null);
+  const [typed, setTyped] = useState("");
+  useEffect(() => {
+    let live = true;
+    staffAdmin({ action: "purge_preview", email })
+      .then((r) => { if (live) setP(r as PurgePreview); }, (e) => { if (live) setP({ error: friendlyError(e) }); });
+    return () => { live = false; };
+  }, [email]);
+  const ok = !!p?.confirm && typed.trim().toLowerCase() === p.confirm;
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-label="Purge login">
+      <form className="modal-card form" onSubmit={(e) => { e.preventDefault(); if (ok) onPurge(typed.trim(), (p?.businesses ?? []).map((b) => b.organisation_id)); }}>
+        <div className="row-between"><h3>Purge login</h3><button type="button" className="btn small ghost" onClick={onClose}>Close</button></div>
+        {!p && <p className="small muted">Looking up everything tied to {email}…</p>}
+        {p?.error && <div className="error" role="alert">{p.error}</div>}
+        {p?.confirm && (
+          <ul className="reset-list">
+            {p.has_login && <li>The sign-in for <b>{p.email}</b> is deleted (password, authenticator, sessions).</li>}
+            {(p.people ?? []).map((x) => <li key={x.staff_id}><b>{x.name}</b> leaves {x.business}. If they made sales or other records, those stay, marked "Removed account".</li>)}
+            {(p.businesses ?? []).map((b) => <li key={b.organisation_id}>The business <b>{b.business}</b> is wiped for good: {plural(b.shops, "shop")}, {plural(b.products, "product")}, {plural(b.members, "member")}, {plural(b.sales, "sale")}, its licence and all {plural(b.logins, "login")}.</li>)}
+            {(p.suppliers ?? []).map((x) => <li key={x.supplier_id}>KingFisher Market supplier <b>{x.name}</b>: the login is removed, and the supplier too if nobody else uses it.</li>)}
+            {!!p.waiting_licences && <li>{plural(p.waiting_licences, "waiting licence")} for this email {p.waiting_licences === 1 ? "is" : "are"} removed.</li>}
+            <li>Then {p.email} can sign up again as a first-time user.</li>
+          </ul>
+        )}
+        {p?.confirm && (
+          <div className="field">
+            <label htmlFor="pg-c">To confirm, type the email</label>
+            <input id="pg-c" className="input" autoFocus autoComplete="off" spellCheck={false} placeholder={p.confirm} value={typed} onChange={(e) => setTyped(e.target.value)} />
+          </div>
+        )}
+        {p?.confirm && <button className="btn danger solid" disabled={!ok || busy}>{busy ? "Purging…" : "Purge for good"}</button>}
       </form>
     </div>
   );
