@@ -37,7 +37,8 @@ export async function verifyTill(rpc: (fn: string, args: Record<string, unknown>
   if (!t || !navigator.onLine) return;
   try {
     const { data, error } = await rpc("till_check", { p_till_id: t.tillId, p_till_secret: t.tillSecret });
-    if (!error && data === "gone" && getTill()?.tillId === t.tillId) {
+    const now = getTill();
+    if (!error && data === "gone" && now?.tillId === t.tillId && now.tillSecret === t.tillSecret) {
       forgetTill();
       location.reload();
     }

@@ -25,6 +25,7 @@ export default function TillsPage() {
   const [edit, setEdit] = useState<{ id: string; name: string; shopId: string } | null>(null);
 
   const load = useCallback(async () => {
+    const before = getTill();
     const [t, s] = await Promise.all([
       supabase.from("tills").select("*").order("registered_at"),
       supabase.from("shops").select("*").is("archived_at", null).order("name"),
@@ -33,8 +34,10 @@ export default function TillsPage() {
     const tillRows = (t.data ?? []) as Till[];
     setTills(tillRows);
     // This device's till was removed or unpaired elsewhere: forget the registration here too. (Deleted tills are caught on start-up.)
+    // Only if the registration didn't change while the list loaded (e.g. paired in another tab).
     const mine = getTill();
-    if (mine && tillRows.some((x) => x.id === mine.tillId && (x.revoked_at || x.paired_at === null))) { forgetTill(); setThisTill(null); }
+    if (mine && before && mine.tillId === before.tillId && mine.tillSecret === before.tillSecret
+      && tillRows.some((x) => x.id === mine.tillId && (x.revoked_at || x.paired_at === null))) { forgetTill(); setThisTill(null); }
     const list = (s.data ?? []) as Shop[];
     setShops(list);
     setShopId((cur) => (list.some((x) => x.id === cur) ? cur : me?.shop_id || list[0]?.id || ""));
@@ -63,6 +66,7 @@ export default function TillsPage() {
 
   async function registerHere(e: FormEvent) {
     e.preventDefault();
+    if (getTill()) { await addOnly(); return; } // already a till: Enter adds an unpaired till, never re-pairs this device
     setBusy(true); setError(""); setNote("");
     const { data, error: err } = await supabase.rpc("register_till", { p_shop_id: shopId, p_name: name }).single<{ till_id: string; till_secret: string }>();
     setBusy(false);
@@ -107,9 +111,11 @@ export default function TillsPage() {
   async function saveEdit(e: FormEvent) {
     e.preventDefault();
     if (!edit) return;
-    const ok = await run(() => supabase.rpc("update_till", { p_till_id: edit.id, p_name: edit.name, p_shop_id: edit.shopId }), "Till saved.");
+    const moved = tills.find((x) => x.id === edit.id)?.shop_id !== edit.shopId;
+    const ok = await run(() => supabase.rpc("update_till", { p_till_id: edit.id, p_name: edit.name, p_shop_id: edit.shopId }), moved ? "Till moved. Pair a device to it again." : "Till saved.");
     if (!ok) return;
-    if (thisTill?.tillId === edit.id) {
+    if (moved && thisTill?.tillId === edit.id) { forgetTill(); setThisTill(null); }
+    else if (thisTill?.tillId === edit.id) {
       const reg = { ...thisTill, tillName: edit.name.trim(), shopId: edit.shopId, shopName: shopName(edit.shopId) };
       saveTill(reg); setThisTill(reg);
     }

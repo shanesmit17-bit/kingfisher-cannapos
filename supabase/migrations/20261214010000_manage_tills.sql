@@ -5,13 +5,13 @@ alter table public.tills add column if not exists paired_at timestamptz;
 update public.tills t set paired_at = t.registered_at
 where t.paired_at is null and exists (select 1 from public.till_secrets s where s.till_id = t.id);
 
--- Same rule everywhere: a manager or owner who can access the till's shop.
+-- Same rule everywhere: a manager or owner who can access the till's shop. Locks the till row so changes to one till run in order.
 create or replace function private.till_guard(p_till_id uuid)
 returns public.tills language plpgsql security definer set search_path = public
 as $$
 declare v public.tills;
 begin
-  select * into v from public.tills where id = p_till_id;
+  select * into v from public.tills where id = p_till_id for update;
   if v.id is null or not (public.is_manager_or_owner() and public.can_access_shop(v.shop_id)) then
     raise exception 'Till not found';
   end if;
@@ -47,16 +47,35 @@ begin
   return v_id;
 end $$;
 
--- Rename a till and/or move it to another shop (owners only can move between shops they can access).
+-- True when a till has sales, refunds, cash-ups or tab payments (its history must stay with its shop).
+create or replace function private.till_has_history(p_till_id uuid)
+returns boolean language sql stable security definer set search_path = public
+as $$
+  select exists (select 1 from public.sales where till_id = p_till_id) or exists (select 1 from public.refunds where till_id = p_till_id)
+      or exists (select 1 from public.cash_ups where till_id = p_till_id) or exists (select 1 from public.account_payments where till_id = p_till_id)
+$$;
+revoke execute on function private.till_has_history(uuid) from public, anon, authenticated;
+
+-- Rename a till and/or move it to another shop. Only the owner moves tills, only tills with no history,
+-- and a move unpairs the device (it re-pairs and picks up the new shop).
 create or replace function public.update_till(p_till_id uuid, p_name text, p_shop_id uuid default null)
 returns void language plpgsql security definer set search_path = public
 as $$
 declare v public.tills := private.till_guard(p_till_id);
 begin
-  if p_shop_id is not null and p_shop_id <> v.shop_id and not (public.is_owner() and public.can_access_shop(p_shop_id)) then
-    raise exception 'Only the owner can move a till to another shop';
+  if p_shop_id is not null and p_shop_id <> v.shop_id then
+    if not (public.is_owner() and public.can_access_shop(p_shop_id)) then
+      raise exception 'Only the owner can move a till to another shop';
+    end if;
+    if private.till_has_history(v.id) then
+      raise exception 'This till already has sales, so it stays with its shop. Add a new till in the other shop instead.';
+    end if;
+    delete from public.till_secrets where till_id = v.id;
+    delete from public.staff_till_binding where till_id = v.id;
+    update public.tills set name = trim(p_name), shop_id = p_shop_id, paired_at = null where id = v.id;
+  else
+    update public.tills set name = trim(p_name) where id = v.id;
   end if;
-  update public.tills set name = trim(p_name), shop_id = coalesce(p_shop_id, shop_id) where id = p_till_id;
 end $$;
 
 -- Pair the device that calls this to an existing till. Any device paired before stops working at once.
@@ -68,6 +87,7 @@ begin
   if v.revoked_at is not null then raise exception 'This till was removed. Restore it first.'; end if;
   insert into public.till_secrets (till_id, secret_hash) values (p_till_id, encode(extensions.digest(v_secret, 'sha256'), 'hex'))
   on conflict (till_id) do update set secret_hash = excluded.secret_hash;
+  delete from public.staff_till_binding where till_id = p_till_id;   -- signs out anyone still on the old device
   update public.tills set paired_at = now() where id = p_till_id;
   return v_secret;
 end $$;
@@ -91,8 +111,7 @@ declare v public.tills := private.till_guard(p_till_id);
 begin
   delete from public.till_secrets where till_id = v.id;
   delete from public.staff_till_binding where till_id = v.id;
-  if exists (select 1 from public.sales where till_id = v.id) or exists (select 1 from public.refunds where till_id = v.id)
-     or exists (select 1 from public.cash_ups where till_id = v.id) or exists (select 1 from public.account_payments where till_id = v.id) then
+  if private.till_has_history(v.id) then
     update public.tills set revoked_at = coalesce(revoked_at, now()), revoked_by = coalesce(revoked_by, (public.current_staff()).id), paired_at = null where id = v.id;
     return 'removed';
   end if;
@@ -101,13 +120,15 @@ begin
   return 'deleted';
 end $$;
 
--- Bring a removed till back (unpaired).
+-- Bring a removed till back, unpaired: any old device secret or session is cleared first.
 create or replace function public.restore_till(p_till_id uuid)
 returns void language plpgsql security definer set search_path = public
 as $$
 declare v public.tills := private.till_guard(p_till_id);
 begin
-  update public.tills set revoked_at = null, revoked_by = null where id = v.id;
+  delete from public.till_secrets where till_id = v.id;
+  delete from public.staff_till_binding where till_id = v.id;
+  update public.tills set revoked_at = null, revoked_by = null, paired_at = null where id = v.id;
 end $$;
 
 -- Called by any device on start-up (no sign-in needed): is my till pairing still valid?
