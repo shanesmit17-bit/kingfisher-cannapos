@@ -2,8 +2,11 @@
 -- A device is "paired" when it holds the till secret; till_secrets keeps only its hash. paired_at shows the state in the menu.
 
 alter table public.tills add column if not exists paired_at timestamptz;
+-- Never cleared: once a device has been paired it may hold offline sales, so the till keeps its ID and shop for good.
+alter table public.tills add column if not exists first_paired_at timestamptz;
 update public.tills t set paired_at = t.registered_at
 where t.paired_at is null and exists (select 1 from public.till_secrets s where s.till_id = t.id);
+update public.tills set first_paired_at = coalesce(paired_at, registered_at) where first_paired_at is null and (paired_at is not null or last_seen_at is not null);
 
 -- Same rule everywhere: a manager or owner who can access the till's shop. Locks the till row so changes to one till run in order.
 create or replace function private.till_guard(p_till_id uuid)
@@ -29,7 +32,7 @@ begin
   if not (public.is_manager_or_owner() and public.can_access_shop(p_shop_id)) then
     raise exception 'Only a manager or owner of this shop can register a till';
   end if;
-  insert into public.tills (shop_id, name, registered_by, paired_at) values (p_shop_id, trim(p_name), (public.current_staff()).id, now()) returning id into v_id;
+  insert into public.tills (shop_id, name, registered_by, paired_at, first_paired_at) values (p_shop_id, trim(p_name), (public.current_staff()).id, now(), now()) returning id into v_id;
   insert into public.till_secrets (till_id, secret_hash) values (v_id, encode(extensions.digest(v_secret, 'sha256'), 'hex'));
   return query select v_id, v_secret;
 end $$;
@@ -47,12 +50,12 @@ begin
   return v_id;
 end $$;
 
--- True when a till was ever used or is paired now: a paired device may hold offline sales not sent yet,
+-- True when a till was ever paired or used: a device that held it may still have offline sales not sent yet,
 -- or it has sales, refunds, cash-ups or tab payments. A used till keeps its ID and shop for good.
 create or replace function private.till_has_history(p_till_id uuid)
 returns boolean language sql stable security definer set search_path = public
 as $$
-  select exists (select 1 from public.tills where id = p_till_id and (last_seen_at is not null or paired_at is not null))
+  select exists (select 1 from public.tills where id = p_till_id and (last_seen_at is not null or paired_at is not null or first_paired_at is not null))
       or exists (select 1 from public.sales where till_id = p_till_id) or exists (select 1 from public.refunds where till_id = p_till_id)
       or exists (select 1 from public.cash_ups where till_id = p_till_id) or exists (select 1 from public.account_payments where till_id = p_till_id)
 $$;
@@ -70,7 +73,7 @@ begin
       raise exception 'Only the owner can move a till to another shop';
     end if;
     if private.till_has_history(v.id) then
-      raise exception 'This till is paired or has been used, so it stays with its shop. Unpair it first if it was never used, or add a new till in the other shop.';
+      raise exception 'This till has already been paired or used, so it stays with its shop. Add a new till in the other shop instead.';
     end if;
     delete from public.till_secrets where till_id = v.id;
     delete from public.staff_till_binding where till_id = v.id;
@@ -90,7 +93,7 @@ begin
   insert into public.till_secrets (till_id, secret_hash) values (p_till_id, encode(extensions.digest(v_secret, 'sha256'), 'hex'))
   on conflict (till_id) do update set secret_hash = excluded.secret_hash;
   delete from public.staff_till_binding where till_id = p_till_id;   -- signs out anyone still on the old device
-  update public.tills set paired_at = now() where id = p_till_id;
+  update public.tills set paired_at = now(), first_paired_at = coalesce(first_paired_at, now()) where id = p_till_id;
   return v_secret;
 end $$;
 
