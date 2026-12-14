@@ -374,7 +374,7 @@ function CreateLoginDialog({ busy, onClose, onSave }: { busy: boolean; onClose: 
   const [password, setPassword] = useState("");
   const [business, setBusiness] = useState("");
   const [pkg, setPkg] = useState("trial");
-  const ok = name.trim().length >= 2 && EMAIL_RE.test(email.trim()) && password.length >= 8 && password.length <= 72
+  const ok = name.trim().length >= 2 && EMAIL_RE.test(email.trim()) && password.length >= 10 && password.length <= 72
     && (kind === "super" || business.trim().length >= 2);
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="Create a login">
@@ -392,7 +392,7 @@ function CreateLoginDialog({ busy, onClose, onSave }: { busy: boolean; onClose: 
         <div className="field">
           <label htmlFor="cl-p">Password</label>
           <input id="cl-p" className="input" type="password" autoComplete="new-password" maxLength={72} value={password} onChange={(e) => setPassword(e.target.value)} />
-          <span className="small muted">At least 8 characters. Hand it over in person, not by message.</span>
+          <span className="small muted">At least 10 characters. Hand it over in person, not by message.</span>
         </div>
         {kind === "owner" && (
           <>

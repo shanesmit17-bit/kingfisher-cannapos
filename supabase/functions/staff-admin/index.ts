@@ -264,7 +264,7 @@ Deno.serve(async (req) => {
     if (!["owner", "super"].includes(kind) || fullName.length < 2 || fullName.length > 120 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
       return json(req, { error: "Check the name and email address" }, 400);
     }
-    if (password.length < 8 || password.length > 72) return json(req, { error: "Use a password of 8 to 72 characters" }, 400);
+    if (password.length < 10 || password.length > 72) return json(req, { error: "Use a password of 10 to 72 characters" }, 400);
     if (kind === "owner" && (!["trial", "monthly", "yearly", "lifetime"].includes(pkg) || business.length < 2 || business.length > 120)) {
       return json(req, { error: "Check the business name and licence" }, 400);
     }
@@ -275,7 +275,7 @@ Deno.serve(async (req) => {
     const created = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } });
     if (created.error || !created.data.user) {
       const exists = /already|registered|exists/i.test(created.error?.message ?? "");
-      return json(req, { error: exists ? "That email already has a login. Purge it first if it should start again." : "Could not create the login. Try again." }, 400);
+      return json(req, { error: exists ? "That email already has a login. Purge it first if it should start again." : /password/i.test(created.error?.message ?? "") ? "That password is too weak. Use 10+ characters, mixing letters and numbers." : "Could not create the login. Try again." }, 400);
     }
     const userId = created.data.user.id;
     // Returns false when the new login could not be removed again.
