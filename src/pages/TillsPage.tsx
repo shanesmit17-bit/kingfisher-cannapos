@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "../lib/auth";
 import { forgetTill, getTill, saveTill } from "../lib/device";
 import { supabase, friendlyError, type Shop } from "../lib/supabase";
@@ -24,12 +24,15 @@ export default function TillsPage() {
   const [showRemoved, setShowRemoved] = useState(false);
   const [edit, setEdit] = useState<{ id: string; name: string; shopId: string } | null>(null);
 
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     const before = getTill();
     const [t, s] = await Promise.all([
       supabase.from("tills").select("*").order("registered_at"),
       supabase.from("shops").select("*").is("archived_at", null).order("name"),
     ]);
+    if (seq !== loadSeq.current) return; // a newer load (after a pair/unpair/edit) has started: drop this older answer
     if (t.error || s.error) setError(friendlyError(t.error ?? s.error));
     const tillRows = (t.data ?? []) as Till[];
     setTills(tillRows);
@@ -68,6 +71,7 @@ export default function TillsPage() {
     e.preventDefault();
     if (getTill()) { await addOnly(); return; } // already a till: Enter adds an unpaired till, never re-pairs this device
     setBusy(true); setError(""); setNote("");
+    loadSeq.current++; // any list still loading is now out of date
     const { data, error: err } = await supabase.rpc("register_till", { p_shop_id: shopId, p_name: name }).single<{ till_id: string; till_secret: string }>();
     setBusy(false);
     if (err || !data) return setError(friendlyError(err));
@@ -84,6 +88,7 @@ export default function TillsPage() {
   async function pairHere(t: Till) {
     if (t.paired_at && !confirm(`${t.name} is already paired to another device. Pair it to this device instead? The other device stops working as a till.`)) return;
     setBusy(true); setError(""); setNote("");
+    loadSeq.current++;
     const { data, error: err } = await supabase.rpc("pair_till", { p_till_id: t.id });
     setBusy(false);
     if (err || typeof data !== "string") return setError(friendlyError(err));
