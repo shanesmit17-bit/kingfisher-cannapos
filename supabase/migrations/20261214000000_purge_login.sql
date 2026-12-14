@@ -63,6 +63,7 @@ revoke all on function public.admin_purge_preview(uuid, text) from public, anon,
 grant execute on function public.admin_purge_preview(uuid, text) to service_role;
 
 -- Returns the sign-ins the staff-admin function must delete, and the wiped businesses (for their files).
+drop function if exists public.admin_purge_login(uuid, text, text);
 -- p_expect_orgs: the businesses the main admin saw in the preview. If the scope changed since, nothing happens.
 create or replace function public.admin_purge_login(p_actor_staff_id uuid, p_email text, p_confirm text, p_expect_orgs uuid[] default '{}')
 returns jsonb language plpgsql security definer set search_path = public as $$
