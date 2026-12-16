@@ -33,9 +33,9 @@ const ACTION_LABEL: Record<string, string> = {
   grant: "Licence granted", extend: "Extended", change_package: "Package changed", change_shops: "Shops changed", suspend: "Suspended",
   restore: "Restored", change_email: "Owner email changed", resend_invite: "Invite email", set_up: "Business set up", payment: "Payment recorded", note: "Note",
 };
-type Filter = "all" | "due_soon" | "overdue" | "suspended" | "invited";
+type Filter = "all" | "active" | "billing" | "due_soon" | "overdue" | "suspended" | "invited";
 const FILTERS: { id: Filter; label: string }[] = [
-  { id: "all", label: "All clients" }, { id: "due_soon", label: "Due soon" }, { id: "overdue", label: "Overdue" }, { id: "suspended", label: "Suspended" }, { id: "invited", label: "Waiting for set-up" },
+  { id: "all", label: "All clients" }, { id: "active", label: "Active" }, { id: "billing", label: "Overdue / paused" }, { id: "due_soon", label: "Due soon" }, { id: "overdue", label: "Overdue" }, { id: "suspended", label: "Suspended" }, { id: "invited", label: "Waiting for set-up" },
 ];
 const dateOnly = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Johannesburg" }) : "Never");
 const daysLeft = (iso: string | null) => (iso ? Math.ceil((Date.parse(iso) - Date.now()) / 86_400_000) : null);
@@ -72,7 +72,7 @@ export default function ConsolePage() {
   const thisMonth = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Johannesburg" }).slice(0, 7);
   const income = data?.income.find((m) => m.month === thisMonth)?.amount_cents ?? 0;
   const shown = useMemo(() => clients
-    .filter((c) => filter === "all" || c.state === filter)
+    .filter((c) => filter === "all" || (filter === "active" ? c.state === "active" || c.state === "due_soon" : filter === "billing" ? c.state === "overdue" || c.state === "suspended" : c.state === filter))
     .filter((c) => !q.trim() || [c.business_name, c.owner_email, c.organisation ?? "", `#${c.licence_no}`].some((v) => v.toLowerCase().includes(q.trim().toLowerCase()))),
   [clients, filter, q]);
 
@@ -98,7 +98,7 @@ export default function ConsolePage() {
       {error && <div className="error" role="alert">{error}</div>}
 
       <div className="grid tiles console-tiles">
-        <Tile label="Active" value={count("active") + count("due_soon")} sub={`${clients.filter((c) => c.package === "trial" && c.state !== "suspended").length} on trial`} onClick={() => setFilter("all")} />
+        <Tile label="Active" value={count("active") + count("due_soon")} sub={`${clients.filter((c) => c.package === "trial" && c.state !== "suspended").length} on trial`} onClick={() => setFilter("active")} />
         <Tile label="Due soon" value={count("due_soon")} sub="Ending within 14 days" tone={count("due_soon") ? "warn" : undefined} onClick={() => setFilter("due_soon")} />
         <Tile label="Overdue" value={count("overdue")} sub="Still working, needs renewal" tone={count("overdue") ? "danger" : undefined} onClick={() => setFilter("overdue")} />
         <Tile label="Suspended" value={count("suspended")} sub="View and export only" tone={count("suspended") ? "danger" : undefined} onClick={() => setFilter("suspended")} />

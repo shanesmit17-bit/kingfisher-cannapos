@@ -11,9 +11,11 @@ export default function CashUpApprove({ id, lead, onDone }: { id: string; lead: 
 
   async function go() {
     setBusy(true); setError("");
-    const { error: err } = await supabase.rpc("approve_cash_up", lead ? { p_id: id } : { p_id: id, p_staff_code: code.trim(), p_pin: pin });
+    const { data, error: err } = await supabase.rpc("approve_cash_up", lead ? { p_id: id } : { p_id: id, p_staff_code: code.trim(), p_pin: pin });
     setBusy(false);
     if (err) return setError(friendlyError(err));
+    const r = data as { ok?: boolean; error?: string } | null;
+    if (r && r.ok === false) { setPin(""); return setError(r.error ?? "That did not work"); }
     onDone();
   }
 

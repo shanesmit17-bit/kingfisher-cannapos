@@ -280,7 +280,7 @@ begin
 end $$;
 revoke all on function private.record_po_outcome() from public, anon, authenticated;
 create trigger po_outcome_on_receive after update of status on public.purchase_orders
-  for each row when (old.status is distinct from new.status) execute function private.record_po_outcome();
+  for each row execute function private.record_po_outcome();
 
 -- Receive a delivery with several lines at once.
 -- p_lines: [{po_line_id | product_id, batch_code, qty, cost_cents, sell_cents?, expiry?}]
@@ -338,7 +338,8 @@ begin
     if length(trim(coalesce(v_line ->> 'batch_code', ''))) < 1 then raise exception 'Enter the batch or lot number of %', v_p.name; end if;
 
     v_sell := nullif(v_line ->> 'sell_cents', '')::bigint;
-    if v_sell is not null and v_sell < 0 then raise exception 'Enter a selling price for %', v_p.name; end if;
+    -- null = leave the price alone; anything typed must be a real price.
+    if v_sell is not null and v_sell <= 0 then raise exception 'Enter a selling price above R0 for %', v_p.name; end if;
     if (not v_p.active or v_p.price_cents = 0) and coalesce(v_sell, 0) <= 0 then
       raise exception 'Enter the selling price of % (it is not on sale yet)', v_p.name;
     end if;
@@ -349,7 +350,7 @@ begin
     if v_pl.id is not null then
       update public.purchase_order_lines set received_qty = received_qty + v_qty where id = v_pl.id;
     end if;
-    if v_sell is not null and v_sell > 0 and (not v_p.active or v_p.price_cents is distinct from v_sell) then
+    if v_sell is not null and (not v_p.active or v_p.price_cents is distinct from v_sell) then
       update public.products set price_cents = v_sell, active = true where id = v_p.id;
     end if;
     v_n := v_n + 1;
@@ -504,7 +505,8 @@ begin
              locked_until = case when v_pin.failed_attempts + 1 >= 5 then now() + interval '15 minutes' end where staff_id = v_app.id;
       insert into public.audit_log (organisation_id, shop_id, actor_staff_id, action, after)
       values (v_me.organisation_id, c.shop_id, v_me.id, 'APPROVER_PIN_FAILED', jsonb_build_object('cash_up_id', c.id));
-      raise exception 'Staff ID or PIN is wrong';
+      -- Return (not raise) so the counter and the audit row are kept: five wrong tries lock the PIN.
+      return jsonb_build_object('ok', false, 'error', 'Staff ID or PIN is wrong');
     end if;
     update public.staff_pins set failed_attempts = 0, locked_until = null where staff_id = v_app.id;
     v_method := 'pin';
@@ -512,7 +514,7 @@ begin
 
   perform set_config('app.actor_staff_id', v_app.id::text, true);
   insert into public.cash_up_approvals (cash_up_id, organisation_id, shop_id, approved_by, method) values (c.id, c.organisation_id, c.shop_id, v_app.id, v_method);
-  return jsonb_build_object('approved_by', v_app.full_name, 'method', v_method);
+  return jsonb_build_object('ok', true, 'approved_by', v_app.full_name, 'method', v_method);
 end $$;
 
 -- Cash-ups with everything needed to read them: till, who, all totals, differences, approval.
@@ -559,16 +561,17 @@ begin
   if a.member_id is null then return jsonb_build_object('exists', false, 'active', false); end if;
   v_bal := private.tab_balance(p_member_id);
   select s.* into v_sale from public.sales s
-   where s.member_id = p_member_id and s.organisation_id = a.organisation_id and s.status = 'completed'
+   where s.member_id = p_member_id and s.organisation_id = a.organisation_id and s.status = 'completed' and public.can_access_shop(s.shop_id)
      and exists (select 1 from public.sale_payments sp where sp.sale_id = s.id and sp.method = 'account')
-   order by s.created_at desc limit 1;
+   order by coalesce(s.offline_at, s.created_at) desc limit 1;
   if v_sale.id is null then
     v_on_account := false;
     select s.* into v_sale from public.sales s
-     where s.member_id = p_member_id and s.organisation_id = a.organisation_id and s.status = 'completed' order by s.created_at desc limit 1;
+     where s.member_id = p_member_id and s.organisation_id = a.organisation_id and s.status = 'completed' and public.can_access_shop(s.shop_id)
+     order by coalesce(s.offline_at, s.created_at) desc limit 1;
   end if;
   if v_sale.id is not null then
-    v_last := jsonb_build_object('at', v_sale.created_at, 'sale_no', v_sale.sale_no, 'on_account', v_on_account,
+    v_last := jsonb_build_object('at', coalesce(v_sale.offline_at, v_sale.created_at), 'sale_no', v_sale.sale_no, 'on_account', v_on_account,
       'amount_cents', case when v_on_account then (select coalesce(sum(sp.amount_cents), 0) from public.sale_payments sp where sp.sale_id = v_sale.id and sp.method = 'account') else v_sale.total_cents end,
       'item', (select l.name from public.sale_lines l where l.sale_id = v_sale.id order by l.line_cents desc, l.name limit 1),
       'more_items', greatest((select count(*) from public.sale_lines l where l.sale_id = v_sale.id) - 1, 0));
@@ -579,3 +582,88 @@ begin
 end $$;
 revoke all on function public.member_account_state(uuid) from public, anon;
 grant execute on function public.member_account_state(uuid) to authenticated;
+
+-- ───────────────────────── The test-business wipe knows the newer tables ─────────────────────────
+-- (receipts, order outcomes, cash-up approvals, and the member accounts / shift log from earlier phases)
+create or replace function private.wipe_business(p_org uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  steps text[] := array[
+    'delete from public.support_tickets where organisation_id = $1',
+    'delete from public.market_messages where po_id in (select id from public.purchase_orders where organisation_id = $1)',
+    'delete from public.market_ratings where organisation_id = $1',
+    'delete from public.refund_lines where refund_id in (select id from public.refunds where organisation_id = $1)',
+    'delete from public.refunds where organisation_id = $1',
+    'delete from public.sale_payments where sale_id in (select id from public.sales where organisation_id = $1)',
+    'delete from public.loyalty_points where organisation_id = $1',
+    'delete from public.account_payments where organisation_id = $1',
+    'delete from public.sale_lines where sale_id in (select id from public.sales where organisation_id = $1)',
+    'delete from public.sales where organisation_id = $1',
+    'delete from public.cash_up_approvals where organisation_id = $1',
+    'delete from public.cash_ups where organisation_id = $1',
+    'delete from public.stock_take_lines where take_id in (select id from public.stock_takes where organisation_id = $1)',
+    'delete from public.stock_takes where organisation_id = $1',
+    'delete from public.stock_moves where organisation_id = $1',
+    'delete from public.po_outcomes where organisation_id = $1',
+    'delete from public.stock_receipts where organisation_id = $1',
+    'delete from public.stock_batches where organisation_id = $1',
+    'delete from public.purchase_order_lines where organisation_id = $1',
+    'delete from public.purchase_orders where organisation_id = $1',
+    'delete from public.product_codes where organisation_id = $1',
+    'delete from public.products where organisation_id = $1',
+    'delete from public.categories where organisation_id = $1',
+    'delete from public.suppliers where organisation_id = $1',
+    'delete from public.retention_queue where member_id in (select id from public.members where organisation_id = $1)',
+    'delete from public.member_consents where organisation_id = $1',
+    'delete from public.member_identity where organisation_id = $1',
+    'delete from public.member_accounts where organisation_id = $1',
+    'delete from public.members where organisation_id = $1',
+    'delete from public.imports where organisation_id = $1',
+    'delete from public.staff_presence where organisation_id = $1',
+    'delete from public.staff_pins where staff_id in (select id from public.staff where organisation_id = $1)',
+    'delete from public.staff_rights where staff_id in (select id from public.staff where organisation_id = $1)',
+    'delete from public.staff_till_binding where staff_id in (select id from public.staff where organisation_id = $1)',
+    'delete from public.till_secrets where till_id in (select t.id from public.tills t join public.shops s on s.id = t.shop_id where s.organisation_id = $1)',
+    'delete from public.tills where shop_id in (select id from public.shops where organisation_id = $1)',
+    'delete from public.platform_admins where user_id in (select user_id from public.staff where organisation_id = $1 and user_id is not null)',
+    'delete from public.staff_shifts where organisation_id = $1',
+    'delete from public.staff where organisation_id = $1',
+    'delete from public.shops where organisation_id = $1',
+    'delete from public.subscriptions where licence_id in (select id from public.licences where organisation_id = $1)',
+    'delete from public.billing_invoices where licence_id in (select id from public.licences where organisation_id = $1)',
+    'delete from public.licence_events where licence_id in (select id from public.licences where organisation_id = $1)',
+    'delete from public.licences where organisation_id = $1',
+    'delete from public.audit_log where organisation_id = $1',
+    'delete from public.organisations where id = $1'];
+  done boolean[] := array_fill(false, array[cardinality(steps)]);
+  v_pass int := 0; v_progress boolean; i int; v_left text; v_err text; v_found int;
+begin
+  perform set_config('kingfisher.wipe', 'on', true);
+  loop
+    v_pass := v_pass + 1; v_progress := false;
+    for i in 1 .. cardinality(steps) loop
+      continue when done[i];
+      begin
+        execute steps[i] using p_org;
+        done[i] := true; v_progress := true;
+      exception when foreign_key_violation then v_err := sqlerrm;   -- a row elsewhere still points here: try again next pass
+      end;
+    end loop;
+    exit when not v_progress or v_pass > 12 or not (false = any(done));
+  end loop;
+  perform set_config('kingfisher.wipe', '', true);
+  if false = any(done) then
+    raise exception 'The test business could not be wiped completely (%). Nothing was deleted.', v_err;
+  end if;
+  -- Anything that still names this business means a table was added later without being listed above: stop.
+  for v_left in
+    select c.table_name from information_schema.columns c join information_schema.tables t
+      on t.table_schema = c.table_schema and t.table_name = c.table_name and t.table_type = 'BASE TABLE'
+     where c.table_schema = 'public' and c.column_name = 'organisation_id'
+  loop
+    v_found := null;
+    execute format('select 1 from public.%I where organisation_id = $1 limit 1', v_left) using p_org into v_found;
+    if v_found is not null then raise exception 'The test business still has rows in %. Nothing was deleted.', v_left; end if;
+  end loop;
+end $$;
+revoke all on function private.wipe_business(uuid) from public, anon, authenticated;

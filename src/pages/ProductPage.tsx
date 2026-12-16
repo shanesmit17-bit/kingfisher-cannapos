@@ -317,7 +317,7 @@ export default function ProductPage() {
         </div>
       )}
       {scan && <Scanner barcodes title="Scan the product's code" hint="Point the camera at the barcode or QR code on the packaging." onResult={(t) => { setScan(false); addCode(t); }} onClose={() => setScan(false)} />}
-      {receive && product && <ReceiveDelivery shopId={shopId} product={{ id: product.id, name: product.name, sell_by: product.sell_by }} onClose={() => setReceive(false)} onDone={(m) => { setReceive(false); flash(m); void loadStock(); }} />}
+      {receive && product && <ReceiveDelivery shopId={shopId} product={{ id: product.id, name: product.name, sell_by: product.sell_by }} onClose={() => setReceive(false)} onDone={(m) => { setReceive(false); flash(m); void loadStock(); void load(); }} />}
       {adjust && product && <AdjustStock batch={adjust} sellBy={product.sell_by} onClose={() => setAdjust(null)} onDone={(m) => { setAdjust(null); flash(m); void loadStock(); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>

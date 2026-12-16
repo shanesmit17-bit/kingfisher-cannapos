@@ -25,7 +25,7 @@ interface Row {
   key: string;
   po_line_id?: string; product_id: string; name: string; sell_by: SellBy; size_label?: string | null; image?: string | null;
   ordered?: number; already?: number;
-  include: boolean; batch: string; qty: string; cost: string; sell: string; expiry: string;
+  include: boolean; batch: string; qty: string; cost: string; sell: string; sell0: string; expiry: string;
   isNew: boolean;   // not on sale yet: the selling price is needed
 }
 interface OpenPo { id: string; po_no: string; supplier_id: string; sent_at: string | null; expected_date: string | null; suppliers: { name: string } | null }
@@ -93,7 +93,7 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
             key: l.id, po_line_id: l.id, product_id: p.id, name: p.name, sell_by: p.sell_by, size_label: p.size_label,
             image: p.image_path ?? (p.market_photo ? `market:${p.market_photo}` : null),
             ordered: Number(l.qty), already: Number(l.received_qty),
-            include: left > 0, batch: "", qty: left > 0 ? String(left) : "", cost: rand(l.cost_cents), sell: p.active ? rand(p.price_cents) : "", expiry: "",
+            include: left > 0, batch: "", qty: left > 0 ? String(left) : "", cost: rand(l.cost_cents), sell: p.active ? rand(p.price_cents) : "", sell0: p.active ? rand(p.price_cents) : "", expiry: "",
             isNew: !p.active || p.price_cents === 0,
           };
         }).sort((a, b) => Number(b.include) - Number(a.include)));
@@ -116,7 +116,7 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
     setRows((cur) => cur.some((r) => r.product_id === base.id && !r.po_line_id) ? cur : [...cur, {
       key: `p${base.id}${Date.now()}`, product_id: base.id, name: base.name, sell_by: base.sell_by, size_label: base.size_label,
       image: base.image_path ?? (base.market_photo ? `market:${base.market_photo}` : null),
-      include: true, batch: "", qty: "", cost: "", sell: base.active ? rand(base.price_cents) : "", expiry: "", isNew: !base.active || base.price_cents === 0,
+      include: true, batch: "", qty: "", cost: "", sell: base.active ? rand(base.price_cents) : "", sell0: base.active ? rand(base.price_cents) : "", expiry: "", isNew: !base.active || base.price_cents === 0,
     }]);
   }
 
@@ -156,7 +156,7 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
       }
       const lines = used.map((r) => ({
         po_line_id: r.po_line_id, product_id: r.product_id, batch_code: r.batch.trim().toUpperCase(), qty: num(r.qty),
-        cost_cents: toCents(r.cost), sell_cents: r.sell.trim() === "" ? null : toCents(r.sell), expiry: r.expiry || null,
+        cost_cents: toCents(r.cost), sell_cents: r.sell.trim() === "" || (!r.isNew && r.sell.trim() === r.sell0.trim()) ? null : toCents(r.sell), expiry: r.expiry || null,
       }));
       const { data, error: err } = await supabase.rpc("receive_delivery", {
         p_shop_id: shopId, p_po_id: source === "po" ? selPo : null, p_supplier_id: sup, p_other_text: source === "other" ? other : null,

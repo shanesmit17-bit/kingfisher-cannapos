@@ -29,6 +29,17 @@ export default function SalesPage() {
   const [view, setView] = useState<"all" | "completed" | "voided">(() => (params.get("view") === "voided" ? "voided" : params.get("view") === "completed" ? "completed" : "all"));
   const [method, setMethod] = useState(() => params.get("method") ?? "");
   const [tillF, setTillF] = useState(() => params.get("till") ?? "");
+  // Opening Sales again from the sidebar or from another tile changes the URL while this page stays mounted: follow it.
+  const urlKey = params.toString();
+  useEffect(() => {
+    setDay(isYmd(params.get("day") ?? "") ? params.get("day")! : shopYmd());
+    setView(params.get("view") === "voided" ? "voided" : params.get("view") === "completed" ? "completed" : "all");
+    setMethod(params.get("method") ?? "");
+    setTillF(params.get("till") ?? "");
+    const sh = params.get("shop");
+    if (sh && shops.some((s) => s.id === sh)) setShopId(sh);   // the page that sent you here was showing this shop
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlKey]);
   const [loading, setLoading] = useState(false);
   const gen = useRef(0);
   const [rows, setRows] = useState<SaleRow[]>([]);

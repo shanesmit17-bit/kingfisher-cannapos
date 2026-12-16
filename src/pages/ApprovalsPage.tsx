@@ -18,6 +18,7 @@ export default function ApprovalsPage() {
   const [done, setDone] = useState<Done[]>([]);
   const [cashUps, setCashUps] = useState<Pending[]>([]);
   const [tick, setTick] = useState(0);
+  const [cashErr, setCashErr] = useState("");
 
   useEffect(() => {
     if (!token) return;
@@ -27,8 +28,10 @@ export default function ApprovalsPage() {
       setRows((data ?? []) as Row[]);
       const r = await supabase.from("members").select("id,first_name,last_name,member_no,approved_at,approver:approved_by(full_name)").not("approved_at", "is", null).order("approved_at", { ascending: false }).limit(20);
       setDone((r.data ?? []) as unknown as Done[]);
-      const c = await supabase.rpc("cash_up_list", { p_till_id: null, p_pending_only: true, p_limit: 50 });
-      setCashUps((c.data ?? []) as Pending[]);
+      if (state.status === "ready" && state.staff.role !== "budtender") {
+        const c = await supabase.rpc("cash_up_list", { p_till_id: null, p_pending_only: true, p_limit: 50 });
+        if (c.error) { setCashErr(friendlyError(c.error)); } else { setCashErr(""); setCashUps((c.data ?? []) as Pending[]); }
+      }
     })();
   }, [token, tick]);
 
@@ -40,6 +43,7 @@ export default function ApprovalsPage() {
         <p className="muted" style={{ marginTop: 6 }}>New sign-ups wait here. Open each one, compare the ID photo with the member's photo and the details, then approve or decline. Oldest first.</p>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
+      {cashErr && <div className="error" role="alert">Cash-ups waiting for approval could not load: {cashErr} <button className="linkbtn" onClick={() => setTick((t) => t + 1)}>Try again</button></div>}
       {cashUps.length > 0 && (
         <div className="card table-wrap">
           <div className="card-head" style={{ marginBottom: 4 }}><div><h3>Cash-ups waiting for approval</h3><p>These tills did not balance. Check the difference, then approve.</p></div></div>
@@ -55,7 +59,7 @@ export default function ApprovalsPage() {
           ))}
         </div>
       )}
-      {rows && rows.length === 0 && cashUps.length === 0 && (
+      {rows && rows.length === 0 && cashUps.length === 0 && !cashErr && (
         <div className="card empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />All caught up. Nobody is waiting for approval.</div>
       )}
       <div className="grid approvals">

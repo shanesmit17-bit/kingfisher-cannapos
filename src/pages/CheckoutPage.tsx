@@ -76,13 +76,14 @@ export default function CheckoutPage() {
   const { tab, reload: reloadTab } = useTab(offline ? null : member?.id ?? null);
   // On account is only offered when the member has an active account (the server checks this too).
   const [account, setAccount] = useState<{ active: boolean; available_cents: number; limit_cents: number; last_purchase?: { at: string; on_account: boolean; amount_cents: number; item: string | null; more_items: number } | null } | null>(null);
+  const [accountTick, setAccountTick] = useState(0);
   useEffect(() => {
     setAccount(null);
     if (!member?.id || offline) return;
     let live = true;
     void supabase.rpc("member_account_state", { p_member_id: member.id }).then(({ data }) => { if (live) setAccount((data ?? null) as typeof account); });
     return () => { live = false; };
-  }, [member?.id, offline]);
+  }, [member?.id, offline, accountTick]);
   const { points } = useMemberPoints(offline ? null : member?.id ?? null);
   const [payingTab, setPayingTab] = useState(false);
   const [snap, setSnap] = useState<Snapshot | null>(null);
@@ -631,7 +632,7 @@ export default function CheckoutPage() {
         </div>
       )}
       {checkId && member && <CheckIdDialog member={member} onClose={() => setCheckId(false)} onDone={(m) => { setCheckId(false); setMember(m); }} />}
-      {payingTab && tab && <PayTab tab={tab} onClose={() => setPayingTab(false)} onDone={() => { setPayingTab(false); void reloadTab(); }} />}
+      {payingTab && tab && <PayTab tab={tab} onClose={() => setPayingTab(false)} onDone={() => { setPayingTab(false); void reloadTab(); setAccountTick((n) => n + 1); }} />}
     </div>
   );
 }

@@ -63,6 +63,7 @@ export default function CashUpPage() {
   const countedC = counted.trim() ? toCents(counted) : NaN;
   const floatOk = Number.isFinite(floatC) && floatC >= 0;
   const countedOk = Number.isFinite(countedC) && countedC >= 0;
+  const shopOfTill = tills.find((t) => t.id === tillId)?.shop_id ?? device?.shopId ?? "";
   const cardSys = sum ? Number(sum.card_cents) : 0;
   const acctSys = sum ? Number(sum.account_cents) : 0;
   const cardC = cardCounted.trim() ? toCents(cardCounted) : NaN;
@@ -110,10 +111,10 @@ export default function CashUpPage() {
       {sumOk && sum && (
         <>
           <div className="grid tiles">
-            <Link className="card tile" to={`/sales?till=${sum.till_id}`}><div className="small muted">Sales since {fmtTime(sum.since, true)}</div><div className="figure">{money(Number(sum.sales_cents))}</div><div className="small muted">{sum.sales_count} sales · {sum.voids_count} voided</div></Link>
-            <Link className="card tile" to={`/sales?till=${sum.till_id}&method=cash`}><div className="small muted">Cash taken</div><div className="figure">{money(Number(sum.cash_cents))}</div><div className="small muted">less {money(Number(sum.cash_refunds_cents))} cash refunds{Number(sum.tab_cash_cents ?? 0) > 0 ? ` · incl. ${money(Number(sum.tab_cash_cents))} tab payments` : ""}</div></Link>
-            <Link className="card tile" to={`/sales?till=${sum.till_id}&method=card`}><div className="small muted">Card</div><div className="figure">{money(Number(sum.card_cents))}</div><div className="small muted">Check against the card machine's batch total</div></Link>
-            <Link className="card tile" to={`/sales?till=${sum.till_id}&method=account`}><div className="small muted">On account</div><div className="figure">{money(Number(sum.account_cents))}</div></Link>
+            <Link className="card tile" to={`/sales?shop=${shopOfTill}&till=${sum.till_id}`}><div className="small muted">Sales since {fmtTime(sum.since, true)}</div><div className="figure">{money(Number(sum.sales_cents))}</div><div className="small muted">{sum.sales_count} sales · {sum.voids_count} voided</div></Link>
+            <Link className="card tile" to={`/sales?shop=${shopOfTill}&till=${sum.till_id}&method=cash`}><div className="small muted">Cash taken</div><div className="figure">{money(Number(sum.cash_cents))}</div><div className="small muted">less {money(Number(sum.cash_refunds_cents))} cash refunds{Number(sum.tab_cash_cents ?? 0) > 0 ? ` · incl. ${money(Number(sum.tab_cash_cents))} tab payments` : ""}</div></Link>
+            <Link className="card tile" to={`/sales?shop=${shopOfTill}&till=${sum.till_id}&method=card`}><div className="small muted">Card</div><div className="figure">{money(Number(sum.card_cents))}</div><div className="small muted">Check against the card machine's batch total</div></Link>
+            <Link className="card tile" to={`/sales?shop=${shopOfTill}&till=${sum.till_id}&method=account`}><div className="small muted">On account</div><div className="figure">{money(Number(sum.account_cents))}</div></Link>
           </div>
 
           <div className="card form" style={{ maxWidth: 640 }}>

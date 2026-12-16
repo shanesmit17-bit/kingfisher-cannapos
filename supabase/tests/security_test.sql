@@ -1209,7 +1209,11 @@ select set_config('t.cu', (public.cash_up_till(current_setting('t.till2')::uuid,
 select pg_temp.check((select (e ->> 'status') = 'pending' and (e ->> 'card_variance_cents')::bigint = 100 and (e ->> 'variance_cents')::bigint = 0
   from jsonb_array_elements(public.cash_up_list(current_setting('t.till2')::uuid)) e where e ->> 'id' = current_setting('t.cu')), 'cash-up: a card difference goes to pending approval');
 select pg_temp.check(pg_temp.fails_with(format($$select public.approve_cash_up(%L)$$, current_setting('t.cu')), '%PIN is wrong%'), 'cash-up: a budtender cannot approve alone');
-select pg_temp.check(pg_temp.fails_with(format($$select public.approve_cash_up(%L, %L, '000000')$$, current_setting('t.cu'), current_setting('t.mgr_code')), '%PIN is wrong%'), 'cash-up: a wrong manager PIN is refused');
+select pg_temp.check((public.approve_cash_up(current_setting('t.cu')::uuid, current_setting('t.mgr_code'), '000000') ->> 'ok') = 'false', 'cash-up: a wrong manager PIN is refused');
+reset role;
+select pg_temp.check(exists (select 1 from public.audit_log where action = 'APPROVER_PIN_FAILED'), 'cash-up: a wrong PIN attempt is kept in the audit log');
+select pg_temp.check((select failed_attempts from public.staff_pins where staff_id = (select id from public.staff where staff_code = current_setting('t.mgr_code'))) = 1, 'cash-up: a wrong PIN attempt is counted toward the lock');
+set role authenticated;
 select pg_temp.check(pg_temp.fails(format($$select public.approve_cash_up(%L, %L, '123456')$$, current_setting('t.cu'), current_setting('t.bud_code'))), 'cash-up: a budtender cannot approve with their own PIN');
 select pg_temp.check(pg_temp.fails('select public.cash_up_list(null, true)'), 'cash-up: a budtender cannot open the approvals list');
 select pg_temp.check((public.approve_cash_up(current_setting('t.cu')::uuid, current_setting('t.mgr_code'), '654321') ->> 'approved_by') = 'Mia', 'cash-up: a manager approves on the spot with a PIN');
