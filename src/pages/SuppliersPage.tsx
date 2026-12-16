@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { formatPhone } from "../lib/members";
@@ -20,11 +20,15 @@ export default function SuppliersPage() {
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
   const [sum, setSum] = useState<Record<string, Summary>>({});
+  const nav = useNavigate();
 
   const load = useCallback(async () => {
     const { data, error: err } = await supabase.from("suppliers").select("*").order("archived_at", { nullsFirst: true }).order("name");
     if (err) setError(friendlyError(err));
-    setList((data ?? []) as Supplier[]);
+    // Phase 4: only suppliers you added yourself, plus market suppliers you have ordered from before.
+    const { data: po } = await supabase.from("purchase_orders").select("supplier_id").limit(5000);
+    const ordered = new Set(((po ?? []) as { supplier_id: string }[]).map((x) => x.supplier_id));
+    setList(((data ?? []) as (Supplier & { market_supplier_id?: string | null })[]).filter((s) => !s.market_supplier_id || ordered.has(s.id)) as Supplier[]);
     const { data: sm } = await supabase.rpc("suppliers_summary");
     setSum(Object.fromEntries(((sm ?? []) as Summary[]).map((x) => [x.supplier_id, x])));
   }, []);
@@ -94,7 +98,7 @@ export default function SuppliersPage() {
             <thead><tr><th>Supplier</th><th>Contact</th><th>Phone</th><th style={{ textAlign: "right" }}>Spent · 90 days</th><th>Last delivery</th><th /></tr></thead>
             <tbody>
               {list.map((s) => (
-                <tr key={s.id} style={{ opacity: s.archived_at ? 0.5 : 1 }}>
+                <tr key={s.id} className="clickable" style={{ opacity: s.archived_at ? 0.5 : 1, cursor: "pointer" }} onClick={(e) => { if (!(e.target as HTMLElement).closest("button, a")) nav(`/suppliers/${s.id}`); }}>
                   <td><Link to={`/suppliers/${s.id}`} className="sup-link"><b>{s.name}</b></Link>{sum[s.id]?.open_orders ? <span className="pill blue" style={{ marginLeft: 8 }}>{sum[s.id]!.open_orders} open order{sum[s.id]!.open_orders === 1 ? "" : "s"}</span> : null}{s.email && <div className="small muted">{s.email}</div>}</td>
                   <td>{s.contact_name ?? "–"}</td>
                   <td className="mono">{s.phone ? formatPhone(s.phone) : "–"}</td>

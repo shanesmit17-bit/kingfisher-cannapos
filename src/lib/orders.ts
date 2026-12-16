@@ -10,6 +10,7 @@ export interface PoLine { id: string; product_id: string; qty: number; cost_cent
 export interface PurchaseOrder {
   id: string; shop_id: string; supplier_id: string; po_no: string; status: PoStatus; note: string | null; expected_date: string | null;
   created_at: string; sent_at: string | null; closed_at: string | null;
+  request_status?: "not_sent" | "sent" | "failed"; request_sent_at?: string | null; request_error?: string | null;
   market_supplier_id?: string | null; market_status?: import("./market").MarketStatus | null;
   suppliers?: { name: string; contact_name: string | null; phone: string | null; email: string | null } | null;
   purchase_order_lines?: PoLine[];

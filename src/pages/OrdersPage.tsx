@@ -82,7 +82,7 @@ export default function OrdersPage() {
             ))}
           </div>
         </div>
-        <div className="inv-head po-grid" aria-hidden><span>Order</span><span>Supplier</span><span>Status</span><span className="r">Lines</span><span className="r">Total</span><span>Date</span></div>
+        <div className="inv-head po-grid" aria-hidden><span>Order</span><span>Supplier</span><span>Status</span><span className="r">Lines</span><span className="r">Total</span><span>Placed · expected</span></div>
         {list && rows.length === 0 && (
           <div className="inv-foot">{tab === "open" ? "No orders waiting for delivery." : "Nothing here yet."} Start one with <b>New order</b>; low-stock products are suggested for you.</div>
         )}
@@ -97,8 +97,10 @@ export default function OrdersPage() {
               <span><span className={`pill ${tone}`}>{label}</span>{o.status === "part_received" && <small className="po-left">{left} line{left === 1 ? "" : "s"} short</small>}</span>
               <span className="r cv">{lines.length}</span>
               <span className="r oh">{money(poTotal(lines))}</span>
-              <span className="cv">{o.status === "draft" ? `Started ${fmtDay(o.created_at)}` : o.closed_at ? `Closed ${fmtDay(o.closed_at)}` : `Sent ${fmtDay(o.sent_at)}`}
-                {o.expected_date && (o.status === "sent" || o.status === "part_received") && <small className="po-left">Due {fmtDay(o.expected_date)}</small>}</span>
+              <span className="cv">Placed {fmtDay(o.created_at)}
+                <small className="po-meta">{o.expected_date ? `Expected ${fmtDay(o.expected_date)}` : "No delivery date set"}{o.closed_at ? ` · closed ${fmtDay(o.closed_at)}` : ""}</small>
+                {(o.status === "sent" || o.status === "part_received") && !o.market_supplier_id && o.request_status !== "sent" && <small className="po-meta"><span className="pill warn nosend">Request not sent</span></small>}
+                {(o.status === "sent" || o.status === "part_received") && <small className="po-meta"><b>Open to receive →</b></small>}</span>
             </button>
           );
         })}

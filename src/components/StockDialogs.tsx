@@ -1,3 +1,4 @@
+import { useNavigate } from "react-router-dom";
 import { useEffect, useState, type FormEvent } from "react";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, qty, toCents, type Batch, type SellBy, type Supplier } from "../lib/products";
@@ -169,7 +170,8 @@ export function AdjustStock({ batch, sellBy, onDone, onClose }: AdjustProps) {
 export interface PickedProduct { id: string; name: string; sell_by: SellBy }
 
 // Find a product by name or code (scanners type into the box), then hand it back.
-export function PickProduct({ shopId, title, onPick, onClose }: { shopId: string; title: string; onPick: (p: PickedProduct) => void; onClose: () => void }) {
+export function PickProduct({ shopId, title, onPick, onClose, canAdd = false }: { shopId: string; title: string; onPick: (p: PickedProduct) => void; onClose: () => void; canAdd?: boolean }) {
+  const nav = useNavigate();
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<(PickedProduct & { category_name: string; on_hand: number })[]>([]);
   useEffect(() => {
@@ -198,6 +200,7 @@ export function PickProduct({ shopId, title, onPick, onClose }: { shopId: string
           ))}
           {rows.length === 0 && <li style={{ gridTemplateColumns: "1fr" }}><small>Nothing matches.</small></li>}
         </ul>
+        {canAdd && <button type="button" className="btn" onClick={() => nav("/products/new?receive=1")}>+ Add a new product, then receive stock for it</button>}
       </div>
     </div>
   );
