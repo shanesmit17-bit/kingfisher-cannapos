@@ -421,6 +421,9 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
   #print-receipt { display: block !important; visibility: visible; position: fixed; left: 0; top: 0; width: 72mm; }
   #print-receipt * { visibility: visible; }
   #print-receipt .slip { width: 72mm; padding: 2mm; box-shadow: none; border-radius: 0; font-size: 9pt; }
+  /* 58 mm paper prints about 48 mm wide */
+  #print-receipt[data-paper="58"] { width: 48mm; }
+  #print-receipt[data-paper="58"] .slip { width: 48mm; padding: 1.5mm; font-size: 8pt; }
 }
 
 .report-grid { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }

@@ -1,3 +1,4 @@
+import { useHardware } from "../lib/hardware";
 import { METHOD_LABEL, fmtTime, grams, randCents, type Receipt as R } from "../lib/checkout";
 import { getSettings } from "../lib/settings";
 
@@ -65,5 +66,6 @@ export function printReceipt() {
 }
 
 export function PrintableReceipt({ r, copy }: { r: R; copy?: boolean }) {
-  return <div id="print-receipt" aria-hidden><ReceiptSlip r={r} copy={copy} /></div>;
+  const width = useHardware().receipt.width; // this till's paper: 58 or 80 mm (Hardware menu)
+  return <div id="print-receipt" data-paper={width} aria-hidden><ReceiptSlip r={r} copy={copy} /></div>;
 }

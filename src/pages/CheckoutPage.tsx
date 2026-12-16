@@ -18,7 +18,6 @@ import PaymentDialog from "../components/PaymentDialog";
 import CheckIdDialog from "../components/CheckIdDialog";
 import { PrintableReceipt, printReceipt } from "../components/Receipt";
 import { openDrawer, printReceiptHw, showOnDisplay, useHardware, useScale, useWedgeScanner, type HardwareConfig } from "../lib/hardware";
-import { useBusinessSettings } from "../lib/settings";
 
 interface Extra { id: string; counts_to_limit: boolean; grams_per_unit: number | null; vat_rate: number }
 // The cart survives a page reload, but only for the same staff member on the same till.
@@ -75,7 +74,15 @@ export default function CheckoutPage() {
   const hw = useHardware();
   const lastCash = useRef(false);
   const { tab, reload: reloadTab } = useTab(offline ? null : member?.id ?? null);
-  const settings = useBusinessSettings();
+  // On account is only offered when the member has an active account (the server checks this too).
+  const [accountActive, setAccountActive] = useState(false);
+  useEffect(() => {
+    setAccountActive(false);
+    if (!member?.id || offline) return;
+    let live = true;
+    void supabase.rpc("member_account_active", { p_member_id: member.id }).then(({ data }) => { if (live) setAccountActive(data === true); });
+    return () => { live = false; };
+  }, [member?.id, offline]);
   const { points } = useMemberPoints(offline ? null : member?.id ?? null);
   const [payingTab, setPayingTab] = useState(false);
   const [snap, setSnap] = useState<Snapshot | null>(null);
@@ -256,8 +263,6 @@ export default function CheckoutPage() {
   }, [till?.shopId, products, extra, lines, snap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const totals = cartTotals(lines);
-  const membersOnly = settings.members_only;
-  const needsMember = membersOnly || lines.some((l) => extra[l.productId]?.counts_to_limit);
   const allowance = member && allow?.memberId === member.id ? allow.data : null;
   const allowanceReady = !member || !!allowance;
   const dailyLeft = allowance?.daily_left_g ?? null;
@@ -265,7 +270,7 @@ export default function CheckoutPage() {
   const overDaily = dailyLeft !== null && totals.grams > Number(dailyLeft);
   const overMonthly = monthlyLeft !== null && totals.grams > Number(monthlyLeft);
   const goneLines = lines.filter((l) => l.gone);
-  const blocked = lines.length === 0 || (needsMember && !member) || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
+  const blocked = lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
   const rates = [...new Set(lines.map((l) => l.vatRate))];
   const vatLabel = rates.length === 1 ? `VAT included (${rates[0]}%)` : "VAT included";
   const [checkId, setCheckId] = useState(false);
@@ -587,7 +592,7 @@ export default function CheckoutPage() {
           <div className="row-between"><span>Subtotal</span><b>{money(totals.total - totals.vat)}</b></div>
           <div className="row-between"><span>{vatLabel.replace("VAT included", "VAT")}</span><b>{money(totals.vat)}</b></div>
           {member && dailyLimit !== null && totals.grams > 0 && <div className={`row-between ${overDaily ? "over" : ""}`}><span>Allowance after sale</span><b>{fmtG(afterSale)} / {fmtG(Number(dailyLimit))} g</b></div>}
-          {needsMember && !member && <div className="notice-text small">{membersOnly ? "Members only: choose the member first." : "Choose the member first: this sale has products that need a member."}</div>}
+          {!member && <div className="notice-text small">Choose the member first. Every sale needs a registered member.</div>}
           {(overDaily || overMonthly) && <div className="error small">Over the member's {overDaily ? "daily" : "monthly"} limit. Take some off.</div>}
           {goneLines.length > 0 && <div className="error small">Remove items that are no longer for sale.</div>}
           <div className="sale-total"><span>Total</span><b>{money(totals.total)}</b></div>
@@ -601,7 +606,7 @@ export default function CheckoutPage() {
 
       {scan && <Scanner barcodes={scan === "product"} title={scan === "member" ? "Scan member card" : "Scan product"} hint={scan === "member" ? undefined : "Hold the barcode or CannaPOS QR label inside the frame."}
         onClose={() => setScan(null)} onResult={(t) => { if (scan === "member") void onMemberScan(t); else { setScan(null); void findByCode(t); } }} />}
-      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} points={points?.on && !offline ? points : null} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
+      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && accountActive} points={points?.on && !offline ? points : null} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
       {done && (
         <div className="modal" role="dialog" aria-modal aria-label="Sale complete">
           <div className="modal-card success-card" style={{ textAlign: "center" }}>
