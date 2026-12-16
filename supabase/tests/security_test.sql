@@ -1111,4 +1111,13 @@ select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, '
 update members set status_changed_at = now() - interval '6 years' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'files_queued')::int >= 3, 'ID files queued for deletion after 5 years');
 
+-- ───────────── Phase 3 reports ─────────────
+reset role;
+select pg_temp.check((select count(*) from staff_shifts) >= 1, 'signin: heartbeat starts a shift in the log');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check((select count(*) from public.signin_report(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day')) >= 1, 'signin: owner sees the sign-in report');
+select pg_temp.check((public.sales_report_insights(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day') -> 'staff_payments') is not null, 'report: payments per budtender are included');
+reset role;
+
 select 'ALL SECURITY TESTS PASSED' as result;
