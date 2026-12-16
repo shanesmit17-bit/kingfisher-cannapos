@@ -90,12 +90,13 @@ export default function ListingEditor() {
   if (!loaded) return error ? <div className="error">{error}</div> : <p className="muted">Loading…</p>;
   const cover = marketPhoto(photos[0]);
   const priceCents = toCents(f.price || "0");
+  const saveLabel = id ? "Save changes" : "Publish listing";
   return (
     <form onSubmit={save}>
       <div className="ph">
         <div><Link to="/supplier/listings" className="small muted back">← My listings</Link><h1>{id ? f.name || "Edit listing" : "Add a listing"}</h1>
           <p>Clear photos and honest details sell. Shops see exactly this.</p></div>
-        <div className="ph-actions"><button className="btn primary" disabled={busy || uploading > 0}>{busy ? "Saving…" : id ? "Save changes" : "Publish listing"}</button></div>
+        <div className="ph-actions"><button className="btn primary" disabled={busy || uploading > 0}>{busy ? "Saving…" : saveLabel}</button></div>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
 
@@ -192,6 +193,7 @@ export default function ListingEditor() {
         </div>
       </div>
       {camera && <CameraCapture facing="environment" guide="product" maxSide={1280} onCapture={(b) => { setCamera(false); void addFiles([b]); }} onClose={() => setCamera(false)} onFallback={() => { setCamera(false); fileRef.current?.click(); }} />}
+      <div className="ph-actions bottom"><button className="btn primary" disabled={busy || uploading > 0}>{busy ? "Saving…" : saveLabel}</button></div>
     </form>
   );
 }

@@ -137,8 +137,9 @@ export default function StaffPage() {
           <h3>Your team</h3>
           <span className="pill"><span className={`dot ${onlineCount ? "on" : "idle"}`} />{onlineCount} signed in now</span>
         </div>
-        <table>
-          <thead><tr><th>Name</th><th>Right now</th><th>Staff ID</th><th>Role</th><th>Shop</th>{isOwner && <th>Can approve members</th>}<th>Account</th><th /></tr></thead>
+        <div className="table-wrap">
+        <table className="team-table">
+          <thead><tr><th>Name</th><th>Right now</th><th>Staff ID</th><th>Role</th><th>Shop</th>{isOwner && <th>Approves members</th>}<th>Account</th><th /></tr></thead>
           <tbody>
             {staff.map((s) => (
               <tr key={s.id}>
@@ -166,6 +167,7 @@ export default function StaffPage() {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
       {toast && <div className="toast" role="status">{toast}</div>}
     </>

@@ -9,6 +9,7 @@ import { cartTotals, fmtTime, grams, isNetworkError, lineCents, newRef, type All
 import { useNet, isOnline, reportNetwork } from "../lib/net";
 import { getSnapshot, queueSale, recordSaleInSnapshot, refreshSnapshot, searchSnapshot, searchSnapshotMembers, snapshotAllowance, useOutbox, type Snapshot } from "../lib/offline";
 import Icon from "../components/Icon";
+import ProductThumb from "../components/ProductThumb";
 import { SALE_EVENT } from "../components/Shell";
 import Scanner from "../components/Scanner";
 import { PayTab, useTab } from "../components/MemberTab";
@@ -330,7 +331,7 @@ export default function CheckoutPage() {
     window.dispatchEvent(new Event(SALE_EVENT));
     setDone({ id: sale.id, sale_no: sale.sale_no, total_cents: Number(sale.total_cents), change_cents: Number(sale.change_cents), receipt: null, receiptError: "" });
     if (member && points?.on) void loadPoints(member.id, sale.id, sale.sale_no);
-    setLines([]); setMember(null); setRef(newRef()); setNotice("");
+    setLines([]); setMember(null); setRef(newRef()); setNotice(""); setQ(""); setResults(null);
     void loadReceipt(sale.id);
     void loadProducts();
   }
@@ -379,7 +380,7 @@ export default function CheckoutPage() {
     };
     setBusy(false); setPaying(null);
     setDone({ id: draft.ref, sale_no: receipt.sale_no, total_cents: totals.total, change_cents: change, receipt, receiptError: "", offline: true });
-    setLines([]); setMember(null); setRef(newRef()); setNotice("");
+    setLines([]); setMember(null); setRef(newRef()); setNotice(""); setQ(""); setResults(null);
     if (s) applySnap(s);
   }
 
@@ -519,6 +520,7 @@ export default function CheckoutPage() {
                 return (
                   <li key={p.id} className={out ? "out" : ""}>
                     <span className={`sbar ${p.strain_type ?? ""}`} />
+                    <ProductThumb path={p.image_path} icon="box" size="sm" iconSize={20} />
                     <span className="tres-main">
                       <b><Hi text={p.name} q={q} /></b>
                       <small>{[p.strain_type ? STRAIN_LABEL[p.strain_type] : null, p.category_name, p.size_label].filter(Boolean).join(" · ")} · {out ? "out of stock" : `${fmtQty(p.on_hand, p.sell_by)} left`}</small>
@@ -557,6 +559,7 @@ export default function CheckoutPage() {
               return (
                 <li key={l.productId} className={l.gone ? "gone" : ""}>
                   <span className={`sbar ${p?.strain_type ?? ""}`} />
+                  <ProductThumb path={p?.image_path} icon="box" size="sm" iconSize={20} />
                   <span className="sl-main">
                     <b>{l.name}</b>
                     <small>{l.gone ? "No longer for sale" : `${l.sellBy === "gram" ? grams(l.qty) : `${l.qty}`} × ${money(l.priceCents)}`}</small>

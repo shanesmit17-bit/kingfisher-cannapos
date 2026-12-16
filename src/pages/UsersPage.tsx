@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Icon from "../components/Icon";
+import PasswordInput from "../components/PasswordInput";
 import { useAuth } from "../lib/auth";
 import { staffAdmin } from "../lib/api";
 import { supabase, friendlyError, type Role, type Shop, type Staff } from "../lib/supabase";
@@ -134,7 +135,8 @@ export default function UsersPage() {
           <h3>All accounts ({staff.length})</h3>
           <input className="input" style={{ maxWidth: 260, minHeight: 42 }} placeholder="Search name, code or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search accounts" />
         </div>
-        <table style={{ marginTop: 8 }}>
+        <div className="table-wrap">
+        <table className="team-table" style={{ marginTop: 8 }}>
           <thead><tr><th>Name</th><th>Role</th><th>Shop</th><th>Sign-in</th><th>Status</th><th /></tr></thead>
           <tbody>
             {shown.map((s) => (
@@ -161,6 +163,7 @@ export default function UsersPage() {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
 
       <div className="card danger-zone">
@@ -205,7 +208,7 @@ export default function UsersPage() {
         onReset={() => setDialog({ kind: "reset", staffId: dialog.s.id })} />}
       {dialog?.kind === "invite" && <InviteDialog busy={busy} onClose={() => setDialog(null)}
         onSave={(name, email) => void run(`Invite sent to ${email}. Once they choose a password from the email, they can open the licensing portal.`, () => staffAdmin({ action: "invite_super", full_name: name, email }))} />}
-      {dialog?.kind === "password" && <SecretDialog title={`New password for ${dialog.s.full_name}`} hint="At least 8 characters. Tell them in person, not by message." type="password" busy={busy} onClose={() => setDialog(null)}
+      {dialog?.kind === "password" && <SecretDialog title={`New password for ${dialog.s.full_name}`} hint="At least 10 characters. Tell them in person, not by message." type="password" busy={busy} onClose={() => setDialog(null)}
         onSave={(v) => void run(`${dialog.s.full_name}'s password was changed.`, () => staffAdmin({ action: "set_password", staff_id: dialog.s.id, password: v }))} />}
       {dialog?.kind === "pin" && <SecretDialog title={`New PIN for ${dialog.s.full_name}`} hint="6 digits, used to sign in on a till." type="pin" busy={busy} onClose={() => setDialog(null)}
         onSave={(v) => void run(`${dialog.s.full_name}'s PIN was reset.`, () => staffAdmin({ action: "reset_pin", staff_id: dialog.s.id, pin: v }))} />}
@@ -254,7 +257,7 @@ function EditDialog({ s, shops, self, busy, onClose, onSave, onReset }: { s: Sta
         )}
         {role !== "budtender" && (
           <div className="field"><label htmlFor="u-p">{promoting ? "Password (needed to sign in by email)" : "New password (optional)"}</label>
-            <input id="u-p" className="input" type="password" autoComplete="new-password" minLength={8} maxLength={72} required={promoting} value={password} onChange={(e) => setPassword(e.target.value)} />
+            <PasswordInput id="u-p" className="input" autoComplete="new-password" minLength={10} maxLength={72} required={promoting} value={password} onChange={(e) => setPassword(e.target.value)} />
           </div>
         )}
         {!self && <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> <span>Account is active</span></label>}
@@ -272,16 +275,17 @@ function EditDialog({ s, shops, self, busy, onClose, onSave, onReset }: { s: Sta
 
 function SecretDialog({ title, hint, type, busy, onClose, onSave }: { title: string; hint: string; type: "password" | "pin"; busy: boolean; onClose: () => void; onSave: (v: string) => void }) {
   const [v, setV] = useState("");
-  const ok = type === "pin" ? /^\d{6}$/.test(v) : v.length >= 8 && v.length <= 72;
+  const ok = type === "pin" ? /^\d{6}$/.test(v) : v.length >= 10 && v.length <= 72;
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
       <form className="modal-card form" onSubmit={(e) => { e.preventDefault(); if (ok) onSave(v); }}>
         <div className="row-between"><h3>{title}</h3><button type="button" className="btn small ghost" onClick={onClose}>Close</button></div>
         <div className="field">
           <label htmlFor="sec">{type === "pin" ? "New 6-digit PIN" : "New password"}</label>
-          <input id="sec" className={`input ${type === "pin" ? "mono" : ""}`} autoFocus type="password" autoComplete="new-password"
-            inputMode={type === "pin" ? "numeric" : undefined} maxLength={type === "pin" ? 6 : 72}
-            value={v} onChange={(e) => setV(type === "pin" ? e.target.value.replace(/\D/g, "") : e.target.value)} />
+          {type === "pin"
+            ? <input id="sec" className="input mono" autoFocus type="password" autoComplete="new-password" inputMode="numeric" maxLength={6}
+                value={v} onChange={(e) => setV(e.target.value.replace(/\D/g, ""))} />
+            : <PasswordInput id="sec" autoFocus autoComplete="new-password" maxLength={72} value={v} onChange={(e) => setV(e.target.value)} />}
           <span className="small muted">{hint}</span>
         </div>
         <button className="btn primary" disabled={!ok || busy}>{busy ? "Saving…" : "Save"}</button>
@@ -392,7 +396,7 @@ function CreateLoginDialog({ busy, onClose, onSave }: { busy: boolean; onClose: 
         <div className="field"><label htmlFor="cl-e">Email</label><input id="cl-e" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
         <div className="field">
           <label htmlFor="cl-p">Password</label>
-          <input id="cl-p" className="input" type="password" autoComplete="new-password" maxLength={72} value={password} onChange={(e) => setPassword(e.target.value)} />
+          <PasswordInput id="cl-p" autoComplete="new-password" maxLength={72} value={password} onChange={(e) => setPassword(e.target.value)} />
           <span className="small muted">At least 10 characters. Hand it over in person, not by message.</span>
         </div>
         {kind === "owner" && (

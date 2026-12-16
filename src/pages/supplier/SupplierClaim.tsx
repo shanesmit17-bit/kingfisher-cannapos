@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import PasswordInput from "../../components/PasswordInput";
 import { CenterCard } from "../../components/Brand";
 import { useAuth } from "../../lib/auth";
 import { supabase, friendlyError } from "../../lib/supabase";
@@ -36,8 +37,8 @@ export default function SupplierClaim() {
       </div>
       <form className="form" onSubmit={submit}>
         <div className="field"><label htmlFor="nm">Your name</label><input id="nm" className="input" required minLength={2} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></div>
-        <div className="field"><label htmlFor="p1">Password</label><input id="p1" className="input" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></div>
-        <div className="field"><label htmlFor="p2">Type it again</label><input id="p2" className="input" type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></div>
+        <div className="field"><label htmlFor="p1">Password</label><PasswordInput id="p1" className="input"  autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></div>
+        <div className="field"><label htmlFor="p2">Type it again</label><PasswordInput id="p2" className="input"  autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></div>
         {error && <div className="error" role="alert">{error}</div>}
         <button className="btn primary block" disabled={busy}>{busy ? "Saving…" : "Open my supplier portal"}</button>
         <button type="button" className="btn ghost block" onClick={() => void signOut()}>Not now</button>

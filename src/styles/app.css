@@ -448,8 +448,9 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
 
 /* Product photos */
 .cat-ico.lg { width: 56px; height: 56px; border-radius: 14px; flex: none; }
-.cat-ico.photo { padding: 0; overflow: hidden; background: #0a2228; }
-.cat-ico.photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cat-ico.photo { padding: 0; overflow: hidden; background: #0a2228; position: relative; display: block; flex: none; }
+/* Absolutely fill the fixed box so a tall or wide photo is cropped to the tile instead of rendering at its own size. */
+.cat-ico.photo img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: center; display: block; }
 .photo-pick { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .photo-frame { position: relative; width: 132px; height: 132px; flex: none; border-radius: 18px; overflow: hidden; display: grid; place-items: center; text-align: center; padding: 8px; background: var(--surface-0); border: 1px dashed var(--line); }
 .photo-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }

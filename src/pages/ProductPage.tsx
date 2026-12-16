@@ -174,7 +174,11 @@ export default function ProductPage() {
 
       {!isNew && product && !editing && (
         <div className="grid tiles">
-          <div className="card tile"><div className="small muted">Price {per(product.sell_by)} (incl. VAT)</div><div className="figure">{money(product.price_cents)}</div></div>
+          <div className="card tile price-tile">
+            <div className="small muted">Selling price {product.sell_by === "gram" ? "per gram" : "each"}</div>
+            <div className="figure"><span className="cur">R</span>{(product.price_cents / 100).toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}<span className="per">{product.sell_by === "gram" ? "/ g" : "each"}</span></div>
+            <div className="price-sub"><span>incl. VAT</span><span>excl. VAT <b>{money(Math.round(product.price_cents / (1 + product.vat_rate / 100)))}</b></span><span>VAT {product.vat_rate}%</span></div>
+          </div>
           <div className="card tile"><div className="small muted">In stock · {shopName}</div><div className="figure" style={{ color: onHand !== null && onHand <= 0 ? "var(--danger)" : undefined }}>{onHand === null ? "–" : qty(onHand, product.sell_by)}</div></div>
           {lead && <div className="card tile"><div className="small muted">Stock value at cost</div><div className="figure">{money(Math.round(stockValue))}</div></div>}
           {lead && margin !== null && <div className="card tile"><div className="small muted">Margin on latest batch (ex VAT)</div><div className="figure" style={{ color: margin < 20 ? "var(--warning)" : undefined }}>{margin.toFixed(0)}%</div></div>}
