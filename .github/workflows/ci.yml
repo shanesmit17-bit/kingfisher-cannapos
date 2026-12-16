@@ -20,14 +20,15 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ci
   database:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env: { POSTGRES_PASSWORD: postgres }
-        ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+      # Uses the PostgreSQL that already ships on the GitHub runner, so nothing is downloaded from Docker Hub
+      # (the old postgres:16 service container failed with "Docker pull failed").
+      - name: Start PostgreSQL
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "alter user postgres with password 'postgres'"
+          pg_lsclusters
       - name: Apply migrations and run security tests
         env: { PGPASSWORD: postgres }
         run: |
