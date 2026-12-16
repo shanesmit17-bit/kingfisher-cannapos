@@ -35,6 +35,7 @@ export default function TabsPage() {
     }, 250);
     return () => clearTimeout(h);
   }, [q]);
+  const [only, setOnly] = useState<"all" | "old">("all");
   const owed = (list ?? []).filter((t) => t.balance_cents > 0);
   const total = owed.reduce((s, t) => s + Number(t.balance_cents), 0);
   const old = owed.filter((t) => age(t.last_payment_at ?? t.last_charge_at) > 30);
@@ -42,9 +43,9 @@ export default function TabsPage() {
     <>
       <div className="ph"><div><h1>Member tabs</h1><p>Members who bought on account and still owe. Payments are taken on a till.</p></div></div>
       <div className="mstats">
-        <div className="mstat"><span className="ic"><Icon name="invoice" size={24} /></span><div><b>{money(total)}</b><small>Owed on tabs</small></div></div>
-        <div className="mstat"><span className="ic"><Icon name="members" size={24} /></span><div><b>{owed.length}</b><small>Open tabs</small></div></div>
-        <div className="mstat warn"><span className="ic"><Icon name="clock" size={24} /></span><div><b>{old.length}</b><small>Nothing paid in 30+ days</small></div></div>
+        <button className="mstat" onClick={() => setOnly("all")}><span className="ic"><Icon name="invoice" size={24} /></span><div><b>{money(total)}</b><small>Owed on tabs</small></div></button>
+        <button className="mstat" onClick={() => setOnly("all")}><span className="ic"><Icon name="members" size={24} /></span><div><b>{owed.length}</b><small>Open tabs</small></div></button>
+        <button className="mstat warn" onClick={() => setOnly("old")}><span className="ic"><Icon name="clock" size={24} /></span><div><b>{old.length}</b><small>Nothing paid in 30+ days</small></div></button>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
       <div className="card">
@@ -70,7 +71,8 @@ export default function TabsPage() {
       <div className="inv-card">
         <div className="inv-head tb-grid" aria-hidden><span>Member</span><span>Cell</span><span>Last on tab</span><span>Last paid</span><span className="r">Owes</span></div>
         {list && owed.length === 0 && <div className="inv-foot">No open tabs. Everyone is paid up. 🎉</div>}
-        {owed.map((t) => (
+        {only === "old" && <div className="inv-foot">Showing tabs with nothing paid in 30+ days. <button className="linkbtn" onClick={() => setOnly("all")}>Show all</button></div>}
+        {(only === "old" ? old : owed).map((t) => (
           <button key={t.member_id} className="inv-row tb-grid" onClick={() => nav(`/members/${t.member_id}`)}>
             <span className="nm"><b>{t.name}</b><small>{t.member_no}</small></span>
             <span className="dt">{formatPhone(t.phone)}</span>

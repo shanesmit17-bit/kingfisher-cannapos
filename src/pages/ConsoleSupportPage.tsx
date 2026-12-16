@@ -41,7 +41,7 @@ export default function ConsoleSupportPage() {
       <div className="grid tiles console-tiles">
         <Tile label="Open" value={t.open} sub="Waiting on KingFisher" tone={t.open ? "warn" : undefined} onClick={() => setFilter("open")} />
         <Tile label="Unread" value={t.unread} sub="New or with a new message" tone={t.unread ? "warn" : undefined} onClick={() => setFilter("open")} />
-        <Tile label="Urgent" value={t.urgent} sub="Marked urgent" tone={t.urgent ? "danger" : undefined} />
+        <Tile label="Urgent" value={t.urgent} sub="Marked urgent" tone={t.urgent ? "danger" : undefined} onClick={() => setFilter("open")} />
         <Tile label="This week" value={t.week} sub={`${t.closed_week} closed`} onClick={() => setFilter("all")} />
       </div>
       <div className="cm-grid">

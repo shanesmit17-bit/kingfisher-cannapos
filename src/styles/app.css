@@ -453,7 +453,7 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
 .cat-ico.lg { width: 56px; height: 56px; border-radius: 14px; flex: none; }
 .cat-ico.photo { padding: 0; overflow: hidden; background: #0a2228; position: relative; display: block; flex: none; }
 /* Absolutely fill the fixed box so a tall or wide photo is cropped to the tile instead of rendering at its own size. */
-.cat-ico.photo img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: center; display: block; }
+.cat-ico.photo img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: contain; object-position: center; display: block; }
 .photo-pick { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .photo-frame { position: relative; width: 132px; height: 132px; flex: none; border-radius: 18px; overflow: hidden; display: grid; place-items: center; text-align: center; padding: 8px; background: var(--surface-0); border: 1px dashed var(--line); }
 .photo-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -559,3 +559,7 @@ button.tile { text-align: left; font: inherit; cursor: pointer; }
 @media (max-width: 420px) { .row-between > span > .small.muted { display: block; } }
 /* Touch screens: small text links ("← Back", "Licences") get a finger-sized tap area without looking bigger. */
 @media (pointer: coarse) { a.po-back, a.small:not(.btn), .look li.att .pill { display: inline-block; padding-top: 6px; padding-bottom: 6px; } }
+
+button.card.tile, a.card.tile { display: block; width: 100%; text-align: left; font: inherit; color: inherit; text-decoration: none; cursor: pointer; }
+button.card.tile:hover, a.card.tile:hover { border-color: var(--turquoise, #1fd1e0); }
+button.card.tile.on { outline: 2px solid var(--turquoise, #1fd1e0); outline-offset: -2px; }

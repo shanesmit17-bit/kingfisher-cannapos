@@ -62,10 +62,10 @@ export default function RewardsPage() {
       {error && <div className="error" role="alert">{error}</div>}
 
       <div className="stats">
-        <Stat tone="" icon="star" label="Points owed to members" value={o ? money(o.outstanding_cents) : "–"} note={o ? <><b>{o.outstanding.toLocaleString("en-ZA")}</b>points not used yet</> : null} />
-        <Stat tone="dark" icon="members" label="Members collecting" value={o ? o.members_with_points.toLocaleString("en-ZA") : "–"} note={<>with points to spend</>} />
-        <Stat tone="green" icon="arrowup" label="Earned, 30 days" value={o ? o.earned_30d.toLocaleString("en-ZA") : "–"} note={<>points given out</>} />
-        <Stat tone="ember" icon="cash" label="Paid with points, 30 days" value={o ? money(o.redeemed_30d_cents) : "–"} note={o ? <><b>{o.redeemed_30d.toLocaleString("en-ZA")}</b>points used</> : null} />
+        <Stat tone="" icon="star" label="Points owed to members" to="/members" value={o ? money(o.outstanding_cents) : "–"} note={o ? <><b>{o.outstanding.toLocaleString("en-ZA")}</b>points not used yet</> : null} />
+        <Stat tone="dark" icon="members" label="Members collecting" to="/members" value={o ? o.members_with_points.toLocaleString("en-ZA") : "–"} note={<>with points to spend</>} />
+        <Stat tone="green" icon="arrowup" label="Earned, 30 days" to="/reports" value={o ? o.earned_30d.toLocaleString("en-ZA") : "–"} note={<>points given out</>} />
+        <Stat tone="ember" icon="cash" label="Paid with points, 30 days" to="/sales?method=points" value={o ? money(o.redeemed_30d_cents) : "–"} note={o ? <><b>{o.redeemed_30d.toLocaleString("en-ZA")}</b>points used</> : null} />
       </div>
 
       <div className="split2">

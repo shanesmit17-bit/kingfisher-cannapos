@@ -46,10 +46,10 @@ export default function SupplierHome() {
       {s.review_note && s.status !== "approved" && <div className="notice">Note from KingFisher: {s.review_note}</div>}
 
       <div className="stats">
-        <Stat tone="" icon="analytics" label="Sales, last 30 days" value={money(d.orders.sales_30d_cents)} note={<><b>{d.orders.shops}</b>{d.orders.shops === 1 ? "shop buys" : "shops buy"} from you</>} />
-        <Stat tone="ember" icon="truck" label="Orders to handle" value={d.orders.new + d.orders.to_send} note={<><b>{d.orders.new}</b>new · {d.orders.to_send} to send</>} to="/supplier/orders" />
-        <Stat tone="dark" icon="products" label="Live listings" value={d.listings.live} note={<><b>{d.listings.sold_out}</b>sold out · {d.listings.paused} paused</>} to="/supplier/listings" />
-        <Stat tone="green" icon="star" label="Shop rating" value={s.rating.avg ? `${s.rating.avg} ★` : "–"} note={<>{s.rating.count} {s.rating.count === 1 ? "review" : "reviews"}</>} />
+        <Stat tone="" icon="analytics" label="Sales, last 30 days" to="/supplier/orders" value={money(d.orders.sales_30d_cents)} note={<><b>{d.orders.shops}</b>{d.orders.shops === 1 ? "shop buys" : "shops buy"} from you</>} />
+        <Stat tone="ember" icon="truck" label="Orders to handle" to="/supplier/orders" value={d.orders.new + d.orders.to_send} note={<><b>{d.orders.new}</b>new · {d.orders.to_send} to send</>} />
+        <Stat tone="dark" icon="products" label="Live listings" to="/supplier/listings" value={d.listings.live} note={<><b>{d.listings.sold_out}</b>sold out · {d.listings.paused} paused</>} />
+        <Stat tone="green" icon="star" label="Shop rating" to="/supplier/profile" value={s.rating.avg ? `${s.rating.avg} ★` : "–"} note={<>{s.rating.count} {s.rating.count === 1 ? "review" : "reviews"}</>} />
       </div>
 
       <div className="grid two-col" style={{ marginTop: 18 }}>

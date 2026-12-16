@@ -168,7 +168,7 @@ function Gate() {
             {lead && <Route path="rewards" element={<RewardsPage />} />}
             {lead && <Route path="settings" element={<SettingsPage />} />}
             {lead && <Route path="import" element={<ImportPage />} />}
-            {state.canApproveMembers && <Route path="approvals" element={<ApprovalsPage />} />}
+            {(state.canApproveMembers || lead) && <Route path="approvals" element={<ApprovalsPage />} />}
             <Route path="products" element={<ProductsPage />} />
             <Route path="products/new" element={lead ? <ProductPage /> : <Navigate to="/products" replace />} />
             <Route path="products/:id" element={<ProductPage />} />

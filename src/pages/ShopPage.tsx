@@ -388,9 +388,9 @@ function Performance({ shopId, tz }: { shopId: string; tz: string }) {
       {rep && (
         <>
           <div className="stats" style={{ marginTop: 16 }}>
-            <Stat tone="" icon="analytics" label="Takings after refunds" value={money(net)} />
-            <Stat tone="dark" icon="checkout" label="Sales" value={rep.sales_count} />
-            <Stat tone="green" icon="members" label="Members served" value={rep.members_served} />
+            <Stat tone="" icon="analytics" label="Takings after refunds" to="/reports" value={money(net)} />
+            <Stat tone="dark" icon="checkout" label="Sales" to={`/sales?shop=${shopId}`} value={rep.sales_count} />
+            <Stat tone="green" icon="members" label="Members served" to="/members" value={rep.members_served} />
           </div>
           <div className="grid report-grid" style={{ marginTop: 16 }}>
             <div><h4 className="small muted" style={{ marginBottom: 10 }}>PER BUDTENDER</h4>

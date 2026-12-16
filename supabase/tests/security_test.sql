@@ -1144,4 +1144,100 @@ select pg_temp.check((select count(*) from public.signin_report(current_setting(
 select pg_temp.check((public.sales_report_insights(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day') -> 'staff_payments') is not null, 'report: payments per budtender are included');
 reset role;
 
+-- ───────────── Bug list 2 ─────────────
+-- A2: an owner who already works inside a business counts as set up; an unknown email still waits for set-up.
+reset role;
+insert into licences (owner_email, business_name, package, shops_allowed) values ('owner@example.com', 'Spare licence', 'lifetime', 1), ('nobody@example.com', 'Nobody', 'lifetime', 1);
+select pg_temp.check((select private.licence_state(l) from licences l where business_name = 'Spare licence') = 'active', 'licence: an owner already inside a business is not "waiting for set-up"');
+select pg_temp.check((select private.licence_state(l) from licences l where business_name = 'Nobody') = 'invited', 'licence: an unknown email still waits for set-up');
+update licences set suspended_at = now(), suspended_reason = 'Unpaid' where business_name = 'Nobody';
+select pg_temp.check((select private.licence_state(l) from licences l where business_name = 'Nobody') = 'suspended', 'licence: a suspension with a reason still shows');
+
+-- B: a new market-style product (not on sale yet) is visible in Inventory, and needs its selling price when received.
+insert into products (organisation_id, category_id, name, sell_by, price_cents, counts_to_limit, active)
+  select organisation_id, category_id, 'Gorilla Glue', sell_by, 0, counts_to_limit, false from products where id = current_setting('t.p1')::uuid;
+select set_config('t.gg', (select id::text from products where name = 'Gorilla Glue'), false);
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check((select count(*) from public.inventory_products(current_setting('t.shop')::uuid, 'gorilla', null)) = 1, 'receive: a product that is not on sale yet shows in Inventory');
+select pg_temp.check((select count(*) from public.find_products(current_setting('t.shop')::uuid, 'gorilla', null)) = 0, 'receive: ...but not at the till');
+select pg_temp.check(pg_temp.fails_with(format($$select public.receive_delivery(%L, null, %L, null, jsonb_build_array(jsonb_build_object('product_id', %L, 'batch_code', 'GG-1', 'qty', 200, 'cost_cents', 3000)))$$,
+  current_setting('t.shop'), current_setting('t.sup'), current_setting('t.gg')), '%selling price%'), 'receive: a new product needs its selling price');
+select pg_temp.check((public.receive_delivery(current_setting('t.shop')::uuid, null, current_setting('t.sup')::uuid, null,
+  jsonb_build_array(jsonb_build_object('product_id', current_setting('t.gg'), 'batch_code', 'GG-1', 'qty', 200, 'cost_cents', 3000, 'sell_cents', 6500),
+                    jsonb_build_object('product_id', current_setting('t.p2'), 'batch_code', 'MX-1', 'qty', 4, 'cost_cents', 500)), 'Invoice 77') ->> 'lines')::int = 2, 'receive: several lines in one delivery');
+select pg_temp.check((select price_cents = 6500 and active from products where id = current_setting('t.gg')::uuid), 'receive: the typed selling price switches the product on');
+select pg_temp.check((select on_hand from public.find_products(current_setting('t.shop')::uuid, 'gorilla', null)) = 200, 'receive: stock is in and it sells at the till');
+select pg_temp.check((select count(*) from stock_batches where receipt_id is not null) = 2 and (select count(*) from stock_receipts) = 1, 'receive: both lines belong to one delivery');
+select pg_temp.check((public.receive_delivery(current_setting('t.shop')::uuid, null, null, 'Mate at the market',
+  jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'batch_code', 'OT-1', 'qty', 3, 'cost_cents', 500))) ->> 'lines')::int = 1, 'receive: "Other" with free text');
+select pg_temp.check((select count(*) from suppliers where name = 'Other (no supplier)') = 1 and (select other_text from stock_receipts where source = 'other') = 'Mate at the market', 'receive: Other keeps what was typed');
+select pg_temp.check(pg_temp.fails_with(format($$select public.receive_delivery(%L, null, null, null, jsonb_build_array(jsonb_build_object('product_id', %L, 'batch_code', 'X', 'qty', 1, 'cost_cents', 1)))$$, current_setting('t.shop'), current_setting('t.p2')), '%where this delivery came from%'), 'receive: a source is required');
+-- an order delivered short: close it, or keep it open with a reason
+select set_config('t.po3', (public.save_po(null, current_setting('t.shop')::uuid, current_setting('t.sup')::uuid, null, null,
+  jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p1'), 'qty', 10, 'cost_cents', 4500), jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 6, 'cost_cents', 800)))).id::text, false);
+select public.set_po_status(current_setting('t.po3')::uuid, 'send');
+select set_config('t.pl1', (select id::text from purchase_order_lines where po_id = current_setting('t.po3')::uuid and product_id = current_setting('t.p1')::uuid), false);
+select set_config('t.pl2', (select id::text from purchase_order_lines where po_id = current_setting('t.po3')::uuid and product_id = current_setting('t.p2')::uuid), false);
+select pg_temp.check(pg_temp.fails_with(format($$select public.receive_delivery(%L, %L, null, null, jsonb_build_array(jsonb_build_object('po_line_id', %L, 'batch_code', 'PO3-A', 'qty', 4, 'cost_cents', 4500)), 'Driver left', false, null)$$,
+  current_setting('t.shop'), current_setting('t.po3'), current_setting('t.pl1')), '%still outstanding%'), 'order: a short delivery needs a reason to stay open (or be closed)');
+select pg_temp.check((public.receive_delivery(current_setting('t.shop')::uuid, current_setting('t.po3')::uuid, null, null,
+  jsonb_build_array(jsonb_build_object('po_line_id', current_setting('t.pl1'), 'batch_code', 'PO3-A', 'qty', 4, 'cost_cents', 4500)), 'Driver left', false, 'Rest comes Friday') ->> 'po_status') = 'part_received', 'order: kept open with a reason');
+select pg_temp.check((select status from purchase_orders where id = current_setting('t.po3')::uuid) = 'part_received', 'order: part received');
+select pg_temp.check((public.po_history(current_setting('t.po3')::uuid) -> 'receipts' -> 0 ->> 'reason') = 'Rest comes Friday'
+  and (public.po_history(current_setting('t.po3')::uuid) -> 'receipts' -> 0 ->> 'received_by') is not null
+  and (public.po_history(current_setting('t.po3')::uuid) -> 'receipts' -> 0 ->> 'delivery_note') = 'Driver left', 'order: history shows who, when, note and why it stayed open');
+select pg_temp.check((public.receive_delivery(current_setting('t.shop')::uuid, current_setting('t.po3')::uuid, null, null,
+  jsonb_build_array(jsonb_build_object('po_line_id', current_setting('t.pl1'), 'batch_code', 'PO3-B', 'qty', 6, 'cost_cents', 4500), jsonb_build_object('po_line_id', current_setting('t.pl2'), 'batch_code', 'PO3-C', 'qty', 2, 'cost_cents', 800)),
+  null, true, null) ->> 'closed')::boolean, 'order: closed short');
+select pg_temp.check((select closed_at is not null from purchase_orders where id = current_setting('t.po3')::uuid) and (select count(*) from po_outcomes where po_id = current_setting('t.po3')::uuid) = 2, 'order: outcomes are recorded');
+select pg_temp.check(pg_temp.fails_with(format($$select public.receive_delivery(%L, %L, null, null, jsonb_build_array(jsonb_build_object('po_line_id', %L, 'batch_code', 'Z', 'qty', 1, 'cost_cents', 1)))$$, current_setting('t.shop'), current_setting('t.po3'), current_setting('t.pl1')), '%sent order%'), 'order: a closed order cannot be received again');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails(format($$select public.receive_delivery(%L, null, %L, null, jsonb_build_array(jsonb_build_object('product_id', %L, 'batch_code', 'B', 'qty', 1, 'cost_cents', 1)))$$, current_setting('t.shop'), current_setting('t.sup'), current_setting('t.p2'))), 'receive: a budtender cannot receive stock');
+select pg_temp.check((select count(*) from stock_receipts) + (select count(*) from po_outcomes) = 0, 'receive: a budtender cannot read deliveries');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check((select count(*) from stock_receipts) = 0 and pg_temp.fails(format($$select public.po_history(%L)$$, current_setting('t.po3'))), 'receive: a stranger sees nothing');
+
+-- C1: card and on-account totals are counted too; a difference waits for a manager.
+reset role;
+select set_config('t.mgr_code', (select staff_code from staff where role = 'manager'), false);
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select set_config('t.cu', (public.cash_up_till(current_setting('t.till2')::uuid, 0,
+  (s ->> 'cash_cents')::bigint - (s ->> 'cash_refunds_cents')::bigint, (s ->> 'card_cents')::bigint + 100, (s ->> 'account_cents')::bigint, 'Yoco batch was R1 over')).id::text,
+  false) from (select public.till_summary(current_setting('t.till2')::uuid) as s) x;
+select pg_temp.check((select (e ->> 'status') = 'pending' and (e ->> 'card_variance_cents')::bigint = 100 and (e ->> 'variance_cents')::bigint = 0
+  from jsonb_array_elements(public.cash_up_list(current_setting('t.till2')::uuid)) e where e ->> 'id' = current_setting('t.cu')), 'cash-up: a card difference goes to pending approval');
+select pg_temp.check(pg_temp.fails_with(format($$select public.approve_cash_up(%L)$$, current_setting('t.cu')), '%PIN is wrong%'), 'cash-up: a budtender cannot approve alone');
+select pg_temp.check((public.approve_cash_up(current_setting('t.cu')::uuid, current_setting('t.mgr_code'), '000000') ->> 'ok') = 'false', 'cash-up: a wrong manager PIN is refused');
+reset role;
+select pg_temp.check(exists (select 1 from public.audit_log where action = 'APPROVER_PIN_FAILED'), 'cash-up: a wrong PIN attempt is kept in the audit log');
+select pg_temp.check((select failed_attempts from public.staff_pins where staff_id = (select id from public.staff where staff_code = current_setting('t.mgr_code'))) = 1, 'cash-up: a wrong PIN attempt is counted toward the lock');
+set role authenticated;
+select pg_temp.check(pg_temp.fails(format($$select public.approve_cash_up(%L, %L, '123456')$$, current_setting('t.cu'), current_setting('t.bud_code'))), 'cash-up: a budtender cannot approve with their own PIN');
+select pg_temp.check(pg_temp.fails('select public.cash_up_list(null, true)'), 'cash-up: a budtender cannot open the approvals list');
+select pg_temp.check((public.approve_cash_up(current_setting('t.cu')::uuid, current_setting('t.mgr_code'), '654321') ->> 'approved_by') = 'Mia', 'cash-up: a manager approves on the spot with a PIN');
+select pg_temp.check((select (e ->> 'status') = 'approved' and (e ->> 'approved_by_name') = 'Mia' and (e ->> 'approved_method') = 'pin'
+  from jsonb_array_elements(public.cash_up_list(current_setting('t.till2')::uuid)) e where e ->> 'id' = current_setting('t.cu')), 'cash-up: the list shows who approved it');
+select pg_temp.check(pg_temp.fails_with(format($$select public.approve_cash_up(%L, %L, '654321')$$, current_setting('t.cu'), current_setting('t.mgr_code')), '%does not need approval%'), 'cash-up: approved only once');
+select public.cash_up_till(current_setting('t.till3')::uuid, 0, 0, null, null, null);
+select pg_temp.check((select (e ->> 'status') = 'balanced' from jsonb_array_elements(public.cash_up_list(current_setting('t.till3')::uuid)) e limit 1), 'cash-up: a balanced one needs no approval');
+select set_config('t.cu2', (public.cash_up_till(current_setting('t.till3')::uuid, 0, 500, null, null, 'Found R5 extra')).id::text, false);
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check((select count(*) from jsonb_array_elements(public.cash_up_list(null, true)) e) = 1, 'cash-up: the owner sees one cash-up waiting');
+select pg_temp.check((public.approve_cash_up(current_setting('t.cu2')::uuid) ->> 'method') = 'signin', 'cash-up: a signed-in owner approves with one tap');
+select pg_temp.check((select count(*) from jsonb_array_elements(public.cash_up_list(null, true)) e) = 0, 'cash-up: nothing waits any more');
+select pg_temp.check((select count(*) from cash_up_approvals) = 2, 'cash-up: both approvals are kept');
+reset role;
+select pg_temp.check(pg_temp.fails('update cash_up_approvals set method = ''signin'''), 'cash-up: approvals cannot be edited');
+select pg_temp.check(pg_temp.fails('delete from stock_receipts'), 'receive: deliveries cannot be deleted');
+
+-- C2: On account shows the last purchase.
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check((public.member_account_state(current_setting('t.m1')::uuid) -> 'last_purchase' ->> 'on_account')::boolean
+  and (public.member_account_state(current_setting('t.m1')::uuid) -> 'last_purchase' ->> 'item') is not null
+  and (public.member_account_state(current_setting('t.m1')::uuid) -> 'last_purchase' ->> 'amount_cents')::bigint = 5000, 'account: the till can show the last purchase on account');
+reset role;
+
 select 'ALL SECURITY TESTS PASSED' as result;

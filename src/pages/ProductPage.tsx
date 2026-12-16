@@ -10,7 +10,8 @@ import ProductPhotoPicker from "../components/ProductPhotoPicker";
 import { saveProductPhoto } from "../lib/productPhotos";
 import Scanner from "../components/Scanner";
 import { printLabelHw, useHardware } from "../lib/hardware";
-import { AdjustStock, ReceiveStock } from "../components/StockDialogs";
+import { AdjustStock } from "../components/StockDialogs";
+import ReceiveDelivery from "../components/ReceiveDelivery";
 
 interface Code { id: string; code: string; kind: "barcode" | "qr" | "label" }
 const EMPTY = { category_id: "", name: "", brand: "", strain: "", strain_type: "", thc_pct: "", cbd_pct: "", size_label: "", sell_by: "unit" as SellBy,
@@ -159,7 +160,7 @@ export default function ProductPage() {
       <Link to="/products" className="small muted back">← Products</Link>
       {!isNew && product && (
         <div className="profile-head">
-          <ProductThumb path={product.image_path} icon={cat?.icon ?? "box"} size="xl" />
+          <ProductThumb path={product.image_path ?? (product.market_photo ? `market:${product.market_photo}` : null)} icon={cat?.icon ?? "box"} size="xl" />
           <div>
             <div className="row" style={{ flexWrap: "wrap" }}>
               <h1>{product.name}</h1>
@@ -316,7 +317,7 @@ export default function ProductPage() {
         </div>
       )}
       {scan && <Scanner barcodes title="Scan the product's code" hint="Point the camera at the barcode or QR code on the packaging." onResult={(t) => { setScan(false); addCode(t); }} onClose={() => setScan(false)} />}
-      {receive && product && <ReceiveStock shopId={shopId} product={product} onClose={() => setReceive(false)} onDone={(m) => { setReceive(false); flash(m); void loadStock(); }} />}
+      {receive && product && <ReceiveDelivery shopId={shopId} product={{ id: product.id, name: product.name, sell_by: product.sell_by }} onClose={() => setReceive(false)} onDone={(m) => { setReceive(false); flash(m); void loadStock(); void load(); }} />}
       {adjust && product && <AdjustStock batch={adjust} sellBy={product.sell_by} onClose={() => setAdjust(null)} onDone={(m) => { setAdjust(null); flash(m); void loadStock(); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>

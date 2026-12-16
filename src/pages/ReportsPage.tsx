@@ -92,33 +92,33 @@ export default function ReportsPage() {
       {rep && (
         <>
           <div className="kpis">
-            <div className="card kpi hero">
+            <Link to="/sales" className="card kpi hero">
               <div className="kpi-label"><Icon name="analytics" size={16} />Takings after refunds</div>
               <div className="kpi-value">{money(net)}</div>
               <div className="kpi-sub">{prev ? <Delta now={net} before={prevNet} label={VS[range]} /> : <>VAT on sales <span className="mono nowrap">{money(Number(rep.vat_cents))}</span></>}</div>
               {spark.length > 1 && <Spark values={spark} color="#1fd1e0" />}
-            </div>
-            <div className="card kpi">
+            </Link>
+            <Link to="/sales" className="card kpi">
               <div className="kpi-label"><Icon name="checkout" size={16} />Sales</div>
               <div className="kpi-value">{rep.sales_count}</div>
               <div className="kpi-sub">{prev ? <Delta now={Number(rep.sales_count)} before={Number(prev.sales_count)} label={VS[range]} count /> : <>Average <span className="mono">{money(avg)}</span></>}</div>
               {sparkN.length > 1 && <Spark values={sparkN} color="#0a8fb8" />}
-            </div>
-            <div className="card kpi">
+            </Link>
+            <Link to="/sales" className="card kpi">
               <div className="kpi-label"><Icon name="invoice" size={16} />Average sale</div>
               <div className="kpi-value">{money(avg)}</div>
               <div className="kpi-sub">{prev && prevAvg ? <Delta now={avg} before={prevAvg} label={VS[range]} /> : <>VAT on sales <span className="mono nowrap">{money(Number(rep.vat_cents))}</span></>}</div>
-            </div>
-            <div className="card kpi">
+            </Link>
+            <Link to="/stock?kind=sold" className="card kpi">
               <div className="kpi-label"><Icon name="products" size={16} />Flower sold</div>
               <div className="kpi-value">{qty(Number(rep.grams_sold), "gram")}</div>
               <div className="kpi-sub">{prev ? <Delta now={Number(rep.grams_sold)} before={Number(prev.grams_sold)} label={VS[range]} count /> : "Across all flower products"}</div>
-            </div>
-            <div className="card kpi">
+            </Link>
+            <Link to="/members" className="card kpi">
               <div className="kpi-label"><Icon name="members" size={16} />Members served</div>
               <div className="kpi-value">{rep.members_served}</div>
               <div className="kpi-sub">Refunds <span className="mono nowrap">{money(Number(rep.refunds_cents))}</span></div>
-            </div>
+            </Link>
           </div>
 
           {ins && (

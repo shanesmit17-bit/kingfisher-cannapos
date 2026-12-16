@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import Icon from "../components/Icon";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, toCents } from "../lib/products";
@@ -13,7 +13,7 @@ type State = "invited" | "active" | "due_soon" | "overdue" | "suspended";
 interface Client {
   id: string; licence_no: number; business_name: string; owner_email: string; package: Pkg; shops_allowed: number;
   starts_at: string; ends_at: string | null; state: State; suspended_reason: string | null; organisation: string | null;
-  shops: number; staff: number; last_sale_at: string | null;
+  shops: number; staff: number; last_sale_at: string | null; joined?: boolean;
 }
 interface Overview { clients: Client[]; income: { month: string; amount_cents: number }[] }
 interface LicenceEvent { id: string; action: string; package: Pkg | null; detail: string | null; amount_cents: number | null; invoice_ref: string | null; payment_ref: string | null; note: string | null; ends_at: string | null; at: string }
@@ -21,7 +21,7 @@ interface ClientDetail {
   id: string; licence_no: number; business_name: string; owner_email: string; package: Pkg; shops_allowed: number; starts_at: string; ends_at: string | null;
   state: State; suspended_reason: string | null; notes: string | null; organisation: string | null; organisation_id: string | null;
   shops: { name: string; code: string; archived: boolean }[]; staff: Record<string, number>; owners: { name: string; email: string | null; phone: string | null }[];
-  last_sale_at: string | null; events: LicenceEvent[];
+  last_sale_at: string | null; events: LicenceEvent[]; joined?: boolean; last_active_at?: string | null;
 }
 
 export const PKG_LABEL: Record<Pkg, string> = { trial: "Trial · 14 days", monthly: "Monthly", yearly: "Yearly", lifetime: "Lifetime" };
@@ -33,9 +33,9 @@ const ACTION_LABEL: Record<string, string> = {
   grant: "Licence granted", extend: "Extended", change_package: "Package changed", change_shops: "Shops changed", suspend: "Suspended",
   restore: "Restored", change_email: "Owner email changed", resend_invite: "Invite email", set_up: "Business set up", payment: "Payment recorded", note: "Note",
 };
-type Filter = "all" | "due_soon" | "overdue" | "suspended" | "invited";
+type Filter = "all" | "active" | "billing" | "due_soon" | "overdue" | "suspended" | "invited";
 const FILTERS: { id: Filter; label: string }[] = [
-  { id: "all", label: "All clients" }, { id: "due_soon", label: "Due soon" }, { id: "overdue", label: "Overdue" }, { id: "suspended", label: "Suspended" }, { id: "invited", label: "Waiting for set-up" },
+  { id: "all", label: "All clients" }, { id: "active", label: "Active" }, { id: "billing", label: "Overdue / paused" }, { id: "due_soon", label: "Due soon" }, { id: "overdue", label: "Overdue" }, { id: "suspended", label: "Suspended" }, { id: "invited", label: "Waiting for set-up" },
 ];
 const dateOnly = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Johannesburg" }) : "Never");
 const daysLeft = (iso: string | null) => (iso ? Math.ceil((Date.parse(iso) - Date.now()) / 86_400_000) : null);
@@ -50,9 +50,11 @@ async function sendInvite(licenceId: string): Promise<void> {
 }
 
 export default function ConsolePage() {
+  const nav = useNavigate();
+  const [qp] = useSearchParams();
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>(() => (FILTERS.some((f) => f.id === qp.get("filter")) ? (qp.get("filter") as Filter) : "all"));
   const [q, setQ] = useState("");
   const [granting, setGranting] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -70,7 +72,7 @@ export default function ConsolePage() {
   const thisMonth = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Johannesburg" }).slice(0, 7);
   const income = data?.income.find((m) => m.month === thisMonth)?.amount_cents ?? 0;
   const shown = useMemo(() => clients
-    .filter((c) => filter === "all" || c.state === filter)
+    .filter((c) => filter === "all" || (filter === "active" ? c.state === "active" || c.state === "due_soon" : filter === "billing" ? c.state === "overdue" || c.state === "suspended" : c.state === filter))
     .filter((c) => !q.trim() || [c.business_name, c.owner_email, c.organisation ?? "", `#${c.licence_no}`].some((v) => v.toLowerCase().includes(q.trim().toLowerCase()))),
   [clients, filter, q]);
 
@@ -96,11 +98,11 @@ export default function ConsolePage() {
       {error && <div className="error" role="alert">{error}</div>}
 
       <div className="grid tiles console-tiles">
-        <Tile label="Active" value={count("active") + count("due_soon")} sub={`${clients.filter((c) => c.package === "trial" && c.state !== "suspended").length} on trial`} />
+        <Tile label="Active" value={count("active") + count("due_soon")} sub={`${clients.filter((c) => c.package === "trial" && c.state !== "suspended").length} on trial`} onClick={() => setFilter("active")} />
         <Tile label="Due soon" value={count("due_soon")} sub="Ending within 14 days" tone={count("due_soon") ? "warn" : undefined} onClick={() => setFilter("due_soon")} />
         <Tile label="Overdue" value={count("overdue")} sub="Still working, needs renewal" tone={count("overdue") ? "danger" : undefined} onClick={() => setFilter("overdue")} />
         <Tile label="Suspended" value={count("suspended")} sub="View and export only" tone={count("suspended") ? "danger" : undefined} onClick={() => setFilter("suspended")} />
-        <Tile label="Income this month" value={money(income)} sub="From payments you recorded" mono />
+        <Tile label="Income this month" value={money(income)} sub="From payments you recorded" mono onClick={() => nav("/console/billing")} />
       </div>
 
       <div className="card table-wrap">
@@ -121,7 +123,7 @@ export default function ConsolePage() {
                 return (
                   <tr key={c.id} onClick={() => setOpenId(c.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setOpenId(c.id); }}>
                     <td className="mono muted">#{c.licence_no}</td>
-                    <td><b>{c.organisation ?? c.business_name}</b><div className="small muted">{c.owner_email}</div></td>
+                    <td><b>{c.organisation ?? c.business_name}</b><div className="small muted">{c.owner_email}{c.joined ? " · works inside this business" : ""}</div></td>
                     <td>{PKG_LABEL[c.package]}</td>
                     <td className="mono">{c.organisation ? `${c.shops} / ${c.shops_allowed}` : `– / ${c.shops_allowed}`}</td>
                     <td className="mono nowrap">{c.ends_at ? <>{dateOnly(c.ends_at)}{d !== null && <div className={`small ${d < 0 ? "danger-text" : d <= 14 ? "warn-text" : "muted"}`}>{d < 0 ? `${-d} days ago` : `${d} days`}</div>}</> : "Never"}</td>
@@ -273,7 +275,8 @@ function ClientDialog({ id, onClose, onChanged }: { id: string; onClose: () => v
           </div>
           <div className="row"><span className={`badge ${STATE[c.state].cls}`}>{STATE[c.state].label}</span><button className="btn ghost small" onClick={onClose}>Close</button></div>
         </div>
-        {c.state === "suspended" && <div className="error small">Suspended: {c.suspended_reason}</div>}
+        {c.state === "suspended" && <div className="error small">Suspended{c.suspended_reason ? `: ${c.suspended_reason}` : ". No reason was recorded."}</div>}
+        {c.joined && <div className="notice small">Works inside <b>{c.organisation}</b> as an owner{c.last_active_at ? <>, last active {fmtTime(c.last_active_at, true)}</> : ""}. No separate business is needed.</div>}
 
         <div className="console-facts">
           <div><small>Package</small><b>{PKG_LABEL[c.package]}</b></div>

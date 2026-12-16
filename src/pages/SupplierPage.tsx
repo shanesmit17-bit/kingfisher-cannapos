@@ -16,6 +16,8 @@ interface Overview {
   orders: { id: string; po_no: string; status: PoStatus; created_at: string; sent_at: string | null; total_cents: number }[];
 }
 
+const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+
 export default function SupplierPage() {
   const { id } = useParams();
   const nav = useNavigate();
@@ -51,15 +53,15 @@ export default function SupplierPage() {
       {error && <div className="error" role="alert">{error}</div>}
 
       <div className="fstats">
-        <div className="fstat"><div className="k"><span><Icon name="cash" size={16} /></span>Spent · 90 days</div><div className="v">{t ? money(t.spent_90d_cents) : "–"}</div><div className="u">{t ? `${money(t.spent_cents)} all time` : ""}</div></div>
-        <div className="fstat sold"><div className="k"><span><Icon name="truck" size={16} /></span>Deliveries</div><div className="v">{t?.deliveries ?? "–"}</div><div className="u">{t?.last_delivery ? `Last on ${fmtDay(t.last_delivery)}` : "None yet"}</div></div>
-        <div className="fstat adj"><div className="k"><span><Icon name="clock" size={16} /></span>Delivery time</div><div className="v">{t?.lead_days != null ? `${Number(t.lead_days).toLocaleString("en-ZA")} days` : "–"}</div><div className="u">Order sent to fully received</div></div>
-        <div className="fstat net"><div className="k"><span><Icon name="invoice" size={16} /></span>Open orders</div><div className="v">{t?.open_orders ?? "–"}</div><div className="u">Waiting for delivery</div></div>
+        <button type="button" className="fstat" onClick={() => go("sup-buy")}><div className="k"><span><Icon name="cash" size={16} /></span>Spent · 90 days</div><div className="v">{t ? money(t.spent_90d_cents) : "–"}</div><div className="u">{t ? `${money(t.spent_cents)} all time` : ""}</div></button>
+        <button type="button" className="fstat sold" onClick={() => go("sup-deliveries")}><div className="k"><span><Icon name="truck" size={16} /></span>Deliveries</div><div className="v">{t?.deliveries ?? "–"}</div><div className="u">{t?.last_delivery ? `Last on ${fmtDay(t.last_delivery)}` : "None yet"}</div></button>
+        <button type="button" className="fstat adj" onClick={() => go("sup-deliveries")}><div className="k"><span><Icon name="clock" size={16} /></span>Delivery time</div><div className="v">{t?.lead_days != null ? `${Number(t.lead_days).toLocaleString("en-ZA")} days` : "–"}</div><div className="u">Order sent to fully received</div></button>
+        <button type="button" className="fstat net" onClick={() => go("sup-orders")}><div className="k"><span><Icon name="invoice" size={16} /></span>Open orders</div><div className="v">{t?.open_orders ?? "–"}</div><div className="u">Waiting for delivery</div></button>
       </div>
 
       <div className="inv-wrap moves">
         <div className="grid" style={{ gap: 18 }}>
-          <div className="inv-card">
+          <div className="inv-card" id="sup-buy">
             <div className="inv-top"><h3 style={{ margin: 0, fontSize: 17 }}>What you buy here</h3></div>
             <div className="inv-head sp-grid" aria-hidden><span>Product</span><span>Share of spend</span><span className="r">Last cost</span><span className="r">Spent</span></div>
             {d && d.products.length === 0 && <div className="inv-foot">Nothing received from {s?.name} yet.</div>}
@@ -72,7 +74,7 @@ export default function SupplierPage() {
               </div>
             ))}
           </div>
-          <div className="inv-card">
+          <div className="inv-card" id="sup-deliveries">
             <div className="inv-top"><h3 style={{ margin: 0, fontSize: 17 }}>Recent deliveries</h3></div>
             <div className="inv-head sd-grid" aria-hidden><span>Date</span><span>Product</span><span>Batch</span><span className="r">Qty</span><span className="r">Value</span></div>
             {d && d.deliveries.length === 0 && <div className="inv-foot">No deliveries yet.</div>}
@@ -87,7 +89,7 @@ export default function SupplierPage() {
             ))}
           </div>
         </div>
-        <aside className="look">
+        <aside className="look" id="sup-orders">
           <h3>Orders</h3>
           {d && d.orders.length === 0 && <p className="muted small">No purchase orders yet.</p>}
           <ul>
