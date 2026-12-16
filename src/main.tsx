@@ -17,10 +17,14 @@ import App from "./App";
 import { installFocusTrap } from "./lib/focusTrap";
 import { installErrorLog } from "./lib/support";
 import { installNumberFormatFix } from "./lib/locale";
+import { verifyTill } from "./lib/device";
+import { supabase, isConfigured } from "./lib/supabase";
 
 installNumberFormatFix();
 installFocusTrap();
 installErrorLog();
+// A phone or tablet paired to a till that no longer exists drops back to the normal sign-in.
+if (isConfigured) void verifyTill((fn, args) => supabase.rpc(fn, args), () => supabase.auth.signOut({ scope: "local" }));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

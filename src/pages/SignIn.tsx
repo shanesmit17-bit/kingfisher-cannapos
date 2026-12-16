@@ -4,7 +4,7 @@ import { BrandPanel } from "../components/Brand";
 import Icon from "../components/Icon";
 import { PinInput } from "../components/PinInput";
 import { OnlineStatus } from "../components/Online";
-import { getTill } from "../lib/device";
+import { forgetTill, getTill } from "../lib/device";
 import { supabase, friendlyError, SUPABASE_KEY, SUPABASE_URL } from "../lib/supabase";
 import { useClock } from "../lib/useOnline";
 import { rememberPin } from "../lib/offline";
@@ -181,6 +181,10 @@ function TillForm({ onOwner }: { onOwner: () => void }) {
       {error && <div className="error" role="alert">{error}</div>}
       <button className="auth-btn green" disabled={busy || pin.length !== 6 || !code}>{busy ? "Opening…" : <>Open till<Icon name="right" size={18} /></>}</button>
       <p className="auth-sec">Forgot your PIN? Ask your manager to reset it.</p>
+      <button type="button" className="auth-link" style={{ alignSelf: "center" }}
+        onClick={() => { if (confirm(`Stop using this device as ${till.tillName}? It goes back to the normal sign-in. An owner or manager can pair it again under Tills.`)) { forgetTill(); onOwner(); location.reload(); } }}>
+        Not a till any more? Unpair this device
+      </button>
     </form>
   );
 }
