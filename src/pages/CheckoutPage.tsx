@@ -75,12 +75,12 @@ export default function CheckoutPage() {
   const lastCash = useRef(false);
   const { tab, reload: reloadTab } = useTab(offline ? null : member?.id ?? null);
   // On account is only offered when the member has an active account (the server checks this too).
-  const [accountActive, setAccountActive] = useState(false);
+  const [account, setAccount] = useState<{ active: boolean; available_cents: number; limit_cents: number } | null>(null);
   useEffect(() => {
-    setAccountActive(false);
+    setAccount(null);
     if (!member?.id || offline) return;
     let live = true;
-    void supabase.rpc("member_account_active", { p_member_id: member.id }).then(({ data }) => { if (live) setAccountActive(data === true); });
+    void supabase.rpc("member_account_state", { p_member_id: member.id }).then(({ data }) => { if (live) setAccount((data ?? null) as typeof account); });
     return () => { live = false; };
   }, [member?.id, offline]);
   const { points } = useMemberPoints(offline ? null : member?.id ?? null);
@@ -606,7 +606,7 @@ export default function CheckoutPage() {
 
       {scan && <Scanner barcodes={scan === "product"} title={scan === "member" ? "Scan member card" : "Scan product"} hint={scan === "member" ? undefined : "Hold the barcode or CannaPOS QR label inside the frame."}
         onClose={() => setScan(null)} onResult={(t) => { if (scan === "member") void onMemberScan(t); else { setScan(null); void findByCode(t); } }} />}
-      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && accountActive} points={points?.on && !offline ? points : null} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
+      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && !!account?.active} accountLeft={account?.available_cents ?? 0} points={points?.on && !offline ? points : null} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
       {done && (
         <div className="modal" role="dialog" aria-modal aria-label="Sale complete">
           <div className="modal-card success-card" style={{ textAlign: "center" }}>

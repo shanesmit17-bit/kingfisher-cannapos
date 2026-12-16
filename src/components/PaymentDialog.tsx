@@ -6,6 +6,7 @@ interface Props {
   total: number;
   hasMember: boolean;
   hasAccount: boolean;
+  accountLeft?: number;
   busy: boolean;
   error: string;
   onPay: (payments: Payment[]) => void;
@@ -20,7 +21,7 @@ interface Props {
 
 type Mode = PayMethod | "split";
 
-export default function PaymentDialog({ total, hasMember, hasAccount, busy, error, onPay, onClose, initial = "cash", cardLabel = "Yoco", points = null }: Props) {
+export default function PaymentDialog({ total, hasMember, hasAccount, accountLeft = 0, busy, error, onPay, onClose, initial = "cash", cardLabel = "Yoco", points = null }: Props) {
   const [mode, setMode] = useState<Mode>(initial);
   const [given, setGiven] = useState("");
   const [split, setSplit] = useState<{ method: PayMethod; amount: string }[]>([{ method: "card", amount: "" }, { method: "cash", amount: "" }]);
@@ -41,7 +42,7 @@ export default function PaymentDialog({ total, hasMember, hasAccount, busy, erro
   const payments = useMemo<Payment[] | null>(() => {
     if (mode === "cash") return Number.isFinite(givenCents) && givenCents >= total ? [{ method: "cash", amount_cents: total, tendered_cents: givenCents }] : null;
     if (mode === "card") return [{ method: "card", amount_cents: total }];
-    if (mode === "account") return hasAccount ? [{ method: "account", amount_cents: total }] : null;
+    if (mode === "account") return hasAccount && total <= accountLeft ? [{ method: "account", amount_cents: total }] : null;
     if (mode === "points") return pointsFull ? [{ method: "points", amount_cents: total }] : null;
     if (splitBad || splitLeft !== 0) return null;
     const rows = splitRows.filter((r) => !r.blank).map((r) => ({ method: r.method, amount_cents: r.cents }));
@@ -97,7 +98,8 @@ export default function PaymentDialog({ total, hasMember, hasAccount, busy, erro
           </div>
         )}
         {mode === "card" && <p className="notice-text">Key <b className="mono">{money(total)}</b> into the card machine. When it says <b>Approved</b>, confirm below.</p>}
-        {mode === "account" && <p className="notice-text">Puts <b className="mono">{money(total)}</b> on the member's account, to be settled later.</p>}
+        {mode === "account" && total > accountLeft && <p className="error small">Over the account limit: only {money(accountLeft)} is left on this account.</p>}
+        {mode === "account" && total <= accountLeft && <p className="notice-text">Puts <b className="mono">{money(total)}</b> on the member's account, to be settled later.</p>}
         {points && hasMember && (
           <div className={`pay-points ${canPoints ? "" : "off"}`}>
             <span className="pp-star" aria-hidden>★</span>

@@ -80,7 +80,7 @@ begin
           select s2.id, s2.sale_no, s2.created_at, s2.total_cents,
                  (select string_agg(distinct p.method::text, ' + ') from public.sale_payments p where p.sale_id = s2.id) as paid_by,
                  (select count(*) from public.sale_lines l where l.sale_id = s2.id) as items
-            from s s2 order by s2.created_at desc limit 15) x), '[]'::jsonb));
+            from s s2 order by s2.created_at desc limit 15) x), '[]'::jsonb))
   );
 end $$;
 revoke all on function public.member_purchases(uuid) from public, anon;
