@@ -25,7 +25,7 @@ Budtenders never see the marketplace. Suppliers never see shop sales/members or 
 4. Supply: types (flower, pre-rolls, edibles, oils THC/CBD, concentrates, vapes + refills, CBD wellness, glass/accessories, packaging), grow method, monthly capacity, strains/lines
 5. Trade terms: min order, price-break tiers, units (g, kg, unit, pack, case), lead time, payment terms, returns policy
 6. Documents + consent: director ID, CIPC, VAT cert, permits held, lab certs (COA), photos, bank details + bank letter (ALL OPTIONAL: anyone can apply); POPIA consent + terms required.
-Uploading documents earns a free KingFisher Verified badge.
+Documents that a KingFisher admin has reviewed and approved earn a free KingFisher Verified badge.
 Status: Submitted → Under review → More info needed → Approved / Declined (email each step). Docs in the private encrypted vault.
 
 ## Supplier portal

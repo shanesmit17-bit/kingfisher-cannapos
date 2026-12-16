@@ -24,6 +24,9 @@ export interface Staff {
   full_name: string;
   role: Role;
   email: string | null;
+  phone?: string | null;
+  is_superuser?: boolean;
+  is_main_admin?: boolean;
   active: boolean;
   created_at: string;
 }
@@ -35,6 +38,19 @@ export interface Shop {
   code: string;
   address: string | null;
   vat_number: string | null;
+  timezone?: string;
+  legal_name?: string | null;
+  reg_number?: string | null;
+  licence_number?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  website?: string | null;
+  facebook?: string | null;
+  instagram?: string | null;
+  tiktok?: string | null;
+  whatsapp?: string | null;
+  opening_hours?: Record<string, string> | null;
+  archived_at?: string | null;
 }
 
 export function friendlyError(e: unknown): string {

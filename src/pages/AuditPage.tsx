@@ -1,45 +1,34 @@
 import { useEffect, useMemo, useState } from "react";
-import { supabase, type Staff } from "../lib/supabase";
+import { supabase, friendlyError, type Staff } from "../lib/supabase";
+import { describeEntry, productIdsOf, type AuditEntry } from "../lib/audit";
 
-interface Entry { id: number; created_at: string; action: string; table_name: string | null; actor_staff_id: string | null; record_id: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }
-
-const TABLE_NAME: Record<string, string> = { staff: "Staff", staff_rights: "Staff right", tills: "Till", shops: "Shop", organisations: "Business" };
-
-function describe(e: Entry): string {
-  const row = e.after ?? e.before ?? {};
-  const name = (row.full_name ?? row.name ?? "") as string;
-  switch (e.action) {
-    case "PIN_SIGN_IN": return "Signed in with PIN";
-    case "PIN_FAILED": return "Wrong PIN entered";
-    case "PIN_RESET": return "PIN reset";
-    case "INSERT":
-      if (e.table_name === "staff_rights") return "Granted the right to approve members";
-      return `Added ${TABLE_NAME[e.table_name ?? ""]?.toLowerCase() ?? "record"}${name ? `: ${name}` : ""}`;
-    case "UPDATE": {
-      if (e.table_name === "staff_rights" && e.after?.revoked_at) return "Removed the right to approve members";
-      if (e.table_name === "tills" && e.after?.revoked_at && !e.before?.revoked_at) return `Removed till: ${name}`;
-      if (e.table_name === "tills" && e.after?.last_seen_at !== e.before?.last_seen_at) return `Till used: ${name}`;
-      const changed = Object.keys(e.after ?? {}).filter((k) => JSON.stringify(e.after?.[k]) !== JSON.stringify(e.before?.[k]));
-      return `Changed ${TABLE_NAME[e.table_name ?? ""]?.toLowerCase() ?? "record"}${name ? ` ${name}` : ""}: ${changed.join(", ") || "no visible fields"}`;
-    }
-    case "DELETE": return `Deleted ${e.table_name}`;
-    default: return e.action;
-  }
-}
+type Entry = AuditEntry & { actor_staff_id: string | null; shop_id: string | null };
 
 export default function AuditPage() {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
+  const [shopNames, setShopNames] = useState<Record<string, string>>({});
+  const [products, setProducts] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     Promise.all([
       supabase.from("audit_log").select("*").order("created_at", { ascending: false }).limit(300),
       supabase.from("staff").select("id,full_name,staff_code"),
-    ]).then(([a, s]) => {
-      setEntries((a.data ?? []) as Entry[]);
+      supabase.from("shops").select("id,name"),
+    ]).then(async ([a, s, sh]) => {
+      if (a.error) setLoadError(friendlyError(a.error));
+      const list = (a.data ?? []) as Entry[];
+      setEntries(list);
       setStaff((s.data ?? []) as Staff[]);
+      setShopNames(Object.fromEntries(((sh.data ?? []) as { id: string; name: string }[]).map((x) => [x.id, x.name])));
+      const ids = productIdsOf(list);
+      if (ids.length) {
+        const { data: p } = await supabase.from("products").select("id,name").in("id", ids.slice(0, 200));
+        setProducts(Object.fromEntries(((p ?? []) as { id: string; name: string }[]).map((x) => [x.id, x.name])));
+      }
       setLoading(false);
     });
   }, []);
@@ -47,9 +36,9 @@ export default function AuditPage() {
   const who = (id: string | null) => staff.find((s) => s.id === id)?.full_name ?? (id ? "Unknown" : "System");
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return q ? entries.filter((e) => `${describe(e)} ${who(e.actor_staff_id)}`.toLowerCase().includes(q)) : entries;
+    return q ? entries.filter((e) => `${describeEntry(e, products).text} ${describeEntry(e, products).changes.join(" ")} ${who(e.actor_staff_id)} ${e.shop_id ? shopNames[e.shop_id] ?? "" : ""}`.toLowerCase().includes(q)) : entries;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entries, staff, filter]);
+  }, [entries, staff, filter, products, shopNames]);
 
   return (
     <>
@@ -61,15 +50,17 @@ export default function AuditPage() {
       <input className="input" placeholder="Search by person or action…" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Search the audit log" style={{ maxWidth: 420 }} />
       <div className="card table-wrap">
         <table>
-          <thead><tr><th>When</th><th>Who</th><th>What happened</th></tr></thead>
+          <thead><tr><th>When</th><th>Who</th><th>Shop</th><th>What happened</th></tr></thead>
           <tbody>
-            {loading && <tr><td colSpan={3} className="empty">Loading…</td></tr>}
-            {!loading && shown.length === 0 && <tr><td colSpan={3} className="empty">Nothing logged yet.</td></tr>}
+            {loading && <tr><td colSpan={4} className="empty">Loading…</td></tr>}
+            {!loading && !loadError && shown.length === 0 && <tr><td colSpan={4} className="empty">{filter ? "Nothing matches in the latest 300 entries." : "Nothing logged yet."}</td></tr>}
+            {loadError && <tr><td colSpan={4}><div className="error">The audit log couldn't load: {loadError}. Refresh to try again.</div></td></tr>}
             {shown.map((e) => (
               <tr key={e.id}>
                 <td className="mono small" style={{ whiteSpace: "nowrap" }}>{new Date(e.created_at).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "medium" })}</td>
                 <td style={{ whiteSpace: "nowrap" }}>{who(e.actor_staff_id)}</td>
-                <td>{describe(e)}</td>
+                <td className="muted" style={{ whiteSpace: "nowrap" }}>{e.shop_id ? shopNames[e.shop_id] ?? "" : "–"}</td>
+                <td>{describeEntry(e, products).text}{describeEntry(e, products).changes.map((c) => <small key={c} className="muted" style={{ display: "block" }}>{c}</small>)}</td>
               </tr>
             ))}
           </tbody>
