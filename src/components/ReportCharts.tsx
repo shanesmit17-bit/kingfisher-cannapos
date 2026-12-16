@@ -8,6 +8,7 @@ export interface Insights {
   by_day: { day: string; sales_cents: number; sales_count: number }[];
   payments: { method: string; amount_cents: number; sales_count: number }[];
   split_sales: number;
+  staff_payments: { staff_id: string; method: string; amount_cents: number; sales_count: number }[];
   prev: { sales_count: number; sales_cents: number; refunds_cents: number; grams_sold: number };
   low_stock: { product_id: string; name: string; sell_by: "gram" | "unit"; on_hand: number; low_stock_at: number }[];
   low_stock_count: number;

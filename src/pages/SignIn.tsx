@@ -171,7 +171,7 @@ function TillForm({ onOwner }: { onOwner: () => void }) {
       </div>
       <div className="auth-field">
         <label htmlFor="code">Staff ID</label>
-        <input id="code" className="input staff-id" placeholder="GS-0001" autoComplete="username" autoCapitalize="characters"
+        <input id="code" className="input staff-id" placeholder="GSBT02" autoComplete="username" autoCapitalize="characters"
           value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} required />
       </div>
       <div className="auth-field">

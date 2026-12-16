@@ -97,10 +97,12 @@ export default function HardwarePage() {
 
         <Section icon="receipt" title="Receipt printer" on={on.receipt} sub="80 mm or 58 mm till slips">
           <Choice value={hw.receipt.mode} onChange={(v) => set("receipt", { mode: v as "browser" | "escpos" })} options={[["browser", "Print window", "Any printer the tablet can print to"], ["escpos", "Direct to receipt printer", "ESC/POS printers (Epson, Star, Xprinter, Rongta…)"]]} />
+          <div className="hw-row">
+            <Field label="Paper"><select className="input" value={hw.receipt.width} onChange={(e) => set("receipt", { width: Number(e.target.value) as 58 | 80 })}><option value={80}>80 mm</option><option value={58}>58 mm</option></select></Field>
+          </div>
           {hw.receipt.mode === "escpos" && <>
             <div className="hw-row">
               <Field label="Connected by"><select className="input" value={hw.receipt.link} onChange={(e) => set("receipt", { link: e.target.value as LinkKind })}><option value="usb">USB</option><option value="serial">Serial / Bluetooth serial</option></select></Field>
-              <Field label="Paper"><select className="input" value={hw.receipt.width} onChange={(e) => set("receipt", { width: Number(e.target.value) as 58 | 80 })}><option value={80}>80 mm</option><option value={58}>58 mm</option></select></Field>
               <Field label="Copies"><select className="input" value={hw.receipt.copies} onChange={(e) => set("receipt", { copies: Number(e.target.value) as 1 | 2 })}><option value={1}>1</option><option value={2}>2 (shop copy)</option></select></Field>
             </div>
             <Toggle label="Print after every sale" hint="No need to tap Print receipt." value={hw.receipt.autoPrint} onChange={(v) => set("receipt", { autoPrint: v })} />

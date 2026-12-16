@@ -36,7 +36,7 @@ reset role;
 set role service_role;
 select set_config('t.owner', (select id::text from staff where role = 'owner'), false);
 select set_config('t.shop', (select id::text from shops limit 1), false);
-select pg_temp.check((public.admin_create_staff(current_setting('t.owner')::uuid, '00000000-0000-0000-0000-0000000000b1', current_setting('t.shop')::uuid, 'Thandi', 'budtender', null, '123456')).staff_code like 'GS-%', 'owner adds budtender');
+select pg_temp.check((public.admin_create_staff(current_setting('t.owner')::uuid, '00000000-0000-0000-0000-0000000000b1', current_setting('t.shop')::uuid, 'Thandi', 'budtender', null, '123456')).staff_code ~ '^GS[0-9]{2}$', 'owner adds budtender');
 select public.admin_create_staff(current_setting('t.owner')::uuid, '00000000-0000-0000-0000-0000000000c1', current_setting('t.shop')::uuid, 'Mia', 'manager', 'mgr@example.com', '654321');
 select set_config('t.bud', (select id::text from staff where role = 'budtender'), false);
 select set_config('t.bud_code', (select staff_code from staff where role = 'budtender'), false);
@@ -253,15 +253,15 @@ select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb
 select pg_temp.check((select sum(line_cents) from sale_lines where sale_id = current_setting('t.s1')::uuid) = 48000, 'line priced once across batches');
 select pg_temp.check((public.member_allowance(current_setting('t.m1')::uuid) ->> 'daily_left_g')::numeric = 1, 'allowance shows 1 g left today');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 2)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 24000))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p1')), '%daily limit: 1%'), 'daily limit enforced');
-select set_config('t.s2', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+select set_config('t.s2', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'member_id', current_setting('t.m1'),
   'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 2)),
   'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2000), jsonb_build_object('method', 'cash', 'amount_cents', 3000))))).id::text, false);
-select pg_temp.check((select count(*) from sale_payments where sale_id = current_setting('t.s2')::uuid) = 2, 'split payment, no member for accessories');
+select pg_temp.check((select count(*) from sale_payments where sale_id = current_setting('t.s2')::uuid) = 2, 'split payment');
 select pg_temp.check(jsonb_array_length(public.sale_receipt(current_setting('t.s1')::uuid) -> 'lines') = 2, 'receipt has lines with batches');
 -- Phase D: till lookups (budtender at the till)
-select pg_temp.check((public.member_usuals(current_setting('t.m1')::uuid) ->> 'visits')::int = 1, 'till: member visits counted');
+select pg_temp.check((public.member_usuals(current_setting('t.m1')::uuid) ->> 'visits')::int = 2, 'till: member visits counted');
 select pg_temp.check((public.member_usuals(current_setting('t.m1')::uuid) -> 'usuals' -> 0 ->> 'name') = 'Durban Poison', 'till: usually buys');
-select pg_temp.check((public.member_usuals(current_setting('t.m1')::uuid) ->> 'avg_basket_cents')::bigint = 48000, 'till: average basket');
+select pg_temp.check((public.member_usuals(current_setting('t.m1')::uuid) ->> 'avg_basket_cents')::bigint = 26500, 'till: average basket');
 select pg_temp.check((public.my_shift_sales(current_setting('t.shop')::uuid) ->> 'sales_count')::int = 2
   and (public.my_shift_sales(current_setting('t.shop')::uuid) ->> 'sales_cents')::bigint = 53000, 'till: shift sales for the signed-in budtender');
 -- Voids and refunds: any signed-in staff, with a reason, no manager PIN.
@@ -376,7 +376,7 @@ insert into staff (organisation_id, shop_id, staff_code, full_name, role) values
 set role authenticated;
 select pg_temp.check(pg_temp.fails_with($$select public.set_shop_archived((select id from shops where code = 'SS'), true)$$, '%staff first%'), 'archive: a shop with active staff needs them moved or switched off');
 select public.set_shop_archived((select id from shops where code = 'SS'), true, true);
-select pg_temp.check((select archived_at is not null from shops where code = 'SS') and (select not active from staff where staff_code = 'GS-0990'), 'archive: owner archives and switches the shop''s staff off in one step');
+select pg_temp.check((select archived_at is not null from shops where code = 'SS') and (select not active from staff where full_name = 'Second Street Bud'), 'archive: owner archives and switches the shop''s staff off in one step');
 select public.set_shop_archived((select id from shops where code = 'SS'), false);
 select pg_temp.check((select name from tills where id = current_setting('t.till2')::uuid) = 'Front counter tablet', 'manager renames a till');
 select pg_temp.check((select phone from staff where id = current_setting('t.bud')::uuid) = '082 555 0000', 'manager sets a budtender''s phone');
@@ -485,6 +485,12 @@ select pg_temp.check(pg_temp.fails($$insert into purchase_orders (organisation_i
 -- ───────────── Member tabs ─────────────
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%active account%'), 'account: on-account sale refused while the member has no active account');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%member%'), 'member: a sale without a member is refused');
+reset role;
+update members set account_active = true where id = current_setting('t.m1')::uuid;
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
 select set_config('t.tabsale', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'member_id', current_setting('t.m1'),
   'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 2)),
   'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 5000))))).id::text, false);
@@ -541,7 +547,7 @@ select pg_temp.check(pg_temp.fails_with(format($$select public.adjust_points(%L,
 select pg_temp.check((public.adjust_points(current_setting('t.m1')::uuid, 200, 'Launch gift') ->> 'balance')::int = current_setting('t.r0')::int + 210, 'rewards: manager adds points with a reason');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 10)), 'payments', jsonb_build_array(jsonb_build_object('method', 'points', 'amount_cents', 25000))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%Not enough points%'), 'rewards: cannot spend more points than held');
-select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'points', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%needs a member%'), 'rewards: walk-ins cannot pay with points');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'points', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%member%'), 'rewards: walk-ins cannot pay with points');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'offline_at', now(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'points', 'amount_cents', 1000), jsonb_build_object('method', 'cash', 'amount_cents', 1500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%needs the internet%'), 'rewards: no points offline');
 select set_config('t.rs2', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'member_id', current_setting('t.m1'),
   'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 2)),
@@ -595,7 +601,7 @@ select pg_temp.check((select vat_rate from products where id = current_setting('
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
 select pg_temp.check((public.business_settings() ->> 'idle_lock_minutes')::int = 15, 'settings: till can read settings');
 select pg_temp.check(pg_temp.fails(format($$select public.set_business_settings('{"members_only": false}')$$)), 'settings: budtender cannot change settings');
-select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%members only%'), 'settings: members-only refuses walk-ins');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%member%'), 'settings: members-only refuses walk-ins');
 select set_config('t.os3', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'offline_at', now() - interval '5 minutes',
   'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1)),
   'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))).id::text, false);
@@ -730,7 +736,7 @@ select set_config('t.os2', (public.create_sale(jsonb_build_object('till_id', cur
 select pg_temp.check((select total_cents = 2000 and offline_flags = array['price_changed'] from sales where id = current_setting('t.os2')::uuid), 'offline sale keeps the cached price and flags it');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'offline_at', now() - interval '20 days', 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%impossible time%'), 'offline time sanity check');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'offline_at', now(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%need the internet%'), 'no on-account sales offline');
-select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1, 'unit_price_cents', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 1))))$$, current_setting('t.till2'), current_setting('t.p2')), '%must add up%'), 'online sales ignore a price sent by the till');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1, 'unit_price_cents', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 1))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%must add up%'), 'online sales ignore a price sent by the till');
 reset role;
 
 -- ───────────── Licences & KingFisher Console ─────────────
@@ -1015,7 +1021,7 @@ set role service_role;
 select pg_temp.check(pg_temp.fails_with(format($$select public.admin_super_update_staff(%L, %L, null, 'budtender', %L, null, null)$$, current_setting('t.mgr'), current_setting('t.owner'), current_setting('t.shop')), '%Not allowed%'), 'super: a super user cannot edit other accounts');
 select pg_temp.check(pg_temp.fails_with(format($$select public.admin_create_super_user(%L, '00000000-0000-0000-0000-0000000000a4', 'Investor', 'investor@example.com')$$, current_setting('t.mgr')), '%main admin%'), 'super: only the main admin invites super users');
 select set_config('t.inv', (public.admin_create_super_user(current_setting('t.owner')::uuid, '00000000-0000-0000-0000-0000000000a4', 'Investor', 'Investor@Example.com')).id::text, false);
-select pg_temp.check((select is_superuser and role = 'owner' and email = 'investor@example.com' and staff_code like 'GS-%' from staff where id = current_setting('t.inv')::uuid), 'super: invited by email straight in as a super user');
+select pg_temp.check((select is_superuser and role = 'owner' and email = 'investor@example.com' and staff_code ~ '^OWN[0-9]{2}$' from staff where id = current_setting('t.inv')::uuid), 'super: invited by email straight in as a super user');
 select pg_temp.check((public.admin_super_update_staff(current_setting('t.owner')::uuid, current_setting('t.mgr')::uuid, null, 'manager', current_setting('t.shop')::uuid, null, null)).is_superuser = false, 'super: making them a manager again removes super user');
 reset role;
 set role authenticated;
@@ -1104,5 +1110,14 @@ update members set last_visit_at = now() - interval '25 months' where id = curre
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');
 update members set status_changed_at = now() - interval '6 years' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'files_queued')::int >= 3, 'ID files queued for deletion after 5 years');
+
+-- ───────────── Phase 3 reports ─────────────
+reset role;
+select pg_temp.check((select count(*) from staff_shifts) >= 1, 'signin: heartbeat starts a shift in the log');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check((select count(*) from public.signin_report(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day')) >= 1, 'signin: owner sees the sign-in report');
+select pg_temp.check((public.sales_report_insights(current_setting('t.shop')::uuid, now() - interval '1 day', now() + interval '1 day') -> 'staff_payments') is not null, 'report: payments per budtender are included');
+reset role;
 
 select 'ALL SECURITY TESTS PASSED' as result;

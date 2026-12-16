@@ -37,6 +37,7 @@ import CheckoutPage from "./pages/CheckoutPage";
 import SalesPage from "./pages/SalesPage";
 import CashUpPage from "./pages/CashUpPage";
 const ReportsPage = lazyPage(() => import("./pages/ReportsPage"));
+const CustomReportPage = lazyPage(() => import("./pages/CustomReportPage"));
 import PinLock from "./pages/PinLock";
 const ConsolePage = lazyPage(() => import("./pages/ConsolePage"));
 import Launcher from "./pages/Launcher";
@@ -159,6 +160,7 @@ function Gate() {
             <Route path="sales" element={<SalesPage />} />
             <Route path="cash-up" element={<CashUpPage />} />
             {lead && <Route path="reports" element={<ReportsPage />} />}
+            {lead && <Route path="reports/custom" element={<CustomReportPage />} />}
             <Route path="members" element={<MembersPage />} />
             <Route path="members/new" element={<NewMember />} />
             <Route path="members/:id" element={<KeyedMemberProfile />} />

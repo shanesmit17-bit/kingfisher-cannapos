@@ -6,7 +6,7 @@ import { money, useShopChoice } from "../lib/products";
 import { METHOD_LABEL, SHOP_TZ, addDaysYmd, fmtTime, grams, isYmd, shopDayStart, shopYmd, type PayMethod, type Receipt } from "../lib/checkout";
 import { PrintableReceipt, ReceiptSlip, printReceipt } from "../components/Receipt";
 
-interface SaleRow { id: string; sale_no: string; created_at: string; total_cents: number; status: "completed" | "voided"; staff_id: string; member_id: string | null; till_id: string; offline_at: string | null; offline_flags: string[] | null }
+interface SaleRow { id: string; sale_no: string; created_at: string; total_cents: number; status: "completed" | "voided"; staff_id: string; member_id: string | null; till_id: string; offline_at: string | null; offline_flags: string[] | null; tills: { name: string } | null; members: { member_no: string; first_name: string; last_name: string } | null; sale_payments: { method: PayMethod; amount_cents: number }[]; sale_lines: { id: string }[] }
 // Why an offline sale needs a manager's eye (the sale is recorded either way: it already happened at the counter).
 const FLAG_LABEL: Record<string, string> = {
   stock_short: "sold more than the system had: count the stock",
@@ -43,10 +43,10 @@ export default function SalesPage() {
     const all: SaleRow[] = [];
     let err: unknown = null;
     for (let page = 0; page < 50; page++) {
-      const r = await supabase.from("sales").select("id,sale_no,created_at,total_cents,status,staff_id,member_id,till_id,offline_at,offline_flags").eq("shop_id", shopId)
+      const r = await supabase.from("sales").select("id,sale_no,created_at,total_cents,status,staff_id,member_id,till_id,offline_at,offline_flags,tills(name),members(member_no,first_name,last_name),sale_payments(method,amount_cents),sale_lines(id)").eq("shop_id", shopId)
         .gte("created_at", from).lt("created_at", to).order("created_at", { ascending: false }).range(page * 1000, page * 1000 + 999);
       if (r.error) { err = r.error; break; }
-      all.push(...((r.data ?? []) as SaleRow[]));
+      all.push(...((r.data ?? []) as unknown as SaleRow[]));
       if ((r.data ?? []).length < 1000) break;
     }
     const [st, r] = await Promise.all([
@@ -110,13 +110,17 @@ export default function SalesPage() {
       <div className="card table-wrap">
         {!isYmd(day) ? <div className="empty">Choose a day.</div> : shown.length === 0 ? <div className="empty"><img src="/brand/kingfisher-mark-hd.webp" alt="" />{loading ? "Loading…" : "No sales on this day yet."}</div> : (
           <table className="clickable">
-            <thead><tr><th>Time</th><th>Sale</th><th>Served by</th><th>Total</th><th>Status</th></tr></thead>
+            <thead><tr><th>Time</th><th>Sale</th><th>Member</th><th>Served by</th><th>Till</th><th>Items</th><th>Paid by</th><th>Total</th><th>Status</th></tr></thead>
             <tbody>
               {shown.map((r) => (
                 <tr key={r.id} style={loading ? { opacity: .5, pointerEvents: "none" } : undefined} onClick={() => void openSale(r.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") void openSale(r.id); }}>
                   <td className="mono muted">{fmtTime(r.offline_at ?? r.created_at)}</td>
                   <td className="mono">{r.sale_no}{r.offline_at && <span className={`badge ${r.offline_flags ? "warn" : ""}`} title={flagText(r.offline_flags) || "Sold during an outage"} style={{ marginLeft: 6 }}>Offline{r.offline_flags ? " · check" : ""}</span>}</td>
+                  <td>{r.members ? <>{r.members.first_name} {r.members.last_name}<div className="small muted mono">{r.members.member_no}</div></> : <span className="muted">–</span>}</td>
                   <td>{names[r.staff_id] ?? "–"}</td>
+                  <td>{r.tills?.name ?? "–"}</td>
+                  <td className="mono">{r.sale_lines?.length ?? 0}</td>
+                  <td className="small">{[...new Set((r.sale_payments ?? []).map((x) => METHOD_LABEL[x.method] ?? x.method))].join(" + ") || "–"}</td>
                   <td className="mono"><b>{money(Number(r.total_cents))}</b></td>
                   <td>{r.status === "voided" ? <span className="badge danger">Voided</span> : refunded[r.id] ? <span className="badge warn">Refund {money(refunded[r.id]!)}</span> : <span className="badge ok">Paid</span>}</td>
                 </tr>

@@ -14,6 +14,8 @@ export interface Report {
   by_staff: { staff_id: string; staff_name: string; role: string; sales_count: number; sales_cents: number; average_cents: number }[];
   top_products: { name: string; sell_by: SellBy; qty: number; sales_cents: number }[];
 }
+interface Shift { staff_id: string; staff_name: string; staff_code: string; role: string; till_name: string | null; started_at: string; ended_at: string | null; last_seen_at: string }
+
 export default function ReportsPage() {
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";
@@ -23,20 +25,23 @@ export default function ReportsPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [ins, setIns] = useState<Insights | null>(null);
+  const [shifts, setShifts] = useState<Shift[]>([]);
   const gen = useRef(0);
   const tz = shops.find((s) => s.id === shopId)?.timezone ?? SHOP_TZ;
 
   const load = useCallback(async () => {
     if (!shopId) return;
     const mine = ++gen.current; // a late answer for an earlier shop or period is thrown away
-    setLoading(true); setRep(null); setIns(null); setError("");
+    setLoading(true); setRep(null); setIns(null); setShifts([]); setError("");
     const [from, to] = bounds(range, tz);
     const args = { p_shop_id: shopId, p_from: from.toISOString(), p_to: to.toISOString() };
-    const [{ data, error: err }, extra] = await Promise.all([
+    const [{ data, error: err }, extra, sign] = await Promise.all([
       supabase.rpc("sales_report", args),
       supabase.rpc("sales_report_insights", args), // dashboard extras; the page still works without them
+      supabase.rpc("signin_report", args),
     ]);
     if (mine !== gen.current) return;
+    setShifts(sign.error ? [] : ((sign.data ?? []) as Shift[]));
     setIns(extra.error ? null : (extra.data as Insights));
     setLoading(false);
     if (err) setError(friendlyError(err));
@@ -55,6 +60,10 @@ export default function ReportsPage() {
   const sparkN = ins ? (multiDay ? ins.by_day.map((d) => Number(d.sales_count)) : ins.by_hour.map((h) => Number(h.sales_count))) : [];
   const payTotal = ins ? ins.payments.reduce((a, b) => a + Number(b.amount_cents), 0) : 0;
   const topMax = rep && rep.top_products.length ? Math.max(1, ...rep.top_products.map((p) => Number(p.sales_cents))) : 1;
+  const staffPay = (id: string) => {
+    const rows = (ins?.staff_payments ?? []).filter((p) => p.staff_id === id && Number(p.amount_cents) > 0);
+    return rows.length ? " · " + rows.map((p) => `${PAY_LABEL[p.method] ?? p.method} ${money(Number(p.amount_cents))}`).join(" · ") : "";
+  };
   const attention = ins ? Number(ins.low_stock_count) + Number(ins.pending_members) + Number(ins.offline_flagged) : 0;
 
   return (
@@ -66,6 +75,7 @@ export default function ReportsPage() {
           <p className="muted" style={{ marginTop: 6 }}>Performance per till and per budtender, and what sells best{shopName ? ` at ${shopName}` : ""}.</p>
         </div>
         <div className="row" style={{ flexWrap: "wrap" }}>
+          <Link className="btn" to="/reports/custom">Custom report</Link>
           {canSwitch && (
             <select className="input" style={{ width: "auto", minHeight: 44 }} value={shopId} onChange={(e) => setShopId(e.target.value)} aria-label="Shop">
               {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -140,7 +150,7 @@ export default function ReportsPage() {
 
           <div className="grid report-grid">
             <div className="card"><div className="card-head"><div><h3>Per budtender</h3><p>Takings, sales and average sale</p></div></div>
-              <Bars label="Sales per budtender" rows={rep.by_staff.map((s) => ({ key: s.staff_id, name: s.staff_name, sub: `${s.sales_count} sales · avg ${money(Number(s.average_cents))}`, cents: Number(s.sales_cents) }))} />
+              <Bars label="Sales per budtender" rows={rep.by_staff.map((s) => ({ key: s.staff_id, name: s.staff_name, sub: `${s.sales_count} sales · avg ${money(Number(s.average_cents))}${staffPay(s.staff_id)}`, cents: Number(s.sales_cents) }))} />
             </div>
             <div className="card"><div className="card-head"><div><h3>Per till</h3><p>Takings and number of sales</p></div></div>
               <Bars label="Sales per till" rows={rep.by_till.map((t) => ({ key: t.till_id, name: t.till_name, sub: `${t.sales_count} sales`, cents: Number(t.sales_cents) }))} />
@@ -160,6 +170,31 @@ export default function ReportsPage() {
                   {attention === 0 && <li><span className="a-ico tq"><Icon name="shield" size={17} /></span><span><b>All clear</b><small>No low stock, approvals or flagged sales</small></span><span /></li>}
                 </ul>
               </div>
+            )}
+          </div>
+          <div className="card table-wrap">
+            <div className="card-head" style={{ marginBottom: 4 }}><div><h3>Sign-ins</h3><p>Who signed in, on which till, and for how long. Records start from the day this report went live.</p></div></div>
+            {shifts.length === 0 ? <div className="empty">No sign-ins in this period.</div> : (
+              <table>
+                <thead><tr><th>Person</th><th>Till</th><th>Signed in</th><th>Signed out</th><th className="num">Time on</th></tr></thead>
+                <tbody>
+                  {shifts.map((x) => {
+                    const end = x.ended_at ?? x.last_seen_at;
+                    const mins = Math.max(0, Math.round((new Date(end).getTime() - new Date(x.started_at).getTime()) / 60000));
+                    const live = !x.ended_at && Date.now() - new Date(x.last_seen_at).getTime() < 3 * 60000;
+                    const at = (d: string) => new Date(d).toLocaleString("en-ZA", { timeZone: tz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+                    return (
+                      <tr key={x.staff_id + x.started_at}>
+                        <td><b>{x.staff_name}</b><div className="small muted mono">{x.staff_code}</div></td>
+                        <td>{x.till_name ?? "–"}</td>
+                        <td className="mono">{at(x.started_at)}</td>
+                        <td className="mono">{live ? <span className="badge ok">On now</span> : x.ended_at ? at(x.ended_at) : `Last seen ${at(x.last_seen_at)}`}</td>
+                        <td className="mono">{Math.floor(mins / 60)}h {String(mins % 60).padStart(2, "0")}m</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             )}
           </div>
           <div className="card table-wrap">

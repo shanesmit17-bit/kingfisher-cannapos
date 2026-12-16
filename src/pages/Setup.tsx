@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import PasswordInput from "../components/PasswordInput";
 import { CenterCard } from "../components/Brand";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
@@ -48,8 +49,8 @@ export default function Setup() {
         <p className="muted small" style={{ marginTop: -8 }}>The shop code starts every staff ID at this shop, e.g. {code || "GS"}-0001.</p>
         <div className="field"><label htmlFor="owner">Your full name</label><input id="owner" className="input" value={owner} onChange={(e) => setOwner(e.target.value)} required minLength={2} /></div>
         <div className="form-row">
-          <div className="field"><label htmlFor="pw1">Your password</label><input id="pw1" className="input" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} required minLength={10} /></div>
-          <div className="field"><label htmlFor="pw2">Type it again</label><input id="pw2" className="input" type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} required minLength={10} /></div>
+          <div className="field"><label htmlFor="pw1">Your password</label><PasswordInput id="pw1" className="input"  autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} required minLength={10} /></div>
+          <div className="field"><label htmlFor="pw2">Type it again</label><PasswordInput id="pw2" className="input"  autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} required minLength={10} /></div>
         </div>
         {error && <div className="error" role="alert">{error}</div>}
         <button className="btn primary block" disabled={busy}>Create business</button>

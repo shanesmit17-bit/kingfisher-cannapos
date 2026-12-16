@@ -319,7 +319,7 @@ Deno.serve(async (req) => {
 
     if (action === "set_password") {
       const password = String(body.password ?? "");
-      if (password.length < 8 || password.length > 72) return json(req, { error: "Use a password of 8 to 72 characters" }, 400);
+      if (password.length < 10 || password.length > 72) return json(req, { error: "Use a password of 10 to 72 characters" }, 400);
       if (!target.user_id) return json(req, { error: "This person has no sign-in account" }, 400);
       const { error } = await admin.auth.admin.updateUserById(target.user_id, { password });
       if (error) return json(req, { error: "Could not set the password. Try a longer one." }, 400);
