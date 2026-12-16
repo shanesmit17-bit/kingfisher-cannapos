@@ -8,7 +8,8 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { fmtDate, formatPhone, fullName, STATUS_CLASS, STATUS_LABEL, uploadMemberFile, viewMemberFiles, type FileKind, type MemberProfile as Profile } from "../lib/members";
 import PhotoCapture from "../components/PhotoCapture";
 import SignaturePad, { type SignaturePadHandle } from "../components/SignaturePad";
-import { MemberTabCard } from "../components/MemberTab";
+import { MemberTabCard, MemberAccountCard } from "../components/MemberTab";
+import MemberPurchases from "../components/MemberPurchases";
 
 export default function MemberProfile() {
   const { id = "" } = useParams();
@@ -74,6 +75,12 @@ export default function MemberProfile() {
           <div className="muted mono" style={{ marginTop: 6 }}>{p.member_no} · {p.home_shop_name} · joined {fmtDate(p.created_at)}</div>
         </div>
         {!pending && <Link to={`/members/${id}/statement`} className="btn small profile-stmt">Statement</Link>}
+      </div>
+      <div className="row" style={{ flexWrap: "wrap", gap: 8 }} aria-label="Verification">
+        <span className={`badge ${p.has_id_photo ? "ok" : "warn"}`}>{p.has_id_photo ? "✓" : "✗"} ID photo</span>
+        <span className={`badge ${p.has_selfie ? "ok" : "warn"}`}>{p.has_selfie ? "✓" : "✗"} Member photo</span>
+        <span className={`badge ${p.has_signature ? "ok" : "warn"}`}>{p.has_signature ? "✓" : "✗"} Signature</span>
+        <span className={`badge ${p.consent_version ? "ok" : "warn"}`}>{p.consent_version ? "✓" : "✗"} Privacy notice</span>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
       {p.id_check_due && (
@@ -179,7 +186,10 @@ export default function MemberProfile() {
       </div>
 
       {p.status !== "pending" && <MemberRewardsCard memberId={id} canAdjust={state.status === "ready" && state.staff.role !== "budtender"} />}
+      {p.status === "active" && <MemberAccountCard memberId={id} canManage={p.can_manage} />}
       {p.status !== "pending" && <MemberTabCard memberId={id} />}
+
+      {!pending && p.can_manage && <MemberPurchases memberId={id} />}
 
       {p.can_manage && p.status !== "pending" && (
         <div className="card">

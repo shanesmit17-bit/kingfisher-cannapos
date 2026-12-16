@@ -9,6 +9,7 @@ import Scanner from "../components/Scanner";
 import { AdjustStock, PickProduct, ReceiveStock, type PickedProduct } from "../components/StockDialogs";
 
 // Inventory: what the shop holds, what it's worth and how long it will last. Replaces the old Products list.
+interface BatchInfo { product_id: string; batches_in_stock: number; latest_batch: string | null; suppliers: string | null }
 interface Insight { product_id: string; on_hand: number; value_cents: number; sold_30d: number; next_expiry: string | null; days_cover: number | null }
 interface Archived { id: string; name: string; category_id: string; sell_by: SellBy; price_cents: number; size_label: string | null; strain_type: string | null; image_path: string | null; brand: string | null }
 type Tab = "all" | "low" | "out" | "archived";
@@ -28,6 +29,7 @@ export default function ProductsPage() {
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<FoundProduct[] | null>(null);
   const [ins, setIns] = useState<Record<string, Insight>>({});
+  const [bi, setBi] = useState<Record<string, BatchInfo>>({});
   const [archived, setArchived] = useState<Archived[]>([]);
   const [error, setError] = useState("");
   const [scan, setScan] = useState(false);
@@ -45,6 +47,7 @@ export default function ProductsPage() {
 
   const loadInsights = useCallback(async () => {
     if (!lead || !shopId) return;
+    void supabase.rpc("inventory_batch_info", { p_shop_id: shopId }).then(({ data: b }) => setBi(Object.fromEntries(((b ?? []) as BatchInfo[]).map((r) => [r.product_id, r]))));
     const { data } = await supabase.rpc("inventory_insights", { p_shop_id: shopId });
     setIns(Object.fromEntries(((data ?? []) as Insight[]).map((r) => [r.product_id, { ...r, on_hand: Number(r.on_hand), sold_30d: Number(r.sold_30d), days_cover: r.days_cover === null ? null : Number(r.days_cover) }])));
   }, [lead, shopId]);
@@ -196,7 +199,7 @@ export default function ProductsPage() {
                         <button key={p.id} className={`inv-row inv-grid ${lead ? "" : "bud"} ${sel === p.id ? "sel" : ""}`} aria-pressed={sel === p.id} onClick={() => setSel(sel === p.id ? null : p.id)}>
                           <ProductThumb path={p.image_path} icon={c.icon} size="sm" />
                           <span className="nm"><b>{p.name}</b>
-                            <small>{[p.size_label, p.brand].filter(Boolean).join(" · ") || c.name}{p.strain_type && <span className={`stag ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span>}</small></span>
+                            <small>{[p.size_label, p.brand].filter(Boolean).join(" · ") || c.name}{lead && bi[p.id]?.latest_batch && <span className="muted"> · batch {bi[p.id]!.latest_batch}{bi[p.id]!.batches_in_stock > 1 ? ` (+${bi[p.id]!.batches_in_stock - 1} more)` : ""}{bi[p.id]!.suppliers ? ` · ${bi[p.id]!.suppliers}` : ""}</span>}{p.strain_type && <span className={`stag ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span>}</small></span>
                           <span className="oh">{qty(p.on_hand, p.sell_by)}{p.sell_by === "unit" ? " units" : ""}</span>
                           <span className="lv"><span className="lvl"><i style={{ width: `${Math.round(lv * 100)}%`, background: isOut(p) ? "transparent" : warn ? "#f08a24" : "#0a8fb8" }} /></span></span>
                           {lead && <span className={`cv ${isOut(p) || (cover !== null && cover !== undefined && cover < 5) ? "bad" : ""}`}>{isOut(p) ? "0 d" : cover === null || cover === undefined ? "—" : `${fmt0(cover)} d`}</span>}

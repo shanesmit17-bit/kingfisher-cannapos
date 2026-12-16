@@ -85,6 +85,7 @@ export default function Today() {
       <div className="acts">
         <Act to="/members/new" icon="plus" tone="">New member</Act>
         {isLead ? <Act to="/stock" icon="truck" tone="dark">Receive stock</Act> : <Act to="/members" icon="search" tone="dark">Find a member</Act>}
+        {isLead && <Act to="/products/new" icon="plus" tone="">Add product</Act>}
         <Act to="/stock-take" icon="target" tone="ember">Stock take</Act>
         <Act to="/cash-up" icon="cash" tone="green">Cash-up</Act>
       </div>

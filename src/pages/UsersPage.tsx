@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Icon from "../components/Icon";
+import StaffActivity from "../components/StaffActivity";
 import PasswordInput from "../components/PasswordInput";
 import { useAuth } from "../lib/auth";
 import { staffAdmin } from "../lib/api";
@@ -19,6 +20,7 @@ export default function UsersPage() {
   const [mfaOn, setMfaOn] = useState<boolean | null>(null);
   const [q, setQ] = useState("");
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [activityOf, setActivityOf] = useState<Staff | null>(null);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -141,7 +143,7 @@ export default function UsersPage() {
           <tbody>
             {shown.map((s) => (
               <tr key={s.id}>
-                <td><b>{s.full_name}</b><div className="small muted mono">{s.staff_code}{s.is_main_admin ? " · Main admin" : ""}</div></td>
+                <td><button type="button" className="linkbtn" style={{ fontWeight: 700 }} onClick={() => setActivityOf(s)} title="See what this person did">{s.full_name}</button><div className="small muted mono">{s.staff_code}{s.is_main_admin ? " · Main admin" : ""}</div></td>
                 <td>{s.is_superuser ? <span className="su-badge"><Icon name="crown" size={12} />Super user</span> : <span className={`badge ${s.role}`}>{ROLE_NAME[s.role]}</span>}</td>
                 <td className="muted">{shopName(s.shop_id)}</td>
                 <td className="muted small">{s.role === "budtender" ? "Staff code + PIN" : s.email ?? "—"}</td>
@@ -212,6 +214,7 @@ export default function UsersPage() {
         onSave={(v) => void run(`${dialog.s.full_name}'s password was changed.`, () => staffAdmin({ action: "set_password", staff_id: dialog.s.id, password: v }))} />}
       {dialog?.kind === "pin" && <SecretDialog title={`New PIN for ${dialog.s.full_name}`} hint="6 digits, used to sign in on a till." type="pin" busy={busy} onClose={() => setDialog(null)}
         onSave={(v) => void run(`${dialog.s.full_name}'s PIN was reset.`, () => staffAdmin({ action: "reset_pin", staff_id: dialog.s.id, pin: v }))} />}
+      {activityOf && <StaffActivity staffId={activityOf.id} name={activityOf.full_name} onClose={() => setActivityOf(null)} />}
     </>
   );
 }

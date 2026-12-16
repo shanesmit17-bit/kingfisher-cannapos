@@ -3,6 +3,7 @@ import { useAuth } from "../lib/auth";
 import { staffAdmin } from "../lib/api";
 import { supabase, friendlyError, type Shop, type Staff } from "../lib/supabase";
 import { describe, loadPresence, type Presence } from "../lib/presence";
+import StaffActivity from "../components/StaffActivity";
 
 interface Right { staff_id: string; right: string; revoked_at: string | null }
 
@@ -12,6 +13,7 @@ export default function StaffPage() {
   const token = state.status === "ready" ? state.session.access_token : "";
   const isOwner = me?.role === "owner";
   const [staff, setStaff] = useState<Staff[]>([]);
+  const [activityOf, setActivityOf] = useState<Staff | null>(null);
   const [shops, setShops] = useState<Shop[]>([]);
   const [rights, setRights] = useState<Right[]>([]);
   const [rightsOk, setRightsOk] = useState(false);
@@ -143,7 +145,7 @@ export default function StaffPage() {
           <tbody>
             {staff.map((s) => (
               <tr key={s.id}>
-                <td style={{ fontWeight: 600 }}>{s.full_name}{s.email && <div className="small muted">{s.email}</div>}</td>
+                <td style={{ fontWeight: 600 }}><button type="button" className="linkbtn" style={{ fontWeight: 600 }} onClick={() => setActivityOf(s)} title="See what this person did">{s.full_name}</button>{s.email && <div className="small muted">{s.email}</div>}</td>
                 <td>{(() => {
                   const v = s.id === me?.id ? { online: true, label: "You", detail: "signed in now" } : describe(presence.find((p) => p.staff_id === s.id), tillName);
                   return <div className="presence"><span className={`dot ${v.online ? "on" : "idle"}`} /><div><b>{v.label}</b>{v.detail && <div className="small muted">{v.detail}</div>}</div></div>;
@@ -170,6 +172,7 @@ export default function StaffPage() {
         </div>
       </div>
       {toast && <div className="toast" role="status">{toast}</div>}
+      {activityOf && <StaffActivity staffId={activityOf.id} name={activityOf.full_name} onClose={() => setActivityOf(null)} />}
     </>
   );
 }

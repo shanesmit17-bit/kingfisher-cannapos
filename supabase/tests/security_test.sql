@@ -489,6 +489,7 @@ select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%member%'), 'member: a sale without a member is refused');
 reset role;
 update members set account_active = true where id = current_setting('t.m1')::uuid;
+insert into member_accounts (member_id, organisation_id, limit_cents) select id, organisation_id, 10000 from members where id = current_setting('t.m1')::uuid;
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
 select set_config('t.tabsale', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'member_id', current_setting('t.m1'),
@@ -497,6 +498,29 @@ select set_config('t.tabsale', (public.create_sale(jsonb_build_object('till_id',
 select pg_temp.check((public.member_account(current_setting('t.m1')::uuid) ->> 'balance_cents')::bigint = 5000, 'tab: on-account sale adds to the tab');
 select pg_temp.check(pg_temp.fails_with(format($$select public.pay_account(%L, %L, 'cash', 6000, null)$$, current_setting('t.till2'), current_setting('t.m1')), '%more than the tab%'), 'tab: cannot pay more than owed');
 select pg_temp.check(pg_temp.fails_with(format($$select public.pay_account(%L, %L, 'account', 100, null)$$, current_setting('t.till2'), current_setting('t.m1')), '%cash or by card%'), 'tab: cannot pay a tab on account');
+
+-- ───────────── Phase 6: member accounts ─────────────
+reset role;
+select pg_temp.check((select count(*) from audit_log where table_name = 'member_accounts') >= 1, 'accounts: opening is in the audit log');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(pg_temp.fails_with(format($$select public.update_member_account(%L, 500100, 'active', null)$$, current_setting('t.m1')), '%R5 000%'), 'accounts: limit above R5 000 refused');
+select pg_temp.check(pg_temp.fails_with(format($$select public.open_member_account(%L, 1000)$$, current_setting('t.m1')), '%already has an account%'), 'accounts: cannot open twice');
+select pg_temp.check((public.update_member_account(current_setting('t.m1')::uuid, 100, 'active', null) ->> 'limit_cents')::bigint = 100, 'accounts: owner changes the limit');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%account limit%'), 'accounts: sale over the limit blocked');
+select pg_temp.check(pg_temp.fails_with(format($$select public.update_member_account(%L, 100, 'suspended', '')$$, current_setting('t.m1')), '%reason%'), 'accounts: suspending needs a reason');
+select pg_temp.check((public.update_member_account(current_setting('t.m1')::uuid, 500000, 'suspended', 'Test') ->> 'active')::boolean = false, 'accounts: suspended');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 100))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%active account%'), 'accounts: suspended account cannot buy on account');
+select pg_temp.check((public.update_member_account(current_setting('t.m1')::uuid, 500000, 'active', null) ->> 'active')::boolean, 'accounts: owner reactivates');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails(format($$select public.open_member_account(%L, 1000)$$, current_setting('t.m1'))), 'accounts: a budtender cannot open accounts');
+reset role;
+select private.suspend_overdue_accounts('2999-01-01');
+select pg_temp.check((select (private.tab_balance(member_id) > 0) = (status = 'suspended') from member_accounts where member_id = current_setting('t.m1')::uuid), 'accounts: month end suspends an unpaid account');
+update member_accounts set status = 'active', status_reason = null where member_id = current_setting('t.m1')::uuid;
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+
 select pg_temp.check((public.pay_account(current_setting('t.till2')::uuid, current_setting('t.m1')::uuid, 'cash', 2000, 'part payment') ->> 'balance_cents')::bigint = 3000, 'tab: part payment');
 select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'tab_cash_cents')::bigint = 2000, 'tab: cash paid counts in the till cash-up');
 select pg_temp.check(jsonb_array_length(public.member_account(current_setting('t.m1')::uuid) -> 'lines') = 2, 'tab: statement lines');

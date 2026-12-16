@@ -1,3 +1,4 @@
+import { callFunction } from "../lib/api";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../lib/auth";
@@ -119,6 +120,17 @@ export default function OrderPage() {
   const share = po ? shareText(po, shop?.name ?? "", poLines.map((l) => ({ name: l.products?.name ?? "", qty: qtyText(Number(l.qty), l.products?.sell_by ?? "unit") }))) : "";
   const wa = `https://wa.me/${waNumber(po?.suppliers?.phone)}?text=${encodeURIComponent(share)}`;
   const mail = `mailto:${po?.suppliers?.email ?? ""}?subject=${encodeURIComponent(`Purchase order ${po?.po_no ?? ""} · ${shop?.name ?? ""}`)}&body=${encodeURIComponent(share)}`;
+  const firstOpen = (po?.status === "sent" || po?.status === "part_received") && marketReady ? poLines.find((l) => Number(l.qty) - Number(l.received_qty) > 0) ?? null : null;
+  const [reqMsg, setReqMsg] = useState("");
+  const sendRequest = async () => {
+    if (!po) return;
+    setReqMsg("Sending…");
+    try {
+      const r = await callFunction("po-send", { po_id: po.id });
+      setReqMsg(r.sent ? "Request emailed to the supplier." : String(r.error ?? "Not sent."));
+    } catch (e) { setReqMsg((e as Error).message); }
+    void load();
+  };
   const received = poLines.reduce((s, l) => s + Math.round(Number(l.received_qty) * Number(l.cost_cents)), 0);
 
   return (
@@ -134,6 +146,7 @@ export default function OrderPage() {
             <button className="btn" disabled={busy} onClick={() => void save(false)}>Save draft</button>
             <button className="btn primary" disabled={busy} onClick={() => void save(true)}><Icon name="truck" size={18} /> Save &amp; send</button>
           </>}
+          {firstOpen && <button className="btn primary" onClick={() => setReceiving(firstOpen)}><Icon name="truck" size={18} /> Receive delivery</button>}
           {po && po.status !== "draft" && po.status !== "cancelled" && <button className="btn" onClick={() => printDoc()}><Icon name="invoice" size={18} /> Print / PDF</button>}
           {canCancel && <button className="btn ghost" disabled={busy} onClick={() => void act("cancel")}>Cancel order</button>}
           {po?.status === "part_received" && <button className="btn" disabled={busy} onClick={() => void act("close")}>Close as short</button>}
@@ -241,6 +254,13 @@ export default function OrderPage() {
               {(po.status === "sent" || po.status === "part_received") && (
                 <div className="po-share">
                   <h4>Send it to the supplier</h4>
+                  {!market && (
+                    <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+                      {po.request_status === "sent" ? <span className="pill ok">Request emailed{po.request_sent_at ? ` ${fmtDay(po.request_sent_at)}` : ""}</span> : <span className="pill warn nosend">Request not sent</span>}
+                      {po.request_status !== "sent" && <button className="btn small" onClick={() => void sendRequest()}>Email request</button>}
+                    </div>
+                  )}
+                  {reqMsg && <small className="muted" role="status">{reqMsg}</small>}
                   <a className="btn wa" href={wa} target="_blank" rel="noreferrer"><Icon name="arrowup" size={18} /> WhatsApp</a>
                   <a className={`btn ${po.suppliers?.email ? "" : "disabled"}`} href={po.suppliers?.email ? mail : undefined} aria-disabled={!po.suppliers?.email}><Icon name="invoice" size={18} /> Email{po.suppliers?.email ? "" : " (no address)"}</a>
                   <button className="btn" onClick={() => printDoc()}><Icon name="receipt" size={18} /> Print or save as PDF</button>

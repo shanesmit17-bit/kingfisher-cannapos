@@ -1520,3 +1520,9 @@ td .su-badge { white-space: nowrap; }
 .price-sub { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 13.5px; color: rgba(255, 255, 255, .8); }
 .price-sub b { color: #fff; }
 @media (max-width: 640px) { .price-tile { grid-column: auto; } .price-tile .figure { font-size: 38px; } }
+
+/* Phase 4: stock movements show category, batch, supplier and current quantity under the product name. */
+.mv-row .nm b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mv-row .nm small { display: block; color: var(--ink-faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.po-meta { display: block; font-size: 12px; color: var(--ink-faint); }
+.pill.warn.nosend { white-space: nowrap; }

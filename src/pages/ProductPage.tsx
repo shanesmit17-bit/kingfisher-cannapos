@@ -122,6 +122,7 @@ export default function ProductPage() {
       } catch (e2) { photoError = `Product saved, but the photo didn't upload: ${friendlyError(e2)}`; }
       setBusy(false);
     }
+    if (isNew && new URLSearchParams(window.location.search).get("receive")) { nav(`/stock?receive=${saved.id}`, { replace: true }); return; }
     if (isNew) { nav(`/products/${saved.id}`, { replace: true }); if (photoError) setError(photoError); else flash("Product added"); return; }
     if (photoError) setError(photoError); else flash("Saved");
     setEditing(false);

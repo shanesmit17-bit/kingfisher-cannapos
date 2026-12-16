@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, qty, useShopChoice, type Batch, type SellBy } from "../lib/products";
@@ -9,7 +9,7 @@ import { AdjustStock, PickProduct, REASON_CODE, ReceiveStock, type PickedProduct
 // Stock movements: every gram in and out, with the balance before and after. Replaces the old Stock page.
 interface Move {
   id: number; product_id: string; created_at: string; reason: string; reason_code: string | null; note: string | null; qty_delta: number;
-  before_qty: number; after_qty: number; product_name: string; sell_by: SellBy; batch_code: string; value_cents: number | null; staff_name: string | null; sale_no: string | null;
+  before_qty: number; after_qty: number; product_name: string; sell_by: SellBy; batch_code: string; category_name: string | null; supplier_name: string | null; current_qty: number; value_cents: number | null; staff_name: string | null; sale_no: string | null;
 }
 interface Ledger {
   totals: { in_grams: number; in_units: number; in_count: number; sold_grams: number; sold_units: number; adjust_grams: number; adjust_units: number; adjust_value_cents: number; transfer_grams: number; net_grams: number; net_units: number; moves: number };
@@ -57,6 +57,14 @@ export default function StockPage() {
   const [toast, setToast] = useState("");
   const [short, setShort] = useState<{ id: string; po_no: string; suppliers: { name: string } | null }[]>([]);
   const gen = useRef(0);
+  const [params, setParams] = useSearchParams();
+  // Coming back from "Add a new product" on the receive screen: open the delivery form for that product.
+  useEffect(() => {
+    const id = params.get("receive");
+    if (!id || !token) return;
+    setParams({}, { replace: true });
+    void supabase.from("products").select("id,name,sell_by").eq("id", id).maybeSingle().then(({ data }) => { if (data) setReceiving(data as PickedProduct); });
+  }, [params, setParams, token]);
 
   const load = useCallback(async () => {
     if (!shopId) return;
@@ -164,7 +172,8 @@ export default function StockPage() {
                 return (
                   <div key={m.id} className="mv-row mv-grid">
                     <span className="t"><span className={`pill ${tone}`}>{label}</span></span>
-                    <b>{m.product_name}</b>
+                    <span className="nm"><b>{m.product_name}</b>
+                      <small>{[m.category_name, `Batch ${m.batch_code}`, m.supplier_name, `Now ${qty(Number(m.current_qty), m.sell_by)}${m.sell_by === "unit" ? " units" : ""}`].filter(Boolean).join(" · ")}</small></span>
                     <span className={`q ${m.qty_delta > 0 ? "up" : "dn"}`}>{signed(Number(m.qty_delta), m.sell_by)}</span>
                     <span className="ba">{n(m.before_qty)} → <b>{n(m.after_qty)}</b></span>
                     <span className="rs" title={[reasonText(m), m.sale_no].filter(Boolean).join(" · ")}>{reasonText(m) || "—"}</span>
@@ -197,7 +206,7 @@ export default function StockPage() {
         )}
       </div>
 
-      {picking && <PickProduct shopId={shopId} title={picking === "receive" ? "Receive stock" : "Adjust stock"} onClose={() => setPicking(null)}
+      {picking && <PickProduct shopId={shopId} canAdd={picking === "receive"} title={picking === "receive" ? "Receive stock" : "Adjust stock"} onClose={() => setPicking(null)}
         onPick={(p) => { if (picking === "receive") { setPicking(null); setReceiving(p); } else void pickedForAdjust(p); }} />}
       {adjustFor && (
         <div className="modal" role="dialog" aria-modal="true" aria-label="Choose a batch">

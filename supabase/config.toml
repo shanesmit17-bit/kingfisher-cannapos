@@ -33,3 +33,7 @@ verify_jwt = false
 [functions.billing]
 # Card checkout (checks the caller itself), Paystack webhooks (signature checked) and the renewal run (token checked).
 verify_jwt = false
+
+[functions.po-send]
+# The function checks the caller itself (signed-in manager or owner who can see the order).
+verify_jwt = false
