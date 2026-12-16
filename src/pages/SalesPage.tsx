@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
@@ -22,7 +23,12 @@ export default function SalesPage() {
   const token = state.status === "ready" ? state.session.access_token : "";
   const { shops, shopId, setShopId, canSwitch } = useShopChoice();
   const tz = shops.find((s) => s.id === shopId)?.timezone ?? SHOP_TZ;
-  const [day, setDay] = useState(() => shopYmd());
+  const [params] = useSearchParams();
+  const [day, setDay] = useState(() => (isYmd(params.get("day") ?? "") ? params.get("day")! : shopYmd()));
+  // The tiles filter the list; other pages can open it filtered (?method=card&till=…&view=voided).
+  const [view, setView] = useState<"all" | "completed" | "voided">(() => (params.get("view") === "voided" ? "voided" : params.get("view") === "completed" ? "completed" : "all"));
+  const [method, setMethod] = useState(() => params.get("method") ?? "");
+  const [tillF, setTillF] = useState(() => params.get("till") ?? "");
   const [loading, setLoading] = useState(false);
   const gen = useRef(0);
   const [rows, setRows] = useState<SaleRow[]>([]);
@@ -73,7 +79,8 @@ export default function SalesPage() {
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(""), 3500); };
 
   const t = q.trim().toLowerCase();
-  const shown = rows.filter((r) => !t || r.sale_no.toLowerCase().includes(t) || (names[r.staff_id] ?? "").toLowerCase().includes(t));
+  const shown = rows.filter((r) => (!t || r.sale_no.toLowerCase().includes(t) || (names[r.staff_id] ?? "").toLowerCase().includes(t))
+    && (view === "all" || r.status === view) && (!method || (r.sale_payments ?? []).some((x) => x.method === method)) && (!tillF || r.till_id === tillF));
   const done = rows.filter((r) => r.status === "completed");
   const takings = done.reduce((s, r) => s + Number(r.total_cents), 0) - Object.values(refunded).reduce((a, b) => a + b, 0);
 
@@ -96,10 +103,19 @@ export default function SalesPage() {
       </div>
 
       <div className="grid tiles">
-        <div className="card tile"><div className="small muted">Sales</div><div className="figure">{done.length}</div></div>
-        <div className="card tile"><div className="small muted">Takings less refunds made this day</div><div className="figure">{money(takings)}</div></div>
-        <div className="card tile"><div className="small muted">Voided</div><div className="figure">{rows.length - done.length}</div></div>
+        <button className={`card tile ${view === "completed" ? "on" : ""}`} onClick={() => { setView(view === "completed" ? "all" : "completed"); setMethod(""); }}><div className="small muted">Sales</div><div className="figure">{done.length}</div></button>
+        <button className={`card tile ${view === "all" && !method && !tillF ? "on" : ""}`} onClick={() => { setView("all"); setMethod(""); setTillF(""); }}><div className="small muted">Takings less refunds made this day</div><div className="figure">{money(takings)}</div></button>
+        <button className={`card tile ${view === "voided" ? "on" : ""}`} onClick={() => { setView(view === "voided" ? "all" : "voided"); setMethod(""); }}><div className="small muted">Voided</div><div className="figure">{rows.length - done.length}</div></button>
       </div>
+      {(method || tillF || view !== "all") && (
+        <div className="row small" style={{ gap: 8, flexWrap: "wrap" }}>
+          <span className="muted">Showing:</span>
+          {view !== "all" && <span className="badge">{view === "voided" ? "Voided sales" : "Completed sales"}</span>}
+          {method && <span className="badge">Paid with {METHOD_LABEL[method as PayMethod] ?? method}</span>}
+          {tillF && <span className="badge">One till</span>}
+          <button className="linkbtn" onClick={() => { setView("all"); setMethod(""); setTillF(""); }}>Show all</button>
+        </div>
+      )}
 
       <div className="searchbar">
         <svg viewBox="0 0 24 24" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>

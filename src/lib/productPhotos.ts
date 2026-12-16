@@ -3,8 +3,11 @@ import { compressPhoto } from "./members";
 
 const BUCKET = "product-images";
 
+// A product's own photo, or ("market:<path>") the supplier's photo from the market until the shop uploads its own.
 export function productPhotoUrl(path: string | null | undefined): string | null {
-  return path ? supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl : null;
+  if (!path) return null;
+  if (path.startsWith("market:")) return supabase.storage.from("market-photos").getPublicUrl(path.slice(7)).data.publicUrl;
+  return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 }
 
 // Shrinks the photo on the device first (max 1024 px JPEG, usually under 150 KB), so phones don't run out of memory.

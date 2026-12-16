@@ -81,12 +81,12 @@ export default function HqDashboard() {
       {error && <div className="error" role="alert">{error}</div>}
 
       <div className="stats">
-        <Stat tone="" icon="analytics" label="Net sales" value={t ? money(t.net_cents) : "–"} note={chg !== null ? <>{arrow(chg)}{VS[period]}</> : t ? <>after refunds</> : null}
+        <Stat tone="" icon="analytics" label="Net sales" to="/reports" value={t ? money(t.net_cents) : "–"} note={chg !== null ? <>{arrow(chg)}{VS[period]}</> : t ? <>after refunds</> : null}
           spark={t && t.trend.length > 1 ? t.trend : undefined} />
-        <Stat tone="dark" icon="checkout" label="Sales" value={t ? t.sales_count.toLocaleString("en-ZA") : "–"}
+        <Stat tone="dark" icon="checkout" label="Sales" to="/sales" value={t ? t.sales_count.toLocaleString("en-ZA") : "–"}
           note={t ? (t.prev_sales_count ? <><b>{t.sales_count - t.prev_sales_count >= 0 ? "▲" : "▼"} {Math.abs(t.sales_count - t.prev_sales_count)}</b>{VS[period]}</> : <>completed sales</>) : null} />
-        <Stat tone="ember" icon="receipt" label="Average sale" value={t ? money(avg) : "–"} note={avgChg !== null ? <>{arrow(avgChg)}{avgChg >= 0 ? "bigger baskets" : "smaller baskets"}</> : null} />
-        <Stat tone="green" icon="members" label="Members served" value={t ? t.members_served.toLocaleString("en-ZA") : "–"}
+        <Stat tone="ember" icon="receipt" label="Average sale" to="/reports" value={t ? money(avg) : "–"} note={avgChg !== null ? <>{arrow(avgChg)}{avgChg >= 0 ? "bigger baskets" : "smaller baskets"}</> : null} />
+        <Stat tone="green" icon="members" label="Members served" to="/members" value={t ? t.members_served.toLocaleString("en-ZA") : "–"}
           note={t && t.new_members > 0 ? <><b>+{t.new_members}</b>new sign-ups</> : t ? <>no new sign-ups</> : null} />
       </div>
 

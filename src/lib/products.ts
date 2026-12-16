@@ -10,11 +10,11 @@ export interface Product {
   id: string; category_id: string; name: string; brand: string | null; strain: string | null; strain_type: string | null;
   thc_pct: number | null; cbd_pct: number | null; size_label: string | null; sell_by: SellBy; price_cents: number; vat_rate: number;
   counts_to_limit: boolean; grams_per_unit: number | null; low_stock_at: number | null; description: string | null; active: boolean; archived_at: string | null;
-  organisation_id?: string; image_path?: string | null;
+  organisation_id?: string; image_path?: string | null; market_photo?: string | null;
 }
 export interface FoundProduct {
   id: string; name: string; brand: string | null; strain: string | null; strain_type: string | null; category_id: string; category_name: string;
-  sell_by: SellBy; size_label: string | null; price_cents: number; thc_pct: number | null; cbd_pct: number | null; on_hand: number; low_stock_at: number | null; matched_code: boolean; image_path?: string | null;
+  sell_by: SellBy; size_label: string | null; price_cents: number; thc_pct: number | null; cbd_pct: number | null; on_hand: number; low_stock_at: number | null; matched_code: boolean; image_path?: string | null; active?: boolean;
 }
 export interface Batch {
   id: string; product_id: string; supplier_id: string; supplier_name: string; batch_code: string; cost_cents: number;

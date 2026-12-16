@@ -6,6 +6,7 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { money, per, qty, toCents, useShopChoice, type SellBy, type Supplier } from "../lib/products";
 import { PO_STATUS, fmtDay, lineTotal, poTotal, shareText, waNumber, type PoLine, type PurchaseOrder } from "../lib/orders";
 import { PickProduct } from "../components/StockDialogs";
+import ReceiveDelivery from "../components/ReceiveDelivery";
 import Icon from "../components/Icon";
 import { printDoc } from "../lib/print";
 import MarketThread, { MarketSteps } from "../components/MarketThread";
@@ -14,6 +15,49 @@ import { MARKET_STATUS, stars, type MarketOrder } from "../lib/market";
 // Phase E: one purchase order. Draft = editor with low-stock suggestions; sent = share + receive line by line.
 interface EditLine { product_id: string; name: string; sell_by: SellBy; qty: string; cost: string }
 interface Suggestion { product_id: string; name: string; sell_by: SellBy; on_hand: number; low_stock_at: number; suggested_qty: number; last_cost_cents: number | null; from_supplier: boolean }
+
+interface PoHist {
+  ordered_at: string; ordered_by: string | null; expected_date: string | null; closed_at: string | null;
+  receipts: { id: string; received_at: string; received_by: string | null; delivery_note: string | null; outcome: "closed" | "kept_open" | null; reason: string | null;
+    lines: { name: string; sell_by: SellBy; qty: number; batch: string; cost_cents: number }[] }[];
+}
+
+// Ordered, expected and received dates, who received it, the delivery notes and what is still outstanding.
+function PoHistory({ po, h, lines }: { po: PurchaseOrder; h: PoHist; lines: PoLine[] }) {
+  const last = h.receipts[0];
+  const done = po.status === "received";
+  const missing = lines.filter((l) => Number(l.qty) - Number(l.received_qty) > 0.0001);
+  const day = (s: string | null | undefined) => (s ? new Date(s).toLocaleString("en-ZA", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "–");
+  return (
+    <div className="card po-history">
+      <div className="card-head"><div><h3>Delivery details</h3><p>{done ? "This order is complete." : po.status === "part_received" ? "Part of this order has arrived." : "Nothing has arrived yet."}</p></div></div>
+      <div className="two-up po-facts">
+        <div><small>Ordered</small><b>{fmtDay(h.ordered_at)}</b>{h.ordered_by && <span className="small muted">by {h.ordered_by}</span>}</div>
+        <div><small>Expected</small><b>{h.expected_date ? fmtDay(h.expected_date) : "–"}</b></div>
+        <div><small>{done ? "Received" : "Last received"}</small><b>{last ? day(last.received_at) : "–"}</b></div>
+        <div><small>Received by</small><b>{last?.received_by ?? "–"}</b></div>
+      </div>
+      {!done && missing.length > 0 && h.receipts.length > 0 && (
+        <div className="po-note"><Icon name="alert" size={16} /> Still outstanding: {missing.map((l) => `${qtyText(Number(l.qty) - Number(l.received_qty), l.products?.sell_by ?? "unit")} ${l.products?.name}`).join(", ")}.
+          {h.receipts.find((r) => r.outcome === "kept_open") && <> Kept open because: <b>{h.receipts.find((r) => r.outcome === "kept_open")!.reason}</b></>}</div>
+      )}
+      {done && missing.length > 0 && <div className="po-note"><Icon name="alert" size={16} /> Closed short: {missing.map((l) => `${qtyText(Number(l.qty) - Number(l.received_qty), l.products?.sell_by ?? "unit")} ${l.products?.name}`).join(", ")} never arrived.</div>}
+      {h.receipts.length === 0 ? <p className="muted small">No deliveries yet.</p> : (
+        <ul className="po-receipts">
+          {h.receipts.map((r) => (
+            <li key={r.id}>
+              <div className="row-between"><b>{day(r.received_at)}</b><span className="small muted">received by {r.received_by ?? "–"}</span></div>
+              <ul className="small">{r.lines.map((l, i) => <li key={i}>{qtyText(Number(l.qty), l.sell_by)} {l.name} · batch {l.batch} · {money(l.cost_cents)} {per(l.sell_by)}</li>)}</ul>
+              {r.delivery_note && <p className="small" style={{ margin: "4px 0 0" }}><b>Delivery note:</b> {r.delivery_note}</p>}
+              {r.outcome === "kept_open" && <p className="small muted" style={{ margin: "4px 0 0" }}>Order kept open: {r.reason}</p>}
+              {r.outcome === "closed" && <p className="small muted" style={{ margin: "4px 0 0" }}>Order closed with this delivery.</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 const rand = (cents: number | null | undefined) => (cents == null ? "" : (cents / 100).toFixed(2));
 const qtyText = (n: number, sellBy: SellBy) => (sellBy === "gram" ? qty(n, sellBy) : `${qty(n, sellBy)} unit${Number(n) === 1 ? "" : "s"}`);
@@ -33,7 +77,8 @@ export default function OrderPage() {
   const [lines, setLines] = useState<EditLine[]>([]);
   const [sugg, setSugg] = useState<Suggestion[]>([]);
   const [picking, setPicking] = useState(false);
-  const [receiving, setReceiving] = useState<PoLine | null>(null);
+  const [receiving, setReceiving] = useState(false);
+  const [hist, setHist] = useState<PoHist | null>(null);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,6 +103,10 @@ export default function OrderPage() {
       const { data: m } = await supabase.rpc("market_order", { p_po_id: o.id });
       setMo((m as MarketOrder | null) ?? null);
     }
+    if (o.status !== "draft") {
+      const { data: h } = await supabase.rpc("po_history", { p_po_id: o.id });
+      setHist((h as PoHist | null) ?? null);
+    } else setHist(null);
     setPo(o); setSupplierId(o.supplier_id); setExpected(o.expected_date ?? ""); setNote(o.note ?? "");
     setLines((o.purchase_order_lines ?? []).map((l) => ({ product_id: l.product_id, name: l.products?.name ?? "", sell_by: l.products?.sell_by ?? "unit", qty: String(Number(l.qty)), cost: rand(l.cost_cents) })));
   }, [id]);
@@ -146,7 +195,7 @@ export default function OrderPage() {
             <button className="btn" disabled={busy} onClick={() => void save(false)}>Save draft</button>
             <button className="btn primary" disabled={busy} onClick={() => void save(true)}><Icon name="truck" size={18} /> Save &amp; send</button>
           </>}
-          {firstOpen && <button className="btn primary" onClick={() => setReceiving(firstOpen)}><Icon name="truck" size={18} /> Receive delivery</button>}
+          {firstOpen && <button className="btn primary" onClick={() => setReceiving(true)}><Icon name="truck" size={18} /> Receive delivery</button>}
           {po && po.status !== "draft" && po.status !== "cancelled" && <button className="btn" onClick={() => printDoc()}><Icon name="invoice" size={18} /> Print / PDF</button>}
           {canCancel && <button className="btn ghost" disabled={busy} onClick={() => void act("cancel")}>Cancel order</button>}
           {po?.status === "part_received" && <button className="btn" disabled={busy} onClick={() => void act("close")}>Close as short</button>}
@@ -199,7 +248,7 @@ export default function OrderPage() {
                     <span className="r"><span className={`pill ${left <= 0 ? "ok" : Number(l.received_qty) > 0 ? "warn" : "grey"}`}>{qtyText(Number(l.received_qty), sb)}</span></span>
                     <span className="r cv">{money(l.cost_cents)} {per(sb)}</span>
                     <span className="r oh">{money(lineTotal(l))}</span>
-                    <span className="r">{canReceive && left > 0 && <button className="btn small primary" onClick={() => setReceiving(l)}>Receive</button>}</span>
+                    <span className="r">{canReceive && left > 0 && <button className="btn small primary" onClick={() => setReceiving(true)}>Receive</button>}</span>
                   </div>
                 );
               })}
@@ -272,11 +321,12 @@ export default function OrderPage() {
         </aside>
       </div>
 
+      {po && po.status !== "draft" && hist && <PoHistory po={po} h={hist} lines={poLines} />}
       {mo && <MarketThread order={mo} side="shop" onChange={setMo} />}
       {po && po.status !== "draft" && <PrintablePo po={po} shopName={shop?.name ?? ""} shopAddress={shop?.address ?? null} shopVat={shop?.vat_number ?? null} legal={shop?.legal_name ?? null} />}
       {picking && <PickProduct shopId={shopId} title="Add to order" onClose={() => setPicking(false)}
         onPick={(p) => { setPicking(false); const s = sugg.find((x) => x.product_id === p.id); addLine(s ? fromSugg(s) : { product_id: p.id, name: p.name, sell_by: p.sell_by, qty: "", cost: "" }); }} />}
-      {receiving && po && <ReceiveLine po={po} line={receiving} onClose={() => setReceiving(null)} onDone={(m) => { setReceiving(null); flash(m); void load(); }} />}
+      {receiving && po && <ReceiveDelivery shopId={po.shop_id} poId={po.id} onClose={() => setReceiving(false)} onDone={(m) => { setReceiving(false); flash(m); void load(); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
   );
@@ -330,47 +380,6 @@ function MarketSide({ po, mo, onChange }: { po: PurchaseOrder; mo: MarketOrder; 
         </div>
       )}
     </>
-  );
-}
-
-function ReceiveLine({ po, line, onClose, onDone }: { po: PurchaseOrder; line: PoLine; onClose: () => void; onDone: (m: string) => void }) {
-  const sb = line.products?.sell_by ?? "unit";
-  const left = Math.max(Number(line.qty) - Number(line.received_qty), 0);
-  const [batch, setBatch] = useState("");
-  const [amount, setAmount] = useState(String(left));
-  const [cost, setCost] = useState(rand(line.cost_cents));
-  const [expiry, setExpiry] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (busy) return;
-    setBusy(true); setError("");
-    const { data, error: err } = await supabase.rpc("receive_po_line", { p_line_id: line.id, p_batch_code: batch, p_qty: Number(amount.replace(",", ".")), p_cost_cents: toCents(cost), p_expiry: expiry || null });
-    setBusy(false);
-    if (err) return setError(friendlyError(err));
-    const st = (data as PurchaseOrder).status;
-    onDone(st === "received" ? `${po.po_no} fully received. Stock is updated.` : `${line.products?.name} received. Stock is updated.`);
-  }
-  return (
-    <div className="modal" role="dialog" aria-modal="true" aria-label="Receive delivery">
-      <form className="modal-card form" onSubmit={(e) => void submit(e)}>
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <div><div className="eyebrow">Receive · {po.po_no}</div><h3 style={{ marginTop: 6 }}>{line.products?.name}</h3></div>
-          <button type="button" className="btn small ghost" onClick={onClose}>Close</button>
-        </div>
-        <p className="muted small" style={{ margin: 0 }}>Ordered {qtyText(Number(line.qty), sb)}{Number(line.received_qty) > 0 ? `, ${qtyText(Number(line.received_qty), sb)} already in` : ""}. Enter what actually arrived.</p>
-        <div className="form-row">
-          <div className="field"><label htmlFor="rb">Batch or lot number</label><input id="rb" className="input mono" value={batch} onChange={(e) => setBatch(e.target.value)} required maxLength={40} autoFocus placeholder="From the label" /></div>
-          <div className="field"><label htmlFor="rq">Arrived ({sb === "gram" ? "grams" : "units"})</label><input id="rq" className="input mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required /></div>
-          <div className="field"><label htmlFor="rc">Cost price (R {per(sb)})</label><input id="rc" className="input mono" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} required /></div>
-          <div className="field"><label htmlFor="rx">Expiry (optional)</label><input id="rx" className="input" type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} /></div>
-        </div>
-        {Number(amount.replace(",", ".")) < left && Number(amount) > 0 && <div className="po-note"><Icon name="alert" size={16} /> Less than ordered: the order stays open as <b>part received</b> until the rest arrives or you close it short.</div>}
-        {error && <div className="error" role="alert">{error}</div>}
-        <div className="row"><button className="btn primary" disabled={busy}>{busy ? "Saving…" : "Receive into stock"}</button></div>
-      </form>
-    </div>
   );
 }
 

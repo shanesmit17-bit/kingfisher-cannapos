@@ -61,7 +61,7 @@ export default function CheckoutPage() {
   const [mResults, setMResults] = useState<Member[]>([]);
   const [scan, setScan] = useState<"member" | "product" | null>(null);
   const [weigh, setWeigh] = useState<{ p: FoundProduct; current: number | null } | null>(null);
-  const [paying, setPaying] = useState<"cash" | "card" | null>(null);
+  const [paying, setPaying] = useState<"cash" | "card" | "account" | null>(null);
   const [usuals, setUsuals] = useState<{ memberId: string; data: Usuals } | null>(null);
   const [busy, setBusy] = useState(false);
   const [payError, setPayError] = useState("");
@@ -75,7 +75,7 @@ export default function CheckoutPage() {
   const lastCash = useRef(false);
   const { tab, reload: reloadTab } = useTab(offline ? null : member?.id ?? null);
   // On account is only offered when the member has an active account (the server checks this too).
-  const [account, setAccount] = useState<{ active: boolean; available_cents: number; limit_cents: number } | null>(null);
+  const [account, setAccount] = useState<{ active: boolean; available_cents: number; limit_cents: number; last_purchase?: { at: string; on_account: boolean; amount_cents: number; item: string | null; more_items: number } | null } | null>(null);
   useEffect(() => {
     setAccount(null);
     if (!member?.id || offline) return;
@@ -599,6 +599,7 @@ export default function CheckoutPage() {
           <div className="sale-methods">
             <button disabled={blocked} onClick={() => { setPayError(""); setPaying("cash"); }}><Icon name="cash" size={20} />Cash</button>
             <button disabled={blocked} onClick={() => { setPayError(""); setPaying("card"); }}><Icon name="invoice" size={20} />Card ({hw.card.label || "Yoco"})</button>
+            {!offline && !!member && account?.active && <button disabled={blocked} onClick={() => { setPayError(""); setPaying("account"); }}><Icon name="idcard" size={20} />On account</button>}
           </div>
           <button className="sale-pay" disabled={blocked} onClick={() => { setPayError(""); setPaying("cash"); }}>Pay {lines.length ? money(totals.total) : ""}<kbd>Enter</kbd></button>
         </div>
@@ -606,7 +607,7 @@ export default function CheckoutPage() {
 
       {scan && <Scanner barcodes={scan === "product"} title={scan === "member" ? "Scan member card" : "Scan product"} hint={scan === "member" ? undefined : "Hold the barcode or CannaPOS QR label inside the frame."}
         onClose={() => setScan(null)} onResult={(t) => { if (scan === "member") void onMemberScan(t); else { setScan(null); void findByCode(t); } }} />}
-      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && !!account?.active} accountLeft={account?.available_cents ?? 0} points={points?.on && !offline ? points : null} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
+      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && !!account?.active} accountLeft={account?.available_cents ?? 0} accountLimit={account?.limit_cents ?? 0} lastPurchase={account?.last_purchase ?? null} points={points?.on && !offline ? points : null} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
       {done && (
         <div className="modal" role="dialog" aria-modal aria-label="Sale complete">
           <div className="modal-card success-card" style={{ textAlign: "center" }}>

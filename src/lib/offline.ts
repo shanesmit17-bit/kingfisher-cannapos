@@ -2,6 +2,7 @@
 //  1. a snapshot of products, prices, stock, categories and members (never ID numbers) to keep selling from;
 //  2. an outbox of sales made while the internet was down, sent in order when it's back.
 // Each outbox sale keeps its own reference, so it is never recorded twice however often it's sent.
+import { productPhotoUrl } from "./productPhotos";
 import { useSyncExternalStore } from "react";
 import { supabase, friendlyError } from "./supabase";
 import { isNetworkError, shopYmd, type Allowance, type PayMethod } from "./checkout";
@@ -95,7 +96,8 @@ function warmImages(s: Snapshot) {
   for (const p of s.products) {
     if (!p.image_path || warmed.has(p.image_path)) continue;
     warmed.add(p.image_path);
-    const url = supabase.storage.from("product-images").getPublicUrl(p.image_path).data.publicUrl;
+    const url = productPhotoUrl(p.image_path);
+    if (!url) continue;
     const img = new Image();
     img.decoding = "async";
     img.src = url;

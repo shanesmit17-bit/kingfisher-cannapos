@@ -6,13 +6,14 @@ import { isLow, money, per, qty, STRAIN_LABEL, useShopChoice, type Batch, type C
 import Icon from "../components/Icon";
 import ProductThumb from "../components/ProductThumb";
 import Scanner from "../components/Scanner";
-import { AdjustStock, PickProduct, ReceiveStock, type PickedProduct } from "../components/StockDialogs";
+import { AdjustStock, type PickedProduct } from "../components/StockDialogs";
+import ReceiveDelivery from "../components/ReceiveDelivery";
 
 // Inventory: what the shop holds, what it's worth and how long it will last. Replaces the old Products list.
 interface BatchInfo { product_id: string; batches_in_stock: number; latest_batch: string | null; suppliers: string | null }
 interface Insight { product_id: string; on_hand: number; value_cents: number; sold_30d: number; next_expiry: string | null; days_cover: number | null }
 interface Archived { id: string; name: string; category_id: string; sell_by: SellBy; price_cents: number; size_label: string | null; strain_type: string | null; image_path: string | null; brand: string | null }
-type Tab = "all" | "low" | "out" | "archived";
+type Tab = "all" | "low" | "out" | "off" | "archived";
 
 const fmt0 = (n: number) => Math.round(n).toLocaleString("en-ZA");
 
@@ -33,8 +34,7 @@ export default function ProductsPage() {
   const [archived, setArchived] = useState<Archived[]>([]);
   const [error, setError] = useState("");
   const [scan, setScan] = useState(false);
-  const [picking, setPicking] = useState(false);
-  const [receiving, setReceiving] = useState<PickedProduct | null>(null);
+  const [receiving, setReceiving] = useState<{ product?: PickedProduct } | null>(null);
   const [toast, setToast] = useState("");
   const seq = useRef(0);
   const openNext = useRef(false); // a scan or Enter opens the product if exactly one code matches
@@ -56,14 +56,14 @@ export default function ProductsPage() {
     if (!shopId) return;
     if (openSingle) openNext.current = true;
     const id = ++seq.current;
-    const { data, error: err } = await supabase.rpc("find_products", { p_shop_id: shopId, p_query: text.trim(), p_category_id: null });
+    const { data, error: err } = await supabase.rpc(lead ? "inventory_products" : "find_products", { p_shop_id: shopId, p_query: text.trim(), p_category_id: null });
     if (id !== seq.current) return;
     if (err) return setError(friendlyError(err));
     setError("");
     const list = ((data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) }));
     setRows(list);
     if (openNext.current) { openNext.current = false; if (list.length === 1 && list[0]!.matched_code) setSel(list[0]!.id); }
-  }, [shopId]);
+  }, [shopId, lead]);
 
   useEffect(() => {
     if (!token) return;
@@ -88,8 +88,9 @@ export default function ProductsPage() {
   const all = rows ?? [];
   const isOut = (p: FoundProduct) => p.on_hand <= 0;
   const isLowP = (p: FoundProduct) => !isOut(p) && isLow(p.on_hand, p.low_stock_at);
-  const counts = { all: all.length, low: all.filter(isLowP).length, out: all.filter(isOut).length };
-  const shown = all.filter((p) => tab === "all" || (tab === "low" && isLowP(p)) || (tab === "out" && isOut(p)));
+  const isOff = (p: FoundProduct) => p.active === false;   // delivered but not priced / switched on yet (e.g. a new market product)
+  const counts = { all: all.length, low: all.filter(isLowP).length, out: all.filter(isOut).length, off: all.filter(isOff).length };
+  const shown = all.filter((p) => tab === "all" || (tab === "low" && isLowP(p)) || (tab === "out" && isOut(p)) || (tab === "off" && isOff(p)));
   const totalValue = useMemo(() => Object.values(ins).reduce((s, r) => s + Number(r.value_cents), 0), [ins]);
   const shopName = shops.find((s) => s.id === shopId)?.name ?? "this shop";
   const selected = all.find((p) => p.id === sel) ?? null;
@@ -118,19 +119,20 @@ export default function ProductsPage() {
               {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           )}
-          {lead && <button className="btn" onClick={() => setPicking(true)}><Icon name="truck" size={18} /> Receive stock</button>}
+          {lead && <button className="btn" onClick={() => setReceiving({})}><Icon name="truck" size={18} /> Receive stock</button>}
           {lead && <Link className="btn primary" to="/products/new"><Icon name="plus" size={18} /> Add product</Link>}
         </div>
       </div>
 
       <div className="mstats">
         {lead ? (
-          <div className="mstat"><span className="ic"><Icon name="products" size={24} /></span><div><b>{money(totalValue)}</b><small>Stock value at cost</small></div></div>
+          <button className="mstat" onClick={() => { setTab("all"); setOpen(new Set(cats.map((c) => c.id))); }}><span className="ic"><Icon name="products" size={24} /></span><div><b>{money(totalValue)}</b><small>Stock value at cost</small></div></button>
         ) : (
-          <div className="mstat"><span className="ic"><Icon name="products" size={24} /></span><div><b>{counts.all}</b><small>Products in the shop</small></div></div>
+          <button className="mstat" onClick={() => setTab("all")}><span className="ic"><Icon name="products" size={24} /></span><div><b>{counts.all}</b><small>Products in the shop</small></div></button>
         )}
         <button className="mstat warn" onClick={() => setTab("low")}><span className="ic"><Icon name="alert" size={24} /></span><div><b>{counts.low}</b><small>Low stock</small></div></button>
         <button className="mstat bad" onClick={() => setTab("out")}><span className="ic"><Icon name="stock" size={24} /></span><div><b>{counts.out}</b><small>Out of stock</small></div></button>
+        {lead && counts.off > 0 && <button className="mstat" onClick={() => setTab("off")}><span className="ic"><Icon name="alert" size={24} /></span><div><b>{counts.off}</b><small>Not on sale yet</small></div></button>}
       </div>
 
       {error && <div className="error" role="alert">{error}</div>}
@@ -142,6 +144,7 @@ export default function ProductsPage() {
               <button aria-pressed={tab === "all"} onClick={() => setTab("all")}>All <i>{counts.all}</i></button>
               <button aria-pressed={tab === "low"} onClick={() => setTab("low")}>Low <i>{counts.low}</i></button>
               <button aria-pressed={tab === "out"} onClick={() => setTab("out")}>Out <i>{counts.out}</i></button>
+              {lead && counts.off > 0 && <button aria-pressed={tab === "off"} onClick={() => setTab("off")}>Not on sale <i>{counts.off}</i></button>}
               {lead && <button aria-pressed={tab === "archived"} onClick={() => setTab("archived")}>Archived</button>}
             </div>
             <div className="inv-search">
@@ -198,7 +201,7 @@ export default function ProductsPage() {
                       return (
                         <button key={p.id} className={`inv-row inv-grid ${lead ? "" : "bud"} ${sel === p.id ? "sel" : ""}`} aria-pressed={sel === p.id} onClick={() => setSel(sel === p.id ? null : p.id)}>
                           <ProductThumb path={p.image_path} icon={c.icon} size="sm" />
-                          <span className="nm"><b>{p.name}</b>
+                          <span className="nm"><b>{p.name}{isOff(p) && <span className="pill warn" style={{ marginLeft: 8 }}>Not on sale yet</span>}</b>
                             <small>{[p.size_label, p.brand].filter(Boolean).join(" · ") || c.name}{lead && bi[p.id]?.latest_batch && <span className="muted"> · batch {bi[p.id]!.latest_batch}{bi[p.id]!.batches_in_stock > 1 ? ` (+${bi[p.id]!.batches_in_stock - 1} more)` : ""}{bi[p.id]!.suppliers ? ` · ${bi[p.id]!.suppliers}` : ""}</span>}{p.strain_type && <span className={`stag ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span>}</small></span>
                           <span className="oh">{qty(p.on_hand, p.sell_by)}{p.sell_by === "unit" ? " units" : ""}</span>
                           <span className="lv"><span className="lvl"><i style={{ width: `${Math.round(lv * 100)}%`, background: isOut(p) ? "transparent" : warn ? "#f08a24" : "#0a8fb8" }} /></span></span>
@@ -224,12 +227,11 @@ export default function ProductsPage() {
         </div>
 
         {selected && <ProductPanel key={selected.id} p={selected} shopId={shopId} lead={lead} insight={ins[selected.id]} cat={cats.find((c) => c.id === selected.category_id)}
-          onClose={() => setSel(null)} onReceive={() => setReceiving(selected)} onChanged={(m) => done(m)} />}
+          onClose={() => setSel(null)} onReceive={() => setReceiving({ product: { id: selected.id, name: selected.name, sell_by: selected.sell_by } })} onChanged={(m) => done(m)} />}
       </div>
 
       {scan && <Scanner barcodes title="Scan a product" hint="Point the camera at the barcode or CannaPOS QR label." onResult={onScan} onClose={() => setScan(false)} />}
-      {picking && <PickProduct shopId={shopId} title="Receive stock" onClose={() => setPicking(false)} onPick={(p) => { setPicking(false); setReceiving(p); }} />}
-      {receiving && <ReceiveStock shopId={shopId} product={receiving} onClose={() => setReceiving(null)} onDone={done} />}
+      {receiving && <ReceiveDelivery shopId={shopId} product={receiving.product} onClose={() => setReceiving(null)} onDone={done} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
   );
@@ -276,13 +278,13 @@ function ProductPanel({ p, shopId, lead, insight, cat, onClose, onReceive, onCha
 
   return (
     <aside className="ipanel" aria-label={p.name}>
-      <div className={`hero ${p.strain_type ?? "none"}`}>
+      <div className={`hero ${p.strain_type ?? "none"} ${p.image_path ? "has-photo" : ""}`}>
         {p.image_path ? <ProductThumb path={p.image_path} icon={cat?.icon ?? "box"} size="xl" /> : <Icon name="leaf" size={56} />}
         <button className="x" onClick={onClose} aria-label="Close details">×</button>
       </div>
       <div>
         <h2>{p.name}{p.strain_type && <span className={`stag ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span>}</h2>
-        <div className="sub">{cat?.name} · {money(p.price_cents)} {per(p.sell_by)}{p.thc_pct !== null ? ` · THC ${p.thc_pct}%` : ""}{p.cbd_pct !== null ? ` · CBD ${p.cbd_pct}%` : ""}</div>
+        <div className="sub">{p.active === false ? "Not on sale yet · " : ""}{cat?.name} · {money(p.price_cents)} {per(p.sell_by)}{p.thc_pct !== null ? ` · THC ${p.thc_pct}%` : ""}{p.cbd_pct !== null ? ` · CBD ${p.cbd_pct}%` : ""}</div>
       </div>
       <div className="two">
         <div><small>On hand</small><b>{qty(p.on_hand, p.sell_by)}{p.sell_by === "unit" ? " units" : ""}</b></div>

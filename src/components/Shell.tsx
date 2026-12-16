@@ -58,7 +58,7 @@ export default function Shell() {
   }, [token, approver, loc.pathname]);
   if (state.status !== "ready") return null;
   const { staff } = state;
-  const allowed = (i: MenuItem) => i.roles.includes(staff.role) && (!i.approvers || state.canApproveMembers) && (!i.superuser || !!staff.is_superuser) && (!i.mainAdmin || !!staff.is_main_admin);
+  const allowed = (i: MenuItem) => i.roles.includes(staff.role) && (!i.approvers || state.canApproveMembers || staff.role !== "budtender") && (!i.superuser || !!staff.is_superuser) && (!i.mainAdmin || !!staff.is_main_admin);
   const source = ws === "hq" && isOwner ? HQ_MENU : SHOP_MENU;
   const groups = source.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
   const till = getTill();

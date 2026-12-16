@@ -7,12 +7,14 @@ interface Props {
   hasMember: boolean;
   hasAccount: boolean;
   accountLeft?: number;
+  accountLimit?: number;
+  lastPurchase?: { at: string; on_account: boolean; amount_cents: number; item: string | null; more_items: number } | null;
   busy: boolean;
   error: string;
   onPay: (payments: Payment[]) => void;
   onClose: () => void;
   /** Which method the dialog opens on (the till's Cash / Card buttons). */
-  initial?: "cash" | "card";
+  initial?: "cash" | "card" | "account";
   /** Name of the card machine on the buttons (Tills > Hardware). */
   cardLabel?: string;
   /** The member's reward points (online, rewards on). Points pay like money. */
@@ -21,7 +23,7 @@ interface Props {
 
 type Mode = PayMethod | "split";
 
-export default function PaymentDialog({ total, hasMember, hasAccount, accountLeft = 0, busy, error, onPay, onClose, initial = "cash", cardLabel = "Yoco", points = null }: Props) {
+export default function PaymentDialog({ total, hasMember, hasAccount, accountLeft = 0, accountLimit = 0, lastPurchase = null, busy, error, onPay, onClose, initial = "cash", cardLabel = "Yoco", points = null }: Props) {
   const [mode, setMode] = useState<Mode>(initial);
   const [given, setGiven] = useState("");
   const [split, setSplit] = useState<{ method: PayMethod; amount: string }[]>([{ method: "card", amount: "" }, { method: "cash", amount: "" }]);
@@ -98,6 +100,12 @@ export default function PaymentDialog({ total, hasMember, hasAccount, accountLef
           </div>
         )}
         {mode === "card" && <p className="notice-text">Key <b className="mono">{money(total)}</b> into the card machine. When it says <b>Approved</b>, confirm below.</p>}
+        {mode === "account" && hasAccount && (
+          <div className="acct-info">
+            <div className="pay-change"><span>Account left to spend</span><span className="mono">{money(accountLeft)}{accountLimit > 0 ? ` of ${money(accountLimit)}` : ""}</span></div>
+            {lastPurchase && <div className="small muted">Last purchase: <b>{lastPurchase.item ?? "Sale"}{lastPurchase.more_items > 0 ? ` +${lastPurchase.more_items} more` : ""}</b> · {money(lastPurchase.amount_cents)}{lastPurchase.on_account ? " on account" : ""} · {new Date(lastPurchase.at).toLocaleDateString("en-ZA", { day: "numeric", month: "short" })}</div>}
+          </div>
+        )}
         {mode === "account" && total > accountLeft && <p className="error small">Over the account limit: only {money(accountLeft)} is left on this account.</p>}
         {mode === "account" && total <= accountLeft && <p className="notice-text">Puts <b className="mono">{money(total)}</b> on the member's account, to be settled later.</p>}
         {points && hasMember && (

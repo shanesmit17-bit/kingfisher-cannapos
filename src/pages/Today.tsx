@@ -65,18 +65,18 @@ export default function Today() {
       <div className="stats">
         {isLead ? (
           <>
-            <Stat tone="" icon="analytics" label="Today's sales" value={t ? money(t.sales_cents) : "–"}
+            <Stat tone="" icon="analytics" label="Today's sales" to="/sales" value={t ? money(t.sales_cents) : "–"}
               note={change !== null ? <><b>{change >= 0 ? "▲" : "▼"} {Math.abs(change).toFixed(1)}%</b>vs last week</> : t ? <>{t.sales_count} {t.sales_count === 1 ? "sale" : "sales"}</> : null}
               spark={t && t.by_hour.length > 1 ? t.by_hour : undefined} />
-            <Stat tone="dark" icon="members" label="Active members" value={t ? t.members_active.toLocaleString("en-ZA") : "–"}
+            <Stat tone="dark" icon="members" label="Active members" to="/members" value={t ? t.members_active.toLocaleString("en-ZA") : "–"}
               note={t && t.members_new > 0 ? <><b>+{t.members_new}</b>joined today</> : null} />
             <Stat tone="ember" icon="idcard" label="Waiting for approval" value={pending ?? "–"} to={approvals} note={<>tap to review</>} />
-            <Stat tone="green" icon="products" label="Flower sold" value={t ? qty(t.grams_sold, "gram") : "–"}
+            <Stat tone="green" icon="products" label="Flower sold" to="/stock?kind=sold&period=today" value={t ? qty(t.grams_sold, "gram") : "–"}
               note={t && t.low_stock_count > 0 ? <><b>{t.low_stock_count}</b>running low</> : t ? <>stock looks good</> : null} />
           </>
         ) : (
           <>
-            <Stat tone="dark" icon="members" label="Active members" value={members?.active ?? "–"} />
+            <Stat tone="dark" icon="members" label="Active members" to="/members" value={members?.active ?? "–"} />
             <Stat tone="ember" icon="idcard" label="Waiting for approval" value={members?.pending ?? "–"} to={approvals} note={<>tap to review</>} />
           </>
         )}

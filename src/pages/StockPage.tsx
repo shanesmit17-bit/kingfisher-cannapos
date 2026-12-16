@@ -4,7 +4,8 @@ import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, qty, useShopChoice, type Batch, type SellBy } from "../lib/products";
 import Icon from "../components/Icon";
-import { AdjustStock, PickProduct, REASON_CODE, ReceiveStock, type PickedProduct } from "../components/StockDialogs";
+import { AdjustStock, PickProduct, REASON_CODE, type PickedProduct } from "../components/StockDialogs";
+import ReceiveDelivery from "../components/ReceiveDelivery";
 
 // Stock movements: every gram in and out, with the balance before and after. Replaces the old Stock page.
 interface Move {
@@ -46,24 +47,24 @@ export default function StockPage() {
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";
   const { shops, shopId, setShopId, canSwitch } = useShopChoice();
-  const [period, setPeriod] = useState<Period>("7");
-  const [kind, setKind] = useState<Kind>("all");
+  const [params, setParams] = useSearchParams();
+  const [period, setPeriod] = useState<Period>(() => (["today", "7", "30"].includes(params.get("period") ?? "") ? (params.get("period") as Period) : "7"));
+  const [kind, setKind] = useState<Kind>(() => (["in", "sold", "adjust", "transfer"].includes(params.get("kind") ?? "") ? (params.get("kind") as Kind) : "all"));
   const [data, setData] = useState<Ledger | null>(null);
   const [error, setError] = useState("");
-  const [picking, setPicking] = useState<"receive" | "adjust" | null>(null);
-  const [receiving, setReceiving] = useState<PickedProduct | null>(null);
+  const [picking, setPicking] = useState<"adjust" | null>(null);
+  const [receiving, setReceiving] = useState<{ product?: PickedProduct } | null>(null);
   const [adjustFor, setAdjustFor] = useState<{ p: PickedProduct; batches: Batch[] } | null>(null);
   const [adjust, setAdjust] = useState<{ b: Batch; sellBy: SellBy } | null>(null);
   const [toast, setToast] = useState("");
   const [short, setShort] = useState<{ id: string; po_no: string; suppliers: { name: string } | null }[]>([]);
   const gen = useRef(0);
-  const [params, setParams] = useSearchParams();
   // Coming back from "Add a new product" on the receive screen: open the delivery form for that product.
   useEffect(() => {
     const id = params.get("receive");
     if (!id || !token) return;
     setParams({}, { replace: true });
-    void supabase.from("products").select("id,name,sell_by").eq("id", id).maybeSingle().then(({ data }) => { if (data) setReceiving(data as PickedProduct); });
+    void supabase.from("products").select("id,name,sell_by").eq("id", id).maybeSingle().then(({ data }) => { if (data) setReceiving({ product: data as PickedProduct }); });
   }, [params, setParams, token]);
 
   const load = useCallback(async () => {
@@ -137,15 +138,15 @@ export default function StockPage() {
             {(["today", "7", "30"] as const).map((k) => <button key={k} role="radio" aria-checked={period === k} onClick={() => setPeriod(k)}>{k === "today" ? "Today" : `${k} days`}</button>)}
           </div>
           <button className="btn" onClick={() => setPicking("adjust")}><Icon name="stock" size={18} /> Adjust stock</button>
-          <button className="btn primary" onClick={() => setPicking("receive")}><Icon name="truck" size={18} /> Receive stock</button>
+          <button className="btn primary" onClick={() => setReceiving({})}><Icon name="truck" size={18} /> Receive stock</button>
         </div>
       </div>
 
       <div className="fstats">
-        <div className="fstat"><div className="k"><span><Icon name="arrowdn" size={16} /></span>Stock in</div><div className="v">{t ? inn.main : "–"}</div><div className="u">{inn.sub || `${t?.in_count ?? 0} deliveries`}</div></div>
-        <div className="fstat sold"><div className="k"><span><Icon name="receipt" size={16} /></span>Sold</div><div className="v">{t ? sold.main : "–"}</div><div className="u">{sold.sub || "less refunds"}</div></div>
-        <div className="fstat adj"><div className="k"><span><Icon name="alert" size={16} /></span>Adjusted &amp; waste</div><div className="v">{t ? adj.main : "–"}</div><div className="u">{adj.sub || (t ? `${money(Math.abs(t.adjust_value_cents))} at cost` : "")}</div></div>
-        <div className="fstat net"><div className="k"><span><Icon name="stock" size={16} /></span>Net change</div><div className="v">{t ? net.main : "–"}</div><div className="u">{net.sub || `${t?.moves ?? 0} movements`}</div></div>
+        <button type="button" className={`fstat ${kind === "in" ? "on" : ""}`} onClick={() => setKind(kind === "in" ? "all" : "in")}><div className="k"><span><Icon name="arrowdn" size={16} /></span>Stock in</div><div className="v">{t ? inn.main : "–"}</div><div className="u">{inn.sub || `${t?.in_count ?? 0} deliveries`}</div></button>
+        <button type="button" className={`fstat sold ${kind === "sold" ? "on" : ""}`} onClick={() => setKind(kind === "sold" ? "all" : "sold")}><div className="k"><span><Icon name="receipt" size={16} /></span>Sold</div><div className="v">{t ? sold.main : "–"}</div><div className="u">{sold.sub || "less refunds"}</div></button>
+        <button type="button" className={`fstat adj ${kind === "adjust" ? "on" : ""}`} onClick={() => setKind(kind === "adjust" ? "all" : "adjust")}><div className="k"><span><Icon name="alert" size={16} /></span>Adjusted &amp; waste</div><div className="v">{t ? adj.main : "–"}</div><div className="u">{adj.sub || (t ? `${money(Math.abs(t.adjust_value_cents))} at cost` : "")}</div></button>
+        <button type="button" className={`fstat net ${kind === "all" ? "on" : ""}`} onClick={() => setKind("all")}><div className="k"><span><Icon name="stock" size={16} /></span>Net change</div><div className="v">{t ? net.main : "–"}</div><div className="u">{net.sub || `${t?.moves ?? 0} movements`}</div></button>
       </div>
 
       {error && <div className="error" role="alert">{error}</div>}
@@ -206,8 +207,7 @@ export default function StockPage() {
         )}
       </div>
 
-      {picking && <PickProduct shopId={shopId} canAdd={picking === "receive"} title={picking === "receive" ? "Receive stock" : "Adjust stock"} onClose={() => setPicking(null)}
-        onPick={(p) => { if (picking === "receive") { setPicking(null); setReceiving(p); } else void pickedForAdjust(p); }} />}
+      {picking && <PickProduct shopId={shopId} title="Adjust stock" onClose={() => setPicking(null)} onPick={(p) => void pickedForAdjust(p)} />}
       {adjustFor && (
         <div className="modal" role="dialog" aria-modal="true" aria-label="Choose a batch">
           <div className="modal-card form">
@@ -226,7 +226,7 @@ export default function StockPage() {
         </div>
       )}
       {adjust && <AdjustStock batch={adjust.b} sellBy={adjust.sellBy} onClose={() => setAdjust(null)} onDone={done} />}
-      {receiving && <ReceiveStock shopId={shopId} product={receiving} onClose={() => setReceiving(null)} onDone={done} />}
+      {receiving && <ReceiveDelivery shopId={shopId} product={receiving.product} onClose={() => setReceiving(null)} onDone={done} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
   );

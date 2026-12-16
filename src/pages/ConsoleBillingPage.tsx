@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Link } from "react-router-dom";
 import Icon from "../components/Icon";
 import { Card, Choice, Toggle } from "../components/Controls";
@@ -31,6 +32,7 @@ const BANK: [string, string, string][] = [
 ];
 
 export default function ConsoleBillingPage() {
+  const nav = useNavigate();
   const [d, setD] = useState<Data | null>(null);
   const [cfg, setCfg] = useState<Config>({});
   const [plans, setPlans] = useState<(Plan & { active: boolean; sort: number; rand: string })[]>([]);
@@ -96,9 +98,9 @@ export default function ConsoleBillingPage() {
       <div className="grid tiles console-tiles">
         <Tile label="Monthly income" value={money(t.mrr_cents)} sub={`${t.active} paying business${t.active === 1 ? "" : "es"}`} mono />
         <Tile label="Paid this month" value={money(t.paid_month_cents)} sub="Card and EFT" mono />
-        <Tile label="Waiting to be paid" value={money(t.open_cents)} sub="Open invoices" mono tone={t.open_cents ? "warn" : undefined} />
-        <Tile label="Overdue / paused" value={`${t.past_due} / ${t.paused}`} sub="In grace / view only" tone={t.past_due + t.paused ? "danger" : undefined} />
-        <Tile label="On trial" value={t.trials} sub="14-day free trials" />
+        <Tile label="Waiting to be paid" value={money(t.open_cents)} sub="Open invoices" mono tone={t.open_cents ? "warn" : undefined} onClick={() => nav("/console?filter=due_soon")} />
+        <Tile label="Overdue / paused" value={`${t.past_due} / ${t.paused}`} sub="In grace / view only" tone={t.past_due + t.paused ? "danger" : undefined} onClick={() => nav("/console?filter=overdue")} />
+        <Tile label="On trial" value={t.trials} sub="14-day free trials" onClick={() => nav("/console")} />
       </div>
 
       <div className="cb-grid">

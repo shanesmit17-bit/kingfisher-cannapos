@@ -14,6 +14,10 @@ const IN_TAB: Record<Tab, PoStatus[]> = {
   all: ["draft", "sent", "part_received", "received", "cancelled"],
 };
 
+type Receipt = { received_at: string; receiver: { full_name: string } | null };
+const lastReceipt = (o: PurchaseOrder & { stock_receipts?: Receipt[] }): Receipt | null =>
+  [...(o.stock_receipts ?? [])].sort((a, b) => b.received_at.localeCompare(a.received_at))[0] ?? null;
+
 export default function OrdersPage() {
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";
@@ -26,7 +30,7 @@ export default function OrdersPage() {
   const load = useCallback(async () => {
     if (!shopId) return;
     const { data, error: err } = await supabase.from("purchase_orders")
-      .select("*, suppliers(name, contact_name, phone, email), purchase_order_lines(id, product_id, qty, cost_cents, received_qty)")
+      .select("*, suppliers(name, contact_name, phone, email), purchase_order_lines(id, product_id, qty, cost_cents, received_qty), stock_receipts(received_at, receiver:received_by(full_name))")
       .eq("shop_id", shopId).order("created_at", { ascending: false }).limit(300);
     if (err) return setError(friendlyError(err));
     setError("");
@@ -99,6 +103,7 @@ export default function OrdersPage() {
               <span className="r oh">{money(poTotal(lines))}</span>
               <span className="cv">Placed {fmtDay(o.created_at)}
                 <small className="po-meta">{o.expected_date ? `Expected ${fmtDay(o.expected_date)}` : "No delivery date set"}{o.closed_at ? ` · closed ${fmtDay(o.closed_at)}` : ""}</small>
+                {o.status === "received" && lastReceipt(o) && <small className="po-meta">Received {fmtDay(lastReceipt(o)!.received_at)} by {lastReceipt(o)!.receiver?.full_name ?? "–"}</small>}
                 {(o.status === "sent" || o.status === "part_received") && !o.market_supplier_id && o.request_status !== "sent" && <small className="po-meta"><span className="pill warn nosend">Request not sent</span></small>}
                 {(o.status === "sent" || o.status === "part_received") && <small className="po-meta"><b>Open to receive →</b></small>}</span>
             </button>
