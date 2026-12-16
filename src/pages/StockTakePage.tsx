@@ -16,6 +16,7 @@ interface Line {
   system_qty: number | null; on_hand_now: number | null; cost_cents: number | null; applied_delta: number | null; apply_note: string | null;
 }
 type Filter = "all" | "todo" | "diff";
+interface Hist { take_id: string; started_by_name: string | null; submitted_by_name: string | null; submitted_at: string | null; approved_by_name: string | null; closed_at: string | null; products_counted: number; products_differing: number | null; net_difference: number | null }
 const STATUS: Record<Take["status"], string> = { counting: "Counting", submitted: "Waiting for approval", approved: "Approved", cancelled: "Cancelled" };
 const num = (v: number | string | null | undefined) => (v === null || v === undefined ? null : Number(v));
 
@@ -40,6 +41,7 @@ export default function StockTakePage() {
   const [busy, setBusy] = useState(false);
   const inputs = useRef<Record<string, HTMLInputElement | null>>({});
   const gen = useRef(0);
+  const [hist, setHist] = useState<Record<string, Hist>>({});
 
   const open = takes.find((t) => t.status === "counting" || t.status === "submitted") ?? null;
   const current = viewId ? takes.find((t) => t.id === viewId) ?? null : open;
@@ -52,6 +54,7 @@ export default function StockTakePage() {
     ]);
     if (t.error) setError(friendlyError(t.error));
     setTakes((t.data ?? []) as Take[]);
+    void supabase.rpc("stock_take_history", { p_shop_id: shopId }).then(({ data: h }) => setHist(Object.fromEntries(((h ?? []) as Hist[]).map((x) => [x.take_id, x]))));
     setCats((c.data ?? []) as Category[]);
   }, [shopId]);
   useEffect(() => { void loadTakes(); }, [loadTakes]);
@@ -264,12 +267,15 @@ export default function StockTakePage() {
         <div className="card table-wrap">
           <h3 style={{ marginBottom: 8 }}>Past stock takes</h3>
           <table>
-            <thead><tr><th>Started</th><th>What</th><th>Status</th><th /></tr></thead>
+            <thead><tr><th>Started by</th><th>What</th><th>Submitted</th><th>Approved</th><th>Result</th><th>Status</th><th /></tr></thead>
             <tbody>
               {takes.filter((t) => t.id !== current?.id).map((t) => (
                 <tr key={t.id}>
-                  <td className="muted">{fmtTime(t.started_at, true, tz)}</td>
+                  <td><b>{hist[t.id]?.started_by_name ?? "–"}</b><div className="small muted">{fmtTime(t.started_at, true, tz)}</div></td>
                   <td>{catName(t.category_id)}{t.note ? <span className="small muted"> · {t.note}</span> : null}</td>
+                  <td>{hist[t.id]?.submitted_by_name ? <><b>{hist[t.id]!.submitted_by_name}</b><div className="small muted">{hist[t.id]!.submitted_at ? fmtTime(hist[t.id]!.submitted_at!, true, tz) : ""}</div></> : <span className="muted">–</span>}</td>
+                  <td>{hist[t.id]?.approved_by_name ? <><b>{hist[t.id]!.approved_by_name}</b><div className="small muted">{hist[t.id]!.closed_at ? fmtTime(hist[t.id]!.closed_at!, true, tz) : ""}</div></> : <span className="muted">–</span>}</td>
+                  <td className="small">{hist[t.id] ? <>{hist[t.id]!.products_counted} counted{hist[t.id]!.products_differing !== null && <><br />{hist[t.id]!.products_differing} differ · net {Number(hist[t.id]!.net_difference) > 0 ? "+" : ""}{Number(hist[t.id]!.net_difference).toLocaleString("en-ZA", { maximumFractionDigits: 3 })}</>}</> : "–"}</td>
                   <td><span className={`badge ${t.status === "approved" ? "ok" : t.status === "cancelled" ? "off" : "warn"}`}>{STATUS[t.status]}</span></td>
                   <td><button className="btn small ghost" onClick={() => { setViewId(t.id); setFilter("all"); window.scrollTo({ top: 0, behavior: "smooth" }); }}>View</button></td>
                 </tr>

@@ -5,12 +5,14 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { fmtDate, formatPhone, fullName, type Member } from "../lib/members";
 
 interface Row extends Member { shops?: { name: string } | null }
+interface Done { id: string; first_name: string; last_name: string; member_no: string; approved_at: string; approver: { full_name: string } | null }
 
 export default function ApprovalsPage() {
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState("");
+  const [done, setDone] = useState<Done[]>([]);
 
   useEffect(() => {
     if (!token) return;
@@ -18,6 +20,8 @@ export default function ApprovalsPage() {
       const { data, error: err } = await supabase.from("members").select("*, shops:home_shop_id(name)").eq("status", "pending").order("created_at");
       if (err) setError(friendlyError(err));
       setRows((data ?? []) as Row[]);
+      const r = await supabase.from("members").select("id,first_name,last_name,member_no,approved_at,approver:approved_by(full_name)").not("approved_at", "is", null).order("approved_at", { ascending: false }).limit(20);
+      setDone((r.data ?? []) as unknown as Done[]);
     })();
   }, [token]);
 
@@ -46,6 +50,21 @@ export default function ApprovalsPage() {
           </Link>
         ))}
       </div>
+      {done.length > 0 && (
+        <div className="card table-wrap">
+          <div className="card-head" style={{ marginBottom: 4 }}><div><h3>Recently approved</h3><p>The last {done.length} approvals and who made them</p></div></div>
+          <table>
+            <thead><tr><th>Member</th><th>Approved by</th><th>When</th></tr></thead>
+            <tbody>
+              {done.map((m) => (
+                <tr key={m.id}><td><Link to={`/members/${m.id}`}><b>{m.first_name} {m.last_name}</b></Link><div className="small muted mono">{m.member_no}</div></td>
+                  <td>{m.approver?.full_name ?? "–"}</td>
+                  <td className="mono small">{new Date(m.approved_at).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short" })}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }
