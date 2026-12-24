@@ -9,6 +9,7 @@ import { isNetworkError, shopYmd, type Allowance, type PayMethod } from "./check
 import type { Category, FoundProduct, SellBy } from "./products";
 import { isOnline, reportNetwork } from "./net";
 import { ownSale, sendableHere, stampOrigins, type Me } from "./outboxRules";
+import { needsAction } from "./unsureRules";
 
 export interface SnapProduct extends FoundProduct { counts_to_limit: boolean; grams_per_unit: number | null; vat_rate: number }
 export interface SnapMember {
@@ -214,8 +215,12 @@ export async function identifyOrigins(): Promise<void> {
 export async function unsentWarning(tillId: string): Promise<string | null> {
   const n = (await getOutbox()).filter((o) => o.tillId === tillId).length;
   if (!n) {
-    const open = ((await kvGet<{ tillId: string; outcome?: string }[]>("unsure").catch(() => undefined)) ?? []).some((s) => s.tillId === tillId && !s.outcome);
-    return open ? "This till still has to find out if a sale went through after its connection dropped. Open Checkout while it's online, wait a minute, then try again." : null;
+    let notes: { tillId: string; outcome?: string }[];
+    try { notes = (await kvGet<typeof notes>("unsure")) ?? []; }
+    catch { return "This device can't read its own storage right now, so we can't tell if a sale is still waiting on it. Reload the page and try again."; }
+    return notes.some((x) => needsAction(x, tillId))
+      ? "A sale on this till lost its connection and still needs a follow-up. Open Checkout while the till is online, do what the message at the top says and tap Done, then try again."
+      : null;
   }
   return `${n} offline ${n === 1 ? "sale is" : "sales are"} still waiting on this device. Sign in here as a manager or owner, tap the "${n === 1 ? "sale" : "sales"} waiting" button at the top and send ${n === 1 ? "it" : "them"} first.`;
 }

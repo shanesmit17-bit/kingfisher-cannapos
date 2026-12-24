@@ -5,7 +5,7 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, toCents } from "../lib/products";
 import { fmtTime } from "../lib/checkout";
-import { useOutbox } from "../lib/offline";
+import { getOutbox, useOutbox } from "../lib/offline";
 import { sendableHere } from "../lib/outboxRules";
 import CashUpApprove from "../components/CashUpApprove";
 
@@ -35,12 +35,18 @@ export default function CashUpPage() {
   // Offline sales not yet on the server would make the drawer look over: send them first.
   // Another active till keeps its own sales in its own drawer; only a removed till's sales count here (see create_sale).
   const [activeIds, setActiveIds] = useState<string[] | null>(null);
-  const waiting = useOutbox().filter((o) => o.tillId === tillId
-    || (device?.tillId === tillId && sendableHere(o, device) && !activeIds?.includes(o.tillId))).length;
-  useEffect(() => {
-    if (!token) return;
-    void supabase.from("tills").select("id").is("revoked_at", null).then(({ data }) => { if (data) setActiveIds((data as { id: string }[]).map((t) => t.id)); });
-  }, [token]);
+  const outbox = useOutbox();
+  const countWaiting = (list: typeof outbox, active: string[] | null) => list.filter((o) => o.tillId === tillId
+    || (device?.tillId === tillId && sendableHere(o, device) && !active?.includes(o.tillId))).length;
+  const waiting = countWaiting(outbox, activeIds);
+  /** Asked again right before finishing: a till can be removed elsewhere while this page is open. No answer: count everything. */
+  const readActive = useCallback(async () => {
+    const { data } = await supabase.from("tills").select("id").is("revoked_at", null);
+    const ids = data ? (data as { id: string }[]).map((t) => t.id) : null;
+    setActiveIds(ids);
+    return ids;
+  }, []);
+  useEffect(() => { if (token) void readActive(); }, [token, readActive]);
 
   useEffect(() => {
     if (!token || !lead) return;
@@ -88,6 +94,7 @@ export default function CashUpPage() {
   async function submit() {
     if (variance === null || !sumOk || !cardOk || !acctOk) return;
     setBusy(true); setError("");
+    if (countWaiting(await getOutbox(), await readActive()) > 0) { setBusy(false); return; } // the notice above says why
     const { data, error: err } = await supabase.rpc("cash_up_till", { p_till_id: sum!.till_id, p_float_cents: floatC, p_counted_cash_cents: countedC, p_card_counted_cents: Number.isFinite(cardC) ? cardC : null, p_account_counted_cents: Number.isFinite(acctC) ? acctC : null, p_notes: notes });
     setBusy(false);
     if (err) return setError(friendlyError(err));

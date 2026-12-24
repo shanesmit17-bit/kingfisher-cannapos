@@ -150,12 +150,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const userId = state.status === "ready" ? state.session.user.id : "";
   const lock = useCallback(async () => {
     // Signing out without internet would leave nobody able to sign back in, so lock with the PIN instead.
-    // If the lock can't be stored, sign out after all: a lock that a reload removes protects nothing.
     if (staffCode && canPinUnlock(staffCode)) {
       const before = unlocks.current;
       const online = await reachable();
       if (before !== unlocks.current) return;
-      if (!online && keepLock(userId)) { setLocked(true); return; }
+      if (!online) {
+        setLocked(true);
+        if (keepLock(userId)) return;
+        // The lock can't be stored, and one that a reload removes protects nothing: sign out after all. There's no internet,
+        // so nothing to send or report first; the session on this device goes at once.
+        gen.current++;
+        await supabase.auth.signOut({ scope: "local" });
+        setLocked(false);
+        setState({ status: "signed-out" });
+        return;
+      }
     }
     const till = getTill();
     if (staffId && till) await syncOutbox(staffId, till.tillId).catch(() => 0);

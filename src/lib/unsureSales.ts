@@ -21,8 +21,11 @@ export async function getUnsure(): Promise<UnsureSale[]> {
 }
 const change = async (fn: (list: UnsureSale[]) => UnsureSale[]) => publish(await changeKv<UnsureSale[]>(KEY, (cur) => fn(cur ?? [])));
 
-/** Before sending. A tablet that can't store it still sells: the cart itself then remembers. */
-export const noteUnsure = (s: UnsureSale) => change((list) => [...list.filter((x) => x.ref !== s.ref), s]).catch(() => undefined);
+/** Before sending. Throws when the tablet can't store it: the sale must then not be sent, or nobody could follow it up. */
+export const noteUnsure = (s: UnsureSale) => change((list) => [...list.filter((x) => x.ref !== s.ref), s]);
+/** The answer is in, but a person still has to act on it: the note stays until they tick it off. */
+export const keepOutcome = (ref: string, outcome: "saved" | "lost", saleNo?: string) =>
+  change((list) => list.map((x) => (x.ref === ref ? { ...x, outcome, saleNo } : x))).catch(() => undefined);
 export const forgetUnsure = (ref: string) => change((list) => list.filter((x) => x.ref !== ref)).catch(() => undefined);
 
 /** Asks the server for the final answer. `undefined`: no answer yet. `null`: it did not go through, and never will. */
@@ -37,7 +40,7 @@ export async function settleLeftBehind(tillId: string, current: string): Promise
   for (const s of (await getUnsure()).filter((x) => x.ref !== current && needsChecking(x, tillId, Date.now()))) {
     const { sale, error } = await settleSale(tillId, s.ref);
     if (error || sale === undefined) return; // tried again later
-    await change((list) => list.map((x) => (x.ref === s.ref ? { ...x, outcome: sale ? "saved" : "lost", saleNo: sale?.sale_no } : x))).catch(() => undefined);
+    await keepOutcome(s.ref, sale ? "saved" : "lost", sale?.sale_no);
   }
 }
 

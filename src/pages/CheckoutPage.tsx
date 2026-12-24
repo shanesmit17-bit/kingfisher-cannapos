@@ -7,7 +7,7 @@ import { money, per, qty as fmtQty, STRAIN_LABEL, type FoundProduct } from "../l
 import { fullName, STATUS_LABEL, type Member } from "../lib/members";
 import { cartTotals, fmtTime, grams, isNetworkError, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt, qtyCents } from "../lib/checkout";
 import { useNet, isOnline, reportNetwork } from "../lib/net";
-import { forgetUnsure, noteUnsure, settleLeftBehind, settleSale, useUnsure } from "../lib/unsureSales";
+import { forgetUnsure, keepOutcome, noteUnsure, settleLeftBehind, settleSale, useUnsure } from "../lib/unsureSales";
 import { unsureMessage } from "../lib/unsureRules";
 import { getSnapshot, queueSale, recordSaleInSnapshot, refreshSnapshot, searchSnapshot, searchSnapshotMembers, snapshotAllowance, useOutbox, type Snapshot } from "../lib/offline";
 import Icon from "../components/Icon";
@@ -66,7 +66,7 @@ export default function CheckoutPage() {
   refNow.current = ref;
   const unsureSales = useUnsure();
   // (Also when the page was reloaded while it was being sent: the device's own note says so.)
-  const held = unsure === ref || (!busy && unsureSales.some((s) => s.ref === ref && !s.outcome)); // until we know, this sale can't be changed or paid another way
+  const held = unsure === ref || (!busy && unsureSales.some((s) => s.ref === ref)); // until we know, this sale can't be changed or paid another way
   const [checking, setChecking] = useState(false);
   const [allow, setAllow] = useState<{ memberId: string; data: Allowance } | null>(null);
   const [allowError, setAllowError] = useState("");
@@ -339,8 +339,9 @@ export default function CheckoutPage() {
       if (needsNet) return stop("On-account and points payments need the internet. Take cash or card, or wait for the connection.");
       return saveOffline(draft);
     }
-    if (needsNet && till) await noteUnsure({ ref: draft.ref, tillId: till.tillId, who: member ? fullName(member) : "a walk-in", at: new Date().toISOString(), totalCents: totals.total,
+    if (needsNet && till && state.status === "ready") try { await noteUnsure({ ref: draft.ref, tillId: till.tillId, orgId: state.staff.organisation_id, who: member ? fullName(member) : "a walk-in", at: new Date().toISOString(), totalCents: totals.total,
       takenCents: draft.payments.filter((x) => x.method !== "account" && x.method !== "points").reduce((a, x) => a + x.amount_cents, 0) });
+    } catch { return stop("This tablet couldn't store the sale (storage full or private browsing), so on-account and points payments don't work on it now. Take cash or card."); }
     const { data, error: err } = await supabase.rpc("create_sale", { p: draft.payload });
     if (needsNet && !(err && isNetworkError(err))) await forgetUnsure(draft.ref);
     if (err) {
@@ -373,13 +374,15 @@ export default function CheckoutPage() {
     if (findErr) return setError(friendlyError(findErr));
     if (first === undefined) return;
     const taken = unsureSales.find((s) => s.ref === asked)?.takenCents ?? 0;
+    if (first || !taken) await forgetUnsure(asked);
+    else await keepOutcome(asked, "lost"); // money was taken: that stays on screen until someone ticks it off
+    if (refNow.current !== asked) return;
     setUnsure("");
-    void forgetUnsure(asked);
     if (first) {
       lastCash.current = false;
       finish(first, true);
       setNotice(`Sale ${first.sale_no} had already gone through the first time, so nothing was charged again.`);
-    } else { setRef(newRef()); setNotice("That sale did not go through and nothing went on the account. Take payment again." + (taken > 0 ? ` ${money(taken)} in cash or card was already part of it: don't take that twice.` : "")); }
+    } else { setRef(newRef()); setNotice("That sale did not go through and nothing went on the account. Take payment again."); }
   }
   // Dropped sales whose cart was cleared, replaced or closed with its tab.
   useEffect(() => {
@@ -577,8 +580,8 @@ export default function CheckoutPage() {
           {q ? <kbd>Esc</kbd> : hw.scanner.camera ? <button className="tscan" onClick={() => setScan("product")} aria-label="Scan with camera"><Icon name="scan" size={20} /></button> : null}
         </div>
         {error && <div className="error" role="alert">{error}</div>}
-        {unsureSales.filter((s) => s.tillId === till.tillId && s.ref !== ref && (s.outcome || Date.now() - Date.parse(s.at) > 60_000 || !net)).map((s) => (
-          <div key={s.ref} className="notice small" role="status">{unsureMessage(s, money)} {s.outcome && <button className="linkbtn" onClick={() => void forgetUnsure(s.ref)}>Done</button>}</div>
+        {unsureSales.filter((s) => state.status === "ready" && s.orgId === state.staff.organisation_id && s.ref !== ref && (s.outcome || Date.now() - Date.parse(s.at) > 60_000 || !net)).map((s) => (
+          <div key={s.ref} className="notice small" role="status">{unsureMessage(s, money, till.tillId)} {(s.outcome || s.tillId !== till.tillId) && <button className="linkbtn" onClick={() => void forgetUnsure(s.ref)}>Done</button>}</div>
         ))}
         {notice && <div className="notice-text small" role="status">{notice} <button className="linkbtn" onClick={() => setNotice("")}>OK</button></div>}
 
