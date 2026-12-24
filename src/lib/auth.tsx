@@ -69,10 +69,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const set = (s: AuthState) => { if (mine === gen.current) setState(s); };
     if (!session) return set({ status: "signed-out" });
     // The idle lock also counts time the browser was closed.
-    const kept = wasLocked(session.user.id);
-    if (fresh && !kept) markActive();
-    const expired = !fresh && Date.now() - lastActiveAt() >= idleMs();
+    if (fresh && !wasLocked(session.user.id)) markActive();
     const { data: staff, error: staffErr } = await supabase.rpc("current_staff").single<Staff>();
+    // Read after the answer is in: another tab may have been locked or unlocked while we waited.
+    const kept = wasLocked(session.user.id);
+    const expired = !fresh && Date.now() - lastActiveAt() >= idleMs();
     if (staffErr && isNetworkError(staffErr)) {
       // No internet: carry on as the person who was signed in, if we know them. Locked with their PIN if they were idle.
       reportNetwork(false);
@@ -115,7 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (mine === gen.current) {
       try { localStorage.setItem(STAFF_KEY, JSON.stringify({ userId: session.user.id, staff, canApprove: Boolean(canApprove) } satisfies StaffCache)); } catch { /* private mode */ }
       // Locked while the internet was down: stays locked, and the effect below sends waiting sales and signs out.
-      setLocked(kept);
+      setLocked(wasLocked(session.user.id));
     }
     set({ status: "ready", session, staff, canApproveMembers: Boolean(canApprove) });
   }, []);

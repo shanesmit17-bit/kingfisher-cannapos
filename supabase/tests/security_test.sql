@@ -785,6 +785,33 @@ select pg_temp.check((select staff_id::text = current_setting('t.owner') from pu
   'offline_at', now() - interval '30 minutes', 'sold_by', gen_random_uuid(),
   'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
   'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))), 'an unknown seller falls back to the manager');
+-- The sale stays on the till (drawer) that made it, whichever till of the shop sends it.
+begin;
+create function pg_temp.left_behind(p_from uuid) returns public.sales language sql as $f$
+  select public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+    'offline_at', now() - interval '30 minutes', 'sold_till', p_from, 'sold_by', current_setting('t.bud'),
+    'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
+    'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 2500)))) $f$;
+select set_config('t.oldtill', till_id::text, true) from public.register_till(current_setting('t.shop')::uuid, 'Earlier till');
+reset role;
+update public.tills set registered_at = now() - interval '1 day' where id = current_setting('t.oldtill')::uuid;  -- one transaction = one timestamp
+set local role authenticated;
+select set_config('t.os6', (pg_temp.left_behind(current_setting('t.oldtill')::uuid)).id::text, true);
+select pg_temp.check((select till_id::text = current_setting('t.oldtill') from sales where id = current_setting('t.os6')::uuid), 'a left-behind sale stays on the till that took the money');
+select pg_temp.check((public.till_summary(current_setting('t.oldtill')::uuid) ->> 'cash_cents')::bigint = 2500, 'and its cash is expected in that till''s drawer');
+select pg_temp.check((public.sale_receipt(current_setting('t.os6')::uuid) -> 'lines' -> 0 ->> 'refunded_cents')::bigint = 0, 'receipt: nothing paid back yet');
+select public.refund_sale(current_setting('t.os6')::uuid, current_setting('t.till2')::uuid,
+  jsonb_build_array(jsonb_build_object('sale_line_id', (select id from sale_lines where sale_id = current_setting('t.os6')::uuid), 'qty', 1)), 'cash', 'brought back');
+select pg_temp.check((public.sale_receipt(current_setting('t.os6')::uuid) -> 'lines' -> 0 ->> 'refunded_cents')::bigint = 2500, 'receipt: says what was paid back per line');
+select public.delete_till(current_setting('t.oldtill')::uuid);
+select pg_temp.check((pg_temp.left_behind(current_setting('t.oldtill')::uuid)).till_id::text = current_setting('t.till2'), 'a removed till can''t be cashed up, so its sale counts on the till sending it');
+reset role;
+insert into public.shops (organisation_id, code, name) select organisation_id, 'ZZQX', 'Other shop' from public.shops where id = current_setting('t.shop')::uuid;
+insert into public.tills (shop_id, name, registered_by) select id, 'Other', current_setting('t.owner')::uuid from public.shops where code = 'ZZQX';
+select set_config('t.fartill', (select t.id::text from public.tills t join public.shops s on s.id = t.shop_id where s.code = 'ZZQX'), true);
+set local role authenticated;
+select pg_temp.check(pg_temp.fails_with('select pg_temp.left_behind(current_setting(''t.fartill'')::uuid)', '%made at another shop%'), 'a sale from another shop is never booked here');
+rollback;
 reset role;
 
 -- ───────────── Licences & KingFisher Console ─────────────

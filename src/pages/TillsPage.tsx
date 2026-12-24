@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "../lib/auth";
 import { forgetTill, getTill, saveTill } from "../lib/device";
-import { unsentWarning, useOutbox } from "../lib/offline";
+import { ownSale, unsentWarning, useOutbox } from "../lib/offline";
 import { supabase, friendlyError, type Shop } from "../lib/supabase";
 
 interface Till { id: string; shop_id: string; name: string; registered_at: string; last_seen_at: string | null; revoked_at: string | null; paired_at: string | null }
@@ -131,6 +131,7 @@ export default function TillsPage() {
     e.preventDefault();
     if (!edit) return;
     const moved = tills.find((x) => x.id === edit.id)?.shop_id !== edit.shopId;
+    if (moved && await holdsUnsent(getTill()?.tillId === edit.id ? edit.id : undefined)) return;
     const ok = await run(() => supabase.rpc("update_till", { p_till_id: edit.id, p_name: edit.name, p_shop_id: edit.shopId }), moved ? "Till moved. Pair a device to it again." : "Till saved.");
     if (!ok) return;
     const cur = getTill(); // re-read: the reload may have cleared it
@@ -142,7 +143,9 @@ export default function TillsPage() {
     setEdit(null);
   }
 
-  const left = outbox.filter((o) => o.tillId !== thisTill?.tillId).length;
+  const own = outbox.filter((o) => ownSale(o, me?.organisation_id ?? "", thisTill?.tillId));
+  const left = own.filter((o) => o.tillId !== thisTill?.tillId).length;
+  const foreign = outbox.length - own.length; // another business's, or from a till that no longer exists: only the number is shown
   const active = tills.filter((t) => !t.revoked_at);
   const removed = tills.filter((t) => t.revoked_at);
   const rows = showRemoved ? [...active, ...removed] : active;
@@ -166,6 +169,7 @@ export default function TillsPage() {
           <p className="muted" style={{ marginTop: 10 }}>Not a till. Register it as a new till below, or tap <b>Pair this device</b> next to an existing till.</p>
         )}
         {left > 0 && <p className="notice" style={{ marginTop: 12 }}>{left} offline {left === 1 ? "sale is" : "sales are"} still stored on this device from an earlier till. {thisTill ? "Tap the waiting sales button at the top to send them." : "Pair the device to a till in the same shop, then send them from the button at the top."}</p>}
+        {foreign > 0 && <p className="notice" style={{ marginTop: 12 }}>This device also holds {foreign} offline {foreign === 1 ? "sale" : "sales"} that {foreign === 1 ? "doesn't" : "don't"} belong to a till you can see. {foreign === 1 ? "It stays" : "They stay"} stored until the business that made {foreign === 1 ? "it" : "them"} signs in here.</p>}
       </div>
 
       <div className="card">

@@ -1,6 +1,8 @@
 -- System check, batch A (24 Dec 2026)
 -- 1. create_sale locks the stock it sells before counting it, so two tills can never sell the same last item.
--- 2. A manager can send offline sales left behind by a budtender who no longer signs in; the seller stays on the sale.
+-- 2. A manager can send offline sales left behind by a budtender who no longer signs in; the seller and the till
+--    (drawer) it was made on stay on the sale.
+-- 3. The receipt says how much of each line was already refunded; market orders round per line, like the cart.
 CREATE OR REPLACE FUNCTION public.create_sale(p jsonb)
  RETURNS sales
  LANGUAGE plpgsql
@@ -34,11 +36,22 @@ declare
   v_batches uuid[];
   v_lead boolean;
   v_seller uuid;
+  v_from public.tills;
 begin
   v_till := private.check_till((p ->> 'till_id')::uuid);
-  select * into v_shop from public.shops where id = v_till.shop_id;
   if v_ref is null then raise exception 'Missing sale reference'; end if;
   v_lead := public.is_manager_or_owner();
+  -- A manager may send offline sales made on an earlier till of this device. The money went into that till's drawer, so
+  -- the sale stays on that till. A removed till can't be cashed up any more: its sales count on the till sending them.
+  if v_offline_at is not null and v_lead and nullif(p ->> 'sold_till', '') is not null then
+    select t.* into v_from from public.tills t join public.shops s on s.id = t.shop_id
+     where t.id = (p ->> 'sold_till')::uuid and s.organisation_id = v_me.organisation_id;
+    if v_from.id is not null and v_from.shop_id <> v_till.shop_id then
+      raise exception 'This sale was made at another shop. Send it from a till there.';
+    end if;
+    if v_from.id is not null and v_from.revoked_at is null then v_till := v_from; end if;
+  end if;
+  select * into v_shop from public.shops where id = v_till.shop_id;
   -- A manager may send the waiting offline sales of someone who isn't there any more. They stay under the seller's name.
   v_seller := v_me.id;
   if v_offline_at is not null and v_lead and nullif(p ->> 'sold_by', '') is not null then
@@ -220,3 +233,85 @@ begin
   if v_member.id is not null then update public.members set last_visit_at = now() where id = v_member.id; end if;
   return v_sale;
 end $function$;
+
+
+-- The receipt now also says what was really paid back per line, so the refund screen shows the exact amount.
+create or replace function public.sale_receipt(p_sale_id uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+declare v_s public.sales;
+begin
+  select * into v_s from public.sales where id = p_sale_id;
+  if v_s.id is null or not public.can_access_shop(v_s.shop_id) then raise exception 'Sale not found'; end if;
+  return to_jsonb(v_s) || jsonb_build_object(
+    'business', (select name from public.organisations where id = v_s.organisation_id),
+    'shop', (select jsonb_build_object('name', name, 'address', address, 'vat_number', vat_number, 'timezone', timezone, 'phone', phone, 'legal_name', legal_name) from public.shops where id = v_s.shop_id),
+    'till_name', (select name from public.tills where id = v_s.till_id),
+    'staff_name', (select full_name from public.staff where id = v_s.staff_id),
+    'voided_by_name', (select full_name from public.staff where id = v_s.voided_by),
+    'member', (select jsonb_build_object('member_no', member_no, 'name', first_name || ' ' || last_name) from public.members where id = v_s.member_id),
+    'lines', coalesce((select jsonb_agg(jsonb_build_object('id', l.id, 'product_id', l.product_id, 'name', l.name, 'sell_by', l.sell_by, 'qty', l.qty,
+                         'unit_price_cents', l.unit_price_cents, 'line_cents', l.line_cents, 'vat_rate', l.vat_rate, 'refunded_qty', l.refunded_qty,
+                         'refunded_cents', (select coalesce(sum(rl.amount_cents), 0) from public.refund_lines rl where rl.sale_line_id = l.id),
+                         'batch_code', b.batch_code) order by l.name, b.batch_code)
+                       from public.sale_lines l join public.stock_batches b on b.id = l.batch_id where l.sale_id = v_s.id), '[]'::jsonb),
+    'payments', coalesce((select jsonb_agg(jsonb_build_object('method', method, 'amount_cents', amount_cents, 'tendered_cents', tendered_cents))
+                          from public.sale_payments where sale_id = v_s.id), '[]'::jsonb),
+    'refunds', coalesce((select jsonb_agg(jsonb_build_object('amount_cents', r.amount_cents, 'method', r.method, 'reason', r.reason, 'created_at', r.created_at,
+                          'staff_name', (select full_name from public.staff where id = r.staff_id)) order by r.created_at)
+                         from public.refunds r where r.sale_id = v_s.id), '[]'::jsonb)
+  );
+end $$;
+
+-- Each line is rounded to a whole cent, like the cart and the order itself.
+create or replace function public.market_place_order(p_shop_id uuid, p_items jsonb, p_note text default null)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_me public.staff := private.require_lead();
+  v_it jsonb; l public.market_listings; s public.market_suppliers;
+  v_sup uuid; v_lines jsonb; v_total numeric; v_qty numeric; v_po public.purchase_orders; v_out jsonb := '[]'::jsonb;
+  v_shop_supplier uuid; v_product uuid;
+begin
+  if not public.can_access_shop(p_shop_id) then raise exception 'No access to this shop'; end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then raise exception 'Your cart is empty'; end if;
+  if jsonb_array_length(p_items) > 200 then raise exception 'Too many items in one cart'; end if;
+  perform set_config('app.actor_staff_id', v_me.id::text, true);
+  if exists (select 1 from jsonb_array_elements(p_items) i where not exists (select 1 from public.market_listings ml where ml.id = (i ->> 'listing_id')::uuid)) then
+    raise exception 'Something in your cart is no longer on the market';
+  end if;
+
+  for v_sup in select distinct ml.supplier_id from jsonb_array_elements(p_items) i join public.market_listings ml on ml.id = (i ->> 'listing_id')::uuid loop
+    select * into s from public.market_suppliers where id = v_sup;
+    if s.status <> 'approved' then raise exception '% is not taking orders right now', s.trading_name; end if;
+    v_shop_supplier := private.market_shop_supplier(v_me.organisation_id, s);
+    v_lines := '[]'::jsonb; v_total := 0;
+    for v_it in select i from jsonb_array_elements(p_items) i join public.market_listings ml on ml.id = (i ->> 'listing_id')::uuid where ml.supplier_id = v_sup loop
+      select * into l from public.market_listings where id = (v_it ->> 'listing_id')::uuid;
+      v_qty := coalesce((v_it ->> 'qty')::numeric, 0);
+      if l.status <> 'live' then raise exception '% is no longer on the market', l.name; end if;
+      if v_qty < l.min_qty then raise exception 'The smallest order of % is %', l.name, l.min_qty; end if;
+      if mod((v_qty - l.min_qty) * 1000, l.step_qty * 1000) <> 0 then
+        raise exception '% is sold in steps of %', l.name, l.step_qty;
+      end if;
+      perform private.check_qty(l.sell_by, v_qty);
+      if v_qty > l.qty_available then raise exception 'Only % of % left', l.qty_available, l.name; end if;
+      v_product := private.market_shop_product(v_me.organisation_id, v_me.id, l, s.trading_name);
+      v_lines := v_lines || jsonb_build_object('product_id', v_product, 'qty', v_qty, 'cost_cents', l.price_cents, 'listing_id', l.id);
+      v_total := v_total + round(v_qty * l.price_cents);
+    end loop;
+    if v_total < s.min_order_cents then
+      raise exception '% has a minimum order of R%', s.trading_name, to_char(s.min_order_cents / 100.0, 'FM999G999G990D00');
+    end if;
+    v_po := public.save_po(null, p_shop_id, v_shop_supplier, coalesce(nullif(trim(p_note), ''), 'KingFisher Market order'), null, v_lines);
+    v_po := public.set_po_status(v_po.id, 'send');
+    update public.purchase_order_lines pl set listing_id = (x ->> 'listing_id')::uuid
+      from jsonb_array_elements(v_lines) x where pl.po_id = v_po.id and pl.product_id = (x ->> 'product_id')::uuid;
+    update public.purchase_orders set market_supplier_id = s.id, market_status = 'placed' where id = v_po.id returning * into v_po;
+    v_out := v_out || jsonb_build_object('po_id', v_po.id, 'po_no', v_po.po_no, 'supplier', s.trading_name, 'total_cents', round(v_total));
+  end loop;
+  if jsonb_array_length(v_out) = 0 then raise exception 'Nothing in your cart is on the market any more'; end if;
+  return v_out;
+end $$;

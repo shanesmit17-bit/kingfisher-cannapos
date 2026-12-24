@@ -37,6 +37,8 @@ function loadSaved(staffId: string, tillId: string): Saved | null {
     return s;
   } catch { return null; }
 }
+const HELD = "First find out if the last sale went through. See the message under the cart.";
+
 // Only what's needed to show and sell to the member again.
 const slimMember = (m: Member) => ({ id: m.id, first_name: m.first_name, last_name: m.last_name, member_no: m.member_no, status: m.status }) as Member;
 
@@ -57,6 +59,8 @@ export default function CheckoutPage() {
   const [ref, setRef] = useState(saved?.ref ?? newRef());
   // The connection dropped while an on-account or points sale was being sent, so it may already be on the server.
   const [unsure, setUnsure] = useState(saved?.unsure ? saved.ref : "");
+  const held = unsure === ref; // until we know, this sale can't be changed or paid another way
+  const [checking, setChecking] = useState(false);
   const [allow, setAllow] = useState<{ memberId: string; data: Allowance } | null>(null);
   const [allowError, setAllowError] = useState("");
   const [allowTry, setAllowTry] = useState(0);
@@ -231,6 +235,7 @@ export default function CheckoutPage() {
     return { productId: p.id, name: p.name + (p.size_label ? ` (${p.size_label})` : ""), sellBy: p.sell_by, priceCents: p.price_cents, vatRate: e?.vat_rate ?? 15, qty: q, onHand: p.on_hand, limitGrams: lim };
   };
   const setQty = (p: FoundProduct, q: number) => {
+    if (held) { setError(HELD); return; }
     setError("");
     if (q > p.on_hand && !offline) { setError(`Only ${fmtQty(p.on_hand, p.sell_by)} of ${p.name} in stock.`); return; }
     if (q > p.on_hand) setNotice(`The till's copy shows ${fmtQty(Math.max(p.on_hand, 0), p.sell_by)} of ${p.name}. The sale still goes through and a manager checks the stock later.`);
@@ -243,6 +248,7 @@ export default function CheckoutPage() {
   };
   const inCart = (id: string) => lines.find((l) => l.productId === id)?.qty ?? 0;
   const tap = (p: FoundProduct) => {
+    if (held) { setError(HELD); return; }
     if (p.on_hand <= 0 && !offline) { setError(`${p.name} is out of stock.`); return; }
     if (p.sell_by === "gram") { setWeigh({ p, current: inCart(p.id) || null }); setQ(""); }
     else setQty(p, inCart(p.id) + 1);
@@ -274,7 +280,7 @@ export default function CheckoutPage() {
   const overDaily = dailyLeft !== null && totals.grams > Number(dailyLeft);
   const overMonthly = monthlyLeft !== null && totals.grams > Number(monthlyLeft);
   const goneLines = lines.filter((l) => l.gone);
-  const blocked = lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
+  const blocked = held || lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
   const rates = [...new Set(lines.map((l) => l.vatRate))];
   const vatLabel = rates.length === 1 ? `VAT included (${rates[0]}%)` : "VAT included";
   const [checkId, setCheckId] = useState(false);
@@ -323,20 +329,6 @@ export default function CheckoutPage() {
     setBusy(true); setPayError(""); setError("");
     const needsNet = draft.payments.some((x) => x.method === "account" || x.method === "points");
     const stop = (msg: string) => { setBusy(false); setPayError(msg); };
-    const CHECK = "The connection dropped while this sale was being sent, so it may already be saved. Wait until the till is online and press Complete sale again. It checks first, so nothing is charged twice.";
-    if (unsure === draft.ref) {
-      // Find out if the first try got through before taking money another way.
-      if (!isOnline()) return stop(CHECK);
-      const { data: first, error: findErr } = await supabase.from("sales").select("id,sale_no,total_cents,change_cents").eq("client_ref", draft.ref).maybeSingle();
-      if (findErr) { if (isNetworkError(findErr)) { reportNetwork(false); return stop(CHECK); } return stop(friendlyError(findErr)); }
-      if (first) {
-        lastCash.current = false;
-        finish(first as SavedSale);
-        setNotice(`Sale ${first.sale_no} had already gone through the first time, so nothing was charged again.`);
-        return;
-      }
-      setUnsure("");
-    }
     if (!isOnline()) {
       if (needsNet) return stop("On-account and points payments need the internet. Take cash or card, or wait for the connection.");
       return saveOffline(draft);
@@ -348,7 +340,8 @@ export default function CheckoutPage() {
         // reference: the server records each reference once, so it can never be sold twice.
         reportNetwork(false);
         // The server refuses on-account and points sales that arrive late, so those wait here instead of going in the queue.
-        if (needsNet) { setUnsure(draft.ref); return stop(CHECK); }
+        // Payment closes, so nobody takes the money a second time before we know.
+        if (needsNet) { setBusy(false); setPaying(null); setUnsure(draft.ref); return; }
         return saveOffline(draft);
       }
       setBusy(false); setPayError(friendlyError(err));
@@ -358,8 +351,26 @@ export default function CheckoutPage() {
     finish(data as SavedSale);
   }
 
-  function finish(sale: SavedSale) {
-    if (till) void recordSaleInSnapshot(till.tillId, lines.map((l) => ({ product_id: l.productId, qty: l.qty })), member?.id ?? null, totals.grams);
+  // Did the sale that lost its connection reach the server? Runs by itself as soon as the till is online.
+  async function checkHeld() {
+    if (!held || checking || !isOnline()) return;
+    setChecking(true); setError("");
+    const { data: first, error: findErr } = await supabase.from("sales").select("id,sale_no,total_cents,change_cents").eq("client_ref", ref).maybeSingle();
+    setChecking(false);
+    if (findErr) { if (isNetworkError(findErr)) reportNetwork(false); else setError(friendlyError(findErr)); return; }
+    setUnsure("");
+    if (first) {
+      lastCash.current = false;
+      finish(first as SavedSale, true);
+      setNotice(`Sale ${first.sale_no} had already gone through the first time, so nothing was charged again.`);
+    } else setNotice("That sale did not go through and nothing was charged. Take payment again.");
+  }
+  useEffect(() => { if (held && net && token) void checkHeld(); }, [held, net, token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** `found`: the server already had this sale, so its fresh numbers include it and it mustn't be taken off the till's copy again. */
+  function finish(sale: SavedSale, found = false) {
+    if (till && found) void refreshSnapshot(till.tillId).then((s) => { if (s) setSnap(s); });
+    else if (till) void recordSaleInSnapshot(till.tillId, lines.map((l) => ({ product_id: l.productId, qty: l.qty })), member?.id ?? null, totals.grams);
     setBusy(false); setPaying(null);
     window.dispatchEvent(new Event(SALE_EVENT));
     setDone({ id: sale.id, sale_no: sale.sale_no, total_cents: Number(sale.total_cents), change_cents: Number(sale.change_cents), receipt: null, receiptError: "" });
@@ -389,7 +400,7 @@ export default function CheckoutPage() {
     const change = cash.reduce((a, x) => a + (x.tendered_cents ?? x.amount_cents) - x.amount_cents, 0);
     const outLines = lines.map((l) => ({ product_id: l.productId, name: l.name, sell_by: l.sellBy, qty: l.qty, unit_price_cents: l.priceCents, vat_rate: l.vatRate, limit_grams: l.qty * l.limitGrams }));
     try {
-      await queueSale({ ref: draft.ref, tillId: till.tillId, shopId: till.shopId, staffId: state.staff.id, staffName: state.staff.full_name, memberId: member?.id ?? null, memberNo: member?.member_no ?? null,
+      await queueSale({ ref: draft.ref, tillId: till.tillId, shopId: till.shopId, orgId: state.staff.organisation_id, staffId: state.staff.id, staffName: state.staff.full_name, memberId: member?.id ?? null, memberNo: member?.member_no ?? null,
         offlineAt: now, totalCents: totals.total, grams: totals.grams, lines: outLines, payments: draft.payments, tries: 0 });
     } catch {
       setBusy(false); setPayError("This tablet couldn't store the sale (storage full or private browsing). Don't take payment.");
@@ -434,7 +445,7 @@ export default function CheckoutPage() {
   }
 
   function clearSale() {
-    if (lines.length && !confirm(unsure === ref ? "This sale may already be on the member's account: the connection dropped while it was being sent. Clear the cart anyway? Check Sales once the till is online." : "Clear this cart?")) return;
+    if (lines.length && !confirm(held ? "This sale may already be on the member's account: the connection dropped while it was being sent. Clear the cart anyway? Check Sales once the till is online." : "Clear this cart?")) return;
     setLines([]); setMember(null); setError(""); setRef(newRef()); setWeigh(null);
   }
 
@@ -524,7 +535,7 @@ export default function CheckoutPage() {
             <p className="small muted">Walk-in? Accessories can be sold without a member.</p>
           </div>
         )}
-        {member && <button className="serve-change" onClick={() => { setMember(null); setUsuals(null); }}><Icon name="user" size={18} />Change member</button>}
+        {member && !held && <button className="serve-change" onClick={() => { setMember(null); setUsuals(null); }}><Icon name="user" size={18} />Change member</button>}
       </aside>
 
       {/* ── Search first: products only appear after a search or scan ── */}
@@ -598,12 +609,12 @@ export default function CheckoutPage() {
                     <small>{l.gone ? "No longer for sale" : `${l.sellBy === "gram" ? grams(l.qty) : `${l.qty}`} × ${money(l.priceCents)}`}</small>
                   </span>
                   <span className="sl-amt">{money(lineCents(l))}</span>
-                  <span className="sl-ctl">
+                  {!held && <span className="sl-ctl">
                     {l.sellBy === "gram"
                       ? <button disabled={l.gone || !p} onClick={() => p && setWeigh({ p, current: l.qty })} aria-label={`Change weight, now ${grams(l.qty)}`}>Weigh</button>
                       : <><button aria-label="One less" onClick={() => lessOne(l.productId)}>−</button><button aria-label="One more" disabled={!p} onClick={() => p && setQty(p, l.qty + 1)}>+</button></>}
                     <button aria-label={`Remove ${l.name}`} onClick={() => removeLine(l.productId)}>✕</button>
-                  </span>
+                  </span>}
                 </li>
               );
             })}
@@ -624,12 +635,19 @@ export default function CheckoutPage() {
           {(overDaily || overMonthly) && <div className="error small">Over the member's {overDaily ? "daily" : "monthly"} limit. Take some off.</div>}
           {goneLines.length > 0 && <div className="error small">Remove items that are no longer for sale.</div>}
           <div className="sale-total"><span>Total</span><b>{money(totals.total)}</b></div>
+          {held ? (
+            <div className="notice small" role="alert">
+              <b>Don't take payment yet.</b> The connection dropped while this sale was being sent, so it may already be saved. {net ? "" : "The till checks by itself as soon as it's online."}
+              <button className="btn" style={{ marginTop: 10, width: "100%" }} disabled={!net || checking} onClick={() => void checkHeld()}>{checking ? "Checking…" : net ? "Check the sale" : "Waiting for internet"}</button>
+            </div>
+          ) : <>
           <div className="sale-methods">
             <button disabled={blocked} onClick={() => { setPayError(""); setPaying("cash"); }}><Icon name="cash" size={20} />Cash</button>
             <button disabled={blocked} onClick={() => { setPayError(""); setPaying("card"); }}><Icon name="invoice" size={20} />Card ({hw.card.label || "Yoco"})</button>
             {!offline && !!member && account?.active && <button disabled={blocked} onClick={() => { setPayError(""); setPaying("account"); }}><Icon name="idcard" size={20} />On account</button>}
           </div>
           <button className="sale-pay" disabled={blocked} onClick={() => { setPayError(""); setPaying("cash"); }}>Pay {lines.length ? money(totals.total) : ""}<kbd>Enter</kbd></button>
+          </>}
         </div>
       </aside>
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lineCents, qtyCents, refundCents } from "../src/lib/checkout.ts";
+import { lineCents, qtyCents, refundCents, returnQty } from "../src/lib/checkout.ts";
 
 test("half cents round up, like the server", () => {
   assert.equal(qtyCents(0.29, 750), 218); // 217.5: plain decimals make this 217
@@ -22,4 +22,17 @@ test("refunding a line bit by bit gives back exactly what was paid", () => {
   const parts = [0, 1, 2].map((done) => refundCents({ ...l, refunded_qty: done }, 1));
   assert.deepEqual(parts, [333, 334, 333]);
   assert.equal(refundCents(l, 3), 1000);
+});
+
+test("the refund shown uses what was really paid back before", () => {
+  // An earlier return of 0.10004 g paid 13.34, but is kept as 0.100 g.
+  const l = { qty: 0.3, refunded_qty: 0.1, line_cents: 4000 };
+  assert.equal(refundCents({ ...l, refunded_cents: 1334 }, 0.1), 1333);
+  assert.equal(refundCents({ ...l, refunded_cents: 1334 }, 0.2), 2666);
+});
+
+test("a typed return quantity is cut to the 3 decimals the database keeps", () => {
+  assert.equal(returnQty("0,01049"), 0.01);
+  assert.equal(returnQty("2"), 2);
+  assert.equal(returnQty(undefined), 0);
 });

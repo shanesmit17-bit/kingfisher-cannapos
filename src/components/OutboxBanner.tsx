@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "../lib/auth";
 import { getTill } from "../lib/device";
 import { useNet } from "../lib/net";
-import { discardSale, sendableHere, sendAllWaiting, syncOutbox, useOutbox, useSyncState, type OutboxSale } from "../lib/offline";
+import { discardSale, identifyOrigins, ownSale, sendableHere, sendAllWaiting, syncOutbox, useOutbox, useSyncState, type OutboxSale } from "../lib/offline";
 import { fmtTime } from "../lib/checkout";
 import { money } from "../lib/products";
 
@@ -12,8 +12,13 @@ export default function OutboxBanner() {
   const online = useNet();
   const sending = useSyncState() === "sending";
   const till = getTill();
-  const all = useOutbox(); // everything waiting on this device, also from an earlier till
+  const outbox = useOutbox();
+  const orgId = state.status === "ready" ? state.staff.organisation_id : "";
+  // Everything this business has waiting on this device, also from an earlier till. Another business's sales never show.
+  const all = outbox.filter((o) => ownSale(o, orgId, till?.tillId));
   const [open, setOpen] = useState(false);
+  const unknown = outbox.some((o) => !o.orgId);
+  useEffect(() => { if (orgId && online && unknown) void identifyOrigins(orgId).catch(() => undefined); }, [orgId, online, unknown]);
   if (state.status !== "ready" || !till || all.length === 0) return null;
   const me = state.staff;
   const lead = me.role === "owner" || me.role === "manager";
@@ -63,7 +68,7 @@ export default function OutboxBanner() {
                 </li>
               ))}
             </ul>
-            {others > 0 && <p className="small muted">{lead ? "Send all now also sends the sales other people made here. Each one stays under the name of the person who made it." : "Each sale is recorded under the person who made it. They sign in here to send it, or a manager can send them all."}</p>}
+            {others > 0 && <p className="small muted">{lead ? "Send all now also sends the sales other people made here. Each one stays with the person and the till that made it." : "Each sale is recorded under the person who made it. They sign in here to send it, or a manager can send them all."}</p>}
             <div className="row" style={{ justifyContent: "flex-end" }}>
               <button className="btn" onClick={() => setOpen(false)}>Close</button>
               <button className="btn primary" disabled={!online || sending || !canSend} onClick={() => void (lead ? sendAllWaiting(till) : syncOutbox(me.id, till.tillId))}>

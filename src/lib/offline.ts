@@ -24,7 +24,7 @@ export interface Snapshot {
 
 export interface OutboxLine { product_id: string; name: string; sell_by: SellBy; qty: number; unit_price_cents: number; vat_rate: number; limit_grams: number }
 export interface OutboxSale {
-  ref: string; tillId: string; shopId?: string; // shopId: missing on sales queued before 24 Dec 2026
+  ref: string; tillId: string; shopId?: string; orgId?: string; // shopId and orgId: missing on sales queued before 24 Dec 2026, see identifyOrigins
   staffId: string; staffName: string; memberId: string | null; memberNo: string | null;
   offlineAt: string; totalCents: number; grams: number;
   lines: OutboxLine[]; payments: { method: PayMethod; amount_cents: number; tendered_cents?: number }[];
@@ -193,7 +193,21 @@ void getOutbox().then(emit);
 
 /** Sales a manager can send from this till: its own, and ones left behind by an earlier till of the same shop on this device. */
 export const sendableHere = (o: OutboxSale, till: { tillId: string; shopId: string }) =>
-  o.tillId === till.tillId || !o.shopId || o.shopId === till.shopId;
+  o.tillId === till.tillId || (!!o.shopId && o.shopId === till.shopId);
+
+/** Only the business that made a waiting sale may see it, send it or remove it. */
+export const ownSale = (o: OutboxSale, orgId: string, tillId: string | undefined) =>
+  (o.orgId ? o.orgId === orgId : !!tillId && o.tillId === tillId);
+
+/** Sales queued before they carried their business and shop: look those up from the till that made them. Unknown tills stay unknown. */
+export async function identifyOrigins(orgId: string): Promise<void> {
+  const ids = [...new Set((await getOutbox()).filter((o) => !o.orgId).map((o) => o.tillId))];
+  if (!ids.length || !isOnline()) return;
+  // The database only returns tills this person may see, so whatever comes back is this business's.
+  const { data } = await supabase.from("tills").select("id,shop_id").in("id", ids);
+  const shopOf = new Map(((data ?? []) as { id: string; shop_id: string }[]).map((t) => [t.id, t.shop_id]));
+  if (shopOf.size) await changeOutbox((list) => list.map((o) => (!o.orgId && shopOf.has(o.tillId) ? { ...o, orgId, shopId: shopOf.get(o.tillId)! } : o)));
+}
 
 /** Why this device must not stop being a till yet: its waiting sales would be left behind. Null when nothing is waiting. */
 export async function unsentWarning(tillId: string): Promise<string | null> {
@@ -217,10 +231,10 @@ export function syncOutbox(staffId: string, tillId: string): Promise<number> {
   return send((o) => o.staffId === staffId && o.tillId === tillId, salePayload);
 }
 
-/** A manager or owner sends everyone's waiting sales on this device. Each stays under the name of the person who made it. */
+/** A manager or owner sends everyone's waiting sales on this device. Each stays with the person and the till (drawer) that made it. */
 export async function sendAllWaiting(till: { tillId: string; shopId: string }): Promise<number> {
   if (syncing) await syncing.catch(() => 0);
-  return send((o) => sendableHere(o, till), (o) => ({ ...salePayload(o), till_id: till.tillId, sold_by: o.staffId }));
+  return send((o) => sendableHere(o, till), (o) => ({ ...salePayload(o), till_id: till.tillId, sold_till: o.tillId, sold_by: o.staffId }));
 }
 
 function send(pick: (o: OutboxSale) => boolean, payload: (o: OutboxSale) => object): Promise<number> {
