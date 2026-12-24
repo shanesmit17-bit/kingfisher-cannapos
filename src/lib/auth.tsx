@@ -41,6 +41,13 @@ const ACTIVE_KEY = "cannapos.lastActive";
 const markActive = () => { try { localStorage.setItem(ACTIVE_KEY, String(Date.now())); } catch { /* private mode */ } };
 const lastActiveAt = () => Number(localStorage.getItem(ACTIVE_KEY) ?? Date.now());
 
+// The offline lock is kept on the device too, so reloading the page or opening another tab can't get around it.
+const LOCKED_KEY = "cannapos.locked";
+const keepLock = (userId: string | null) => {
+  try { if (userId) localStorage.setItem(LOCKED_KEY, userId); else localStorage.removeItem(LOCKED_KEY); } catch { /* private mode */ }
+};
+const wasLocked = (userId: string) => { try { return localStorage.getItem(LOCKED_KEY) === userId; } catch { return false; } };
+
 // Who was signed in last on this device, so the till keeps working when the internet drops (load-shedding).
 const STAFF_KEY = "cannapos.staffCache";
 interface StaffCache { userId: string; staff: Staff; canApprove: boolean }
@@ -62,7 +69,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const set = (s: AuthState) => { if (mine === gen.current) setState(s); };
     if (!session) return set({ status: "signed-out" });
     // The idle lock also counts time the browser was closed.
-    if (fresh) markActive();
+    const kept = wasLocked(session.user.id);
+    if (fresh && !kept) markActive();
     const expired = !fresh && Date.now() - lastActiveAt() >= idleMs();
     const { data: staff, error: staffErr } = await supabase.rpc("current_staff").single<Staff>();
     if (staffErr && isNetworkError(staffErr)) {
@@ -70,13 +78,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       reportNetwork(false);
       const c = cachedStaff(session.user.id);
       if (!c) return set({ status: "error", message: "Can't reach CannaPOS right now." });
-      if (expired) {
+      if (expired || kept) {
         if (!canPinUnlock(c.staff.staff_code)) { await supabase.auth.signOut({ scope: "local" }); return set({ status: "signed-out" }); }
-        if (mine === gen.current) setLocked(true);
+        if (mine === gen.current) { keepLock(session.user.id); setLocked(true); }
       }
       return set({ status: "ready", session, staff: c.staff, canApproveMembers: c.canApprove });
     }
-    if (expired) {
+    if (expired && !kept) {
       await supabase.auth.signOut({ scope: "local" });
       return set({ status: "signed-out" });
     }
@@ -106,7 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data: canApprove } = await supabase.rpc("has_right", { p_right: "approve_members" });
     if (mine === gen.current) {
       try { localStorage.setItem(STAFF_KEY, JSON.stringify({ userId: session.user.id, staff, canApprove: Boolean(canApprove) } satisfies StaffCache)); } catch { /* private mode */ }
-      setLocked(false);
+      // Locked while the internet was down: stays locked, and the effect below sends waiting sales and signs out.
+      setLocked(kept);
     }
     set({ status: "ready", session, staff, canApproveMembers: Boolean(canApprove) });
   }, []);
@@ -114,7 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => resolve(data.session));
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_OUT") { gen.current++; setLocked(false); setState({ status: "signed-out" }); }
+      if (event === "SIGNED_OUT") { gen.current++; keepLock(null); setLocked(false); setState({ status: "signed-out" }); }
       else if (event === "SIGNED_IN" || event === "MFA_CHALLENGE_VERIFIED" || event === "USER_UPDATED") {
         // Defer: supabase-js warns against awaiting other calls inside this callback.
         setTimeout(() => resolve(session, true), 0);
@@ -127,20 +136,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     gen.current++;
     try { await supabase.rpc("staff_signed_out").then(() => undefined, () => undefined); } catch { /* offline: drops off after 3 minutes anyway */ }
     await supabase.auth.signOut({ scope: "local" });
+    keepLock(null);
     setLocked(false);
     setState({ status: "signed-out" });
   }, []);
 
   const staffCode = state.status === "ready" ? state.staff.staff_code : "";
   const staffId = state.status === "ready" ? state.staff.id : "";
+  const userId = state.status === "ready" ? state.session.user.id : "";
   const lock = useCallback(async () => {
     // Signing out without internet would leave nobody able to sign back in, so lock with the PIN instead.
-    if (staffCode && canPinUnlock(staffCode) && !(await reachable())) { setLocked(true); return; }
+    if (staffCode && canPinUnlock(staffCode) && !(await reachable())) { keepLock(userId); setLocked(true); return; }
     const till = getTill();
     if (staffId && till) await syncOutbox(staffId, till.tillId).catch(() => 0);
     await signOut();
-  }, [staffCode, staffId, signOut]);
-  const unlock = useCallback(() => { markActive(); setLocked(false); }, []);
+  }, [staffCode, staffId, userId, signOut]);
+  const unlock = useCallback(() => { keepLock(null); markActive(); setLocked(false); }, []);
+
+  // Locked or unlocked in another tab: do the same here.
+  useEffect(() => {
+    if (!userId) return;
+    const onStorage = (e: StorageEvent) => { if (e.key === LOCKED_KEY || e.key === null) setLocked(wasLocked(userId)); };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [userId]);
 
   const refresh = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
@@ -154,10 +173,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     void refreshSettings();
+    if (locked) return; // only the PIN counts as activity on a locked till
     markActive();
     let last = 0;
     const mark = () => { const now = Date.now(); if (now - last > 5_000) { last = now; markActive(); } };
-    const check = () => { if (!locked && Date.now() - lastActiveAt() >= idleMs()) void lock(); };
+    const check = () => { if (Date.now() - lastActiveAt() >= idleMs()) void lock(); };
     const events = ["pointerdown", "pointermove", "keydown", "touchstart", "scroll", "wheel", "input"] as const;
     events.forEach((e) => window.addEventListener(e, mark, { passive: true }));
     const onVisible = () => { if (document.visibilityState === "visible") check(); };

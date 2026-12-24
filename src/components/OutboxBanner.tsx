@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useAuth } from "../lib/auth";
 import { getTill } from "../lib/device";
 import { useNet } from "../lib/net";
-import { discardSale, syncOutbox, useOutbox, useSyncState } from "../lib/offline";
+import { discardSale, sendableHere, sendAllWaiting, syncOutbox, useOutbox, useSyncState, type OutboxSale } from "../lib/offline";
 import { fmtTime } from "../lib/checkout";
 import { money } from "../lib/products";
 
@@ -12,13 +12,15 @@ export default function OutboxBanner() {
   const online = useNet();
   const sending = useSyncState() === "sending";
   const till = getTill();
-  const all = useOutbox().filter((o) => o.tillId === till?.tillId);
+  const all = useOutbox(); // everything waiting on this device, also from an earlier till
   const [open, setOpen] = useState(false);
   if (state.status !== "ready" || !till || all.length === 0) return null;
   const me = state.staff;
   const lead = me.role === "owner" || me.role === "manager";
   const problems = all.filter((o) => o.error).length;
-  const others = all.filter((o) => o.staffId !== me.id).length;
+  const mine = (o: OutboxSale) => o.staffId === me.id && o.tillId === till.tillId;
+  const others = all.filter((o) => !mine(o)).length;
+  const canSend = all.some((o) => (lead ? sendableHere(o, till) : mine(o)));
   const label = sending ? `Sending ${all.length} offline ${all.length === 1 ? "sale" : "sales"}…`
     : problems ? `${problems} offline ${problems === 1 ? "sale needs" : "sales need"} attention`
     : `${online ? "" : "Offline · "}${all.length} ${all.length === 1 ? "sale" : "sales"} waiting to send`;
@@ -44,7 +46,10 @@ export default function OutboxBanner() {
                     <span className="mono">{money(o.totalCents)}</span>
                   </div>
                   <div className="small muted">{fmtTime(o.offlineAt, true)} · {o.staffName}{o.memberNo ? ` · ${o.memberNo}` : ""} · {o.lines.length} {o.lines.length === 1 ? "item" : "items"}</div>
-                  {o.staffId !== me.id && <div className="small notice-text">Sends when {o.staffName.split(" ")[0]} signs in on this till.</div>}
+                  {!sendableHere(o, till) ? <div className="small notice-text">Made at another shop. Pair this device to a till there to send it.</div>
+                    : lead || mine(o) ? null
+                    : o.tillId !== till.tillId ? <div className="small notice-text">Made on an earlier till. A manager or owner can send it from here.</div>
+                    : <div className="small notice-text">Sends when {o.staffName.split(" ")[0]} signs in on this till, or when a manager sends it.</div>}
                   {o.error && (
                     <div className="error small">
                       {o.error}
@@ -58,11 +63,11 @@ export default function OutboxBanner() {
                 </li>
               ))}
             </ul>
-            {others > 0 && <p className="small muted">Sales are recorded under the person who made them, so each one waits for that person to sign in here.</p>}
+            {others > 0 && <p className="small muted">{lead ? "Send all now also sends the sales other people made here. Each one stays under the name of the person who made it." : "Each sale is recorded under the person who made it. They sign in here to send it, or a manager can send them all."}</p>}
             <div className="row" style={{ justifyContent: "flex-end" }}>
               <button className="btn" onClick={() => setOpen(false)}>Close</button>
-              <button className="btn primary" disabled={!online || sending} onClick={() => void syncOutbox(me.id, till.tillId)}>
-                {sending ? "Sending…" : online ? "Send now" : "Waiting for internet"}
+              <button className="btn primary" disabled={!online || sending || !canSend} onClick={() => void (lead ? sendAllWaiting(till) : syncOutbox(me.id, till.tillId))}>
+                {sending ? "Sending…" : online ? (lead && others > 0 ? "Send all now" : "Send now") : "Waiting for internet"}
               </button>
             </div>
           </div>

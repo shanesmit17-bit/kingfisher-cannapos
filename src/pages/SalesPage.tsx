@@ -4,7 +4,7 @@ import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, useShopChoice } from "../lib/products";
-import { METHOD_LABEL, SHOP_TZ, addDaysYmd, fmtTime, grams, isYmd, shopDayStart, shopYmd, type PayMethod, type Receipt } from "../lib/checkout";
+import { METHOD_LABEL, SHOP_TZ, addDaysYmd, fmtTime, grams, isYmd, shopDayStart, shopYmd, type PayMethod, type Receipt, refundCents } from "../lib/checkout";
 import { PrintableReceipt, ReceiptSlip, printReceipt } from "../components/Receipt";
 
 interface SaleRow { id: string; sale_no: string; created_at: string; total_cents: number; status: "completed" | "voided"; staff_id: string; member_id: string | null; till_id: string; offline_at: string | null; offline_flags: string[] | null; tills: { name: string } | null; members: { member_no: string; first_name: string; last_name: string } | null; sale_payments: { method: PayMethod; amount_cents: number }[]; sale_lines: { id: string }[] }
@@ -177,7 +177,7 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
   const anyLeft = r.lines.some((l) => left(l) > 0);
   const refundTotal = r.lines.reduce((s, l) => {
     const n = Number((qty[l.id] ?? "").replace(",", "."));
-    return s + (n > 0 && n <= left(l) ? Math.round((Number(l.line_cents) * n) / Number(l.qty)) : 0);
+    return s + (n > 0 && n <= left(l) ? refundCents(l, n) : 0);
   }, 0);
 
   async function doVoid() {

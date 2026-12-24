@@ -763,6 +763,28 @@ select pg_temp.check((select total_cents = 2000 and offline_flags = array['price
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'offline_at', now() - interval '20 days', 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%impossible time%'), 'offline time sanity check');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'offline_at', now(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%need the internet%'), 'no on-account sales offline');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1, 'unit_price_cents', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 1))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%must add up%'), 'online sales ignore a price sent by the till');
+reset role; -- the budtender can't read stock moves
+select set_config('t.hs', (select coalesce(sum(m.qty_delta), 0)::text from stock_moves m join shops h on h.id = m.shop_id join tills t on t.shop_id = h.id where t.id = current_setting('t.till2')::uuid and m.product_id = current_setting('t.p2')::uuid), false);
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1), jsonb_build_object('product_id', %L, 'qty', %s)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 1))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2'), current_setting('t.p2'), greatest(current_setting('t.hs')::numeric, 1)::int), '%in stock%'), 'the same product on two lines cannot sell more than there is');
+-- A budtender can't put a sale under someone else's name; a manager can send one that was left behind.
+select set_config('t.os4', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+  'offline_at', now() - interval '30 minutes', 'sold_by', current_setting('t.owner'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))).id::text, false);
+select pg_temp.check((select staff_id::text = current_setting('t.bud') from sales where id = current_setting('t.os4')::uuid), 'a budtender''s offline sale is always their own');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select set_config('t.os5', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+  'offline_at', now() - interval '30 minutes', 'sold_by', current_setting('t.bud'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))).id::text, false);
+select pg_temp.check((select staff_id::text = current_setting('t.bud') from sales where id = current_setting('t.os5')::uuid), 'a manager sends a left-behind offline sale under the seller''s name');
+select pg_temp.check(exists (select 1 from audit_log where action = 'sale.sent_for_staff' and after ->> 'sale_id' = current_setting('t.os5')), 'sending someone else''s offline sale is in the audit log');
+select pg_temp.check((select staff_id::text = current_setting('t.owner') from public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+  'offline_at', now() - interval '30 minutes', 'sold_by', gen_random_uuid(),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))), 'an unknown seller falls back to the manager');
 reset role;
 
 -- ───────────── Licences & KingFisher Console ─────────────

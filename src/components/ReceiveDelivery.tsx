@@ -1,3 +1,4 @@
+import { qtyCents } from "../lib/checkout";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, per, qty as fmtQty, toCents, type SellBy, type Supplier } from "../lib/products";
@@ -125,7 +126,7 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
 
   // After this delivery, is something on the order still outstanding?
   const outstanding = useMemo(() => source === "po" && rows.some((r) => (r.ordered ?? 0) - (r.already ?? 0) - (r.include ? Number(num(r.qty) || 0) : 0) > 0.0001), [rows, source]);
-  const costTotal = used.reduce((s, r) => s + Math.round((num(r.qty) || 0) * (toCents(r.cost || "0") || 0)), 0);
+  const costTotal = used.reduce((s, r) => s + qtyCents(num(r.qty) || 0, toCents(r.cost || "0") || 0), 0);
   const po = pos.find((o) => o.id === selPo);
 
   async function submit(e: FormEvent) {

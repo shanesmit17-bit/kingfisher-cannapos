@@ -5,7 +5,7 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, per, qty as fmtQty, STRAIN_LABEL, type FoundProduct } from "../lib/products";
 import { fullName, STATUS_LABEL, type Member } from "../lib/members";
-import { cartTotals, fmtTime, grams, isNetworkError, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt } from "../lib/checkout";
+import { cartTotals, fmtTime, grams, isNetworkError, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt, qtyCents } from "../lib/checkout";
 import { useNet, isOnline, reportNetwork } from "../lib/net";
 import { getSnapshot, queueSale, recordSaleInSnapshot, refreshSnapshot, searchSnapshot, searchSnapshotMembers, snapshotAllowance, useOutbox, type Snapshot } from "../lib/offline";
 import Icon from "../components/Icon";
@@ -21,7 +21,8 @@ import { openDrawer, printReceiptHw, showOnDisplay, useHardware, useScale, useWe
 
 interface Extra { id: string; counts_to_limit: boolean; grams_per_unit: number | null; vat_rate: number }
 // The cart survives a page reload, but only for the same staff member on the same till.
-interface Saved { staffId: string; tillId: string; lines: CartLine[]; member: Member | null; ref: string }
+interface Saved { staffId: string; tillId: string; lines: CartLine[]; member: Member | null; ref: string; unsure?: boolean }
+interface SavedSale { id: string; sale_no: string; total_cents: number; change_cents: number }
 interface SaleDraft { ref: string; payments: Payment[]; payload: Record<string, unknown> }
 interface Done { id: string; sale_no: string; total_cents: number; change_cents: number; receipt: Receipt | null; receiptError: string; offline?: boolean; points?: { earned: number; used: number; balance: number } }
 const CART_KEY = "cannapos.cart";
@@ -54,6 +55,8 @@ export default function CheckoutPage() {
   const [lines, setLines] = useState<CartLine[]>(saved?.lines ?? []);
   const [member, setMember] = useState<Member | null>(saved?.member ?? null);
   const [ref, setRef] = useState(saved?.ref ?? newRef());
+  // The connection dropped while an on-account or points sale was being sent, so it may already be on the server.
+  const [unsure, setUnsure] = useState(saved?.unsure ? saved.ref : "");
   const [allow, setAllow] = useState<{ memberId: string; data: Allowance } | null>(null);
   const [allowError, setAllowError] = useState("");
   const [allowTry, setAllowTry] = useState(0);
@@ -92,8 +95,8 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     if (!staffId || !till) return;
-    sessionStorage.setItem(CART_KEY, JSON.stringify({ staffId, tillId: till.tillId, lines, member: member && slimMember(member), ref } satisfies Saved));
-  }, [lines, member, ref, staffId, till?.tillId]); // eslint-disable-line react-hooks/exhaustive-deps
+    sessionStorage.setItem(CART_KEY, JSON.stringify({ staffId, tillId: till.tillId, lines, member: member && slimMember(member), ref, unsure: unsure === ref } satisfies Saved));
+  }, [lines, member, ref, unsure, staffId, till?.tillId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const applySnap = useCallback((s: Snapshot | null) => {
     setSnap(s);
@@ -318,20 +321,44 @@ export default function CheckoutPage() {
 
   async function send(draft: SaleDraft) {
     setBusy(true); setPayError(""); setError("");
-    if (!isOnline()) return saveOffline(draft);
+    const needsNet = draft.payments.some((x) => x.method === "account" || x.method === "points");
+    const stop = (msg: string) => { setBusy(false); setPayError(msg); };
+    const CHECK = "The connection dropped while this sale was being sent, so it may already be saved. Wait until the till is online and press Complete sale again. It checks first, so nothing is charged twice.";
+    if (unsure === draft.ref) {
+      // Find out if the first try got through before taking money another way.
+      if (!isOnline()) return stop(CHECK);
+      const { data: first, error: findErr } = await supabase.from("sales").select("id,sale_no,total_cents,change_cents").eq("client_ref", draft.ref).maybeSingle();
+      if (findErr) { if (isNetworkError(findErr)) { reportNetwork(false); return stop(CHECK); } return stop(friendlyError(findErr)); }
+      if (first) {
+        lastCash.current = false;
+        finish(first as SavedSale);
+        setNotice(`Sale ${first.sale_no} had already gone through the first time, so nothing was charged again.`);
+        return;
+      }
+      setUnsure("");
+    }
+    if (!isOnline()) {
+      if (needsNet) return stop("On-account and points payments need the internet. Take cash or card, or wait for the connection.");
+      return saveOffline(draft);
+    }
     const { data, error: err } = await supabase.rpc("create_sale", { p: draft.payload });
     if (err) {
       if (isNetworkError(err)) {
         // We can't tell whether the sale reached the server. Keep it on the till and send it again later with the same
         // reference: the server records each reference once, so it can never be sold twice.
         reportNetwork(false);
+        // The server refuses on-account and points sales that arrive late, so those wait here instead of going in the queue.
+        if (needsNet) { setUnsure(draft.ref); return stop(CHECK); }
         return saveOffline(draft);
       }
       setBusy(false); setPayError(friendlyError(err));
       return;
     }
     reportNetwork(true);
-    const sale = data as { id: string; sale_no: string; total_cents: number; change_cents: number };
+    finish(data as SavedSale);
+  }
+
+  function finish(sale: SavedSale) {
     if (till) void recordSaleInSnapshot(till.tillId, lines.map((l) => ({ product_id: l.productId, qty: l.qty })), member?.id ?? null, totals.grams);
     setBusy(false); setPaying(null);
     window.dispatchEvent(new Event(SALE_EVENT));
@@ -362,7 +389,7 @@ export default function CheckoutPage() {
     const change = cash.reduce((a, x) => a + (x.tendered_cents ?? x.amount_cents) - x.amount_cents, 0);
     const outLines = lines.map((l) => ({ product_id: l.productId, name: l.name, sell_by: l.sellBy, qty: l.qty, unit_price_cents: l.priceCents, vat_rate: l.vatRate, limit_grams: l.qty * l.limitGrams }));
     try {
-      await queueSale({ ref: draft.ref, tillId: till.tillId, staffId: state.staff.id, staffName: state.staff.full_name, memberId: member?.id ?? null, memberNo: member?.member_no ?? null,
+      await queueSale({ ref: draft.ref, tillId: till.tillId, shopId: till.shopId, staffId: state.staff.id, staffName: state.staff.full_name, memberId: member?.id ?? null, memberNo: member?.member_no ?? null,
         offlineAt: now, totalCents: totals.total, grams: totals.grams, lines: outLines, payments: draft.payments, tries: 0 });
     } catch {
       setBusy(false); setPayError("This tablet couldn't store the sale (storage full or private browsing). Don't take payment.");
@@ -407,7 +434,7 @@ export default function CheckoutPage() {
   }
 
   function clearSale() {
-    if (lines.length && !confirm("Clear this cart?")) return;
+    if (lines.length && !confirm(unsure === ref ? "This sale may already be on the member's account: the connection dropped while it was being sent. Clear the cart anyway? Check Sales once the till is online." : "Clear this cart?")) return;
     setLines([]); setMember(null); setError(""); setRef(newRef()); setWeigh(null);
   }
 
@@ -680,7 +707,7 @@ function WeighBar({ hw, p, current, allowOver, onClose, onSet }: { hw: HardwareC
         <span className="row" style={{ gap: 8 }}>
           {current ? <button className="btn ghost small" onClick={() => onSet(0)}>Remove</button> : null}
           <button className="btn ghost small" onClick={onClose}>Cancel</button>
-          <button className="btn green" disabled={!ok} onClick={() => onSet(g)}>{ok ? `${current ? "Update" : "Add"} · ${money(Math.round(g * p.price_cents))}` : current ? "Update" : "Add"}</button>
+          <button className="btn green" disabled={!ok} onClick={() => onSet(g)}>{ok ? `${current ? "Update" : "Add"} · ${money(qtyCents(g, p.price_cents))}` : current ? "Update" : "Add"}</button>
         </span>
       </div>
     </div>

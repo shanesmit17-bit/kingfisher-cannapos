@@ -24,7 +24,8 @@ export interface Snapshot {
 
 export interface OutboxLine { product_id: string; name: string; sell_by: SellBy; qty: number; unit_price_cents: number; vat_rate: number; limit_grams: number }
 export interface OutboxSale {
-  ref: string; tillId: string; staffId: string; staffName: string; memberId: string | null; memberNo: string | null;
+  ref: string; tillId: string; shopId?: string; // shopId: missing on sales queued before 24 Dec 2026
+  staffId: string; staffName: string; memberId: string | null; memberNo: string | null;
   offlineAt: string; totalCents: number; grams: number;
   lines: OutboxLine[]; payments: { method: PayMethod; amount_cents: number; tendered_cents?: number }[];
   error?: string; tries: number;
@@ -190,6 +191,17 @@ export function useOutbox(): OutboxSale[] {
 }
 void getOutbox().then(emit);
 
+/** Sales a manager can send from this till: its own, and ones left behind by an earlier till of the same shop on this device. */
+export const sendableHere = (o: OutboxSale, till: { tillId: string; shopId: string }) =>
+  o.tillId === till.tillId || !o.shopId || o.shopId === till.shopId;
+
+/** Why this device must not stop being a till yet: its waiting sales would be left behind. Null when nothing is waiting. */
+export async function unsentWarning(tillId: string): Promise<string | null> {
+  const n = (await getOutbox()).filter((o) => o.tillId === tillId).length;
+  if (!n) return null;
+  return `${n} offline ${n === 1 ? "sale is" : "sales are"} still waiting on this device. Sign in here as a manager or owner, tap the "${n === 1 ? "sale" : "sales"} waiting" button at the top and send ${n === 1 ? "it" : "them"} first.`;
+}
+
 export const salePayload = (o: OutboxSale) => ({
   till_id: o.tillId, client_ref: o.ref, member_id: o.memberId, offline_at: o.offlineAt,
   lines: o.lines.map((l) => ({ product_id: l.product_id, qty: l.qty, unit_price_cents: l.unit_price_cents })),
@@ -202,14 +214,24 @@ export const getSyncState = () => syncState;
 
 /** Send waiting sales for this staff member on this till, oldest first. Returns how many went through. */
 export function syncOutbox(staffId: string, tillId: string): Promise<number> {
+  return send((o) => o.staffId === staffId && o.tillId === tillId, salePayload);
+}
+
+/** A manager or owner sends everyone's waiting sales on this device. Each stays under the name of the person who made it. */
+export async function sendAllWaiting(till: { tillId: string; shopId: string }): Promise<number> {
+  if (syncing) await syncing.catch(() => 0);
+  return send((o) => sendableHere(o, till), (o) => ({ ...salePayload(o), till_id: till.tillId, sold_by: o.staffId }));
+}
+
+function send(pick: (o: OutboxSale) => boolean, payload: (o: OutboxSale) => object): Promise<number> {
   syncing ??= (async () => {
     let sent = 0;
     try {
-      const mine = (await getOutbox()).filter((o) => o.staffId === staffId && o.tillId === tillId);
+      const mine = (await getOutbox()).filter(pick);
       if (!mine.length || !isOnline()) return 0;
       syncState = "sending"; emit();
       for (const o of mine) {
-        const { error } = await supabase.rpc("create_sale", { p: salePayload(o) });
+        const { error } = await supabase.rpc("create_sale", { p: payload(o) });
         if (error && isNetworkError(error)) { reportNetwork(false); break; }
         reportNetwork(true);
         if (error) await changeOutbox((list) => list.map((x) => (x.ref === o.ref ? { ...x, error: friendlyError(error), tries: x.tries + 1 } : x)));

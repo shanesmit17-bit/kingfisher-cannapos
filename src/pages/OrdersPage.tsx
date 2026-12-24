@@ -1,3 +1,4 @@
+import { qtyCents } from "../lib/checkout";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
@@ -44,7 +45,7 @@ export default function OrdersPage() {
   const open = all.filter((o) => o.status === "sent" || o.status === "part_received");
   const month = Date.now() - 30 * 864e5;
   const received30 = all.filter((o) => o.status !== "cancelled" && o.sent_at && new Date(o.sent_at).getTime() >= month).flatMap((o) => o.purchase_order_lines ?? [])
-    .reduce((s, l) => s + Math.round(Number(l.received_qty) * Number(l.cost_cents)), 0);
+    .reduce((s, l) => s + qtyCents(Number(l.received_qty), Number(l.cost_cents)), 0);
   const shopName = shops.find((s) => s.id === shopId)?.name ?? "";
 
   return (

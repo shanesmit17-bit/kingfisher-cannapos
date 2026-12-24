@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "../lib/auth";
 import { forgetTill, getTill, saveTill } from "../lib/device";
+import { unsentWarning, useOutbox } from "../lib/offline";
 import { supabase, friendlyError, type Shop } from "../lib/supabase";
 
 interface Till { id: string; shop_id: string; name: string; registered_at: string; last_seen_at: string | null; revoked_at: string | null; paired_at: string | null }
@@ -49,6 +50,8 @@ export default function TillsPage() {
   // Reload whenever the sign-in token changes (e.g. right after a page refresh finishes restoring the session).
   useEffect(() => { if (token) void load(); }, [load, token]);
 
+  const outbox = useOutbox();
+
   /** Runs one change, shows any error, then reloads the list. */
   async function run(fn: () => PromiseLike<{ error: unknown }>, done?: string): Promise<boolean> {
     setBusy(true); setError(""); setNote("");
@@ -58,6 +61,13 @@ export default function TillsPage() {
     if (done) setNote(done);
     await load();
     return true;
+  }
+
+  /** True (and says why) when this device still holds offline sales, so it mustn't leave its till yet. */
+  async function holdsUnsent(tillId: string | undefined): Promise<boolean> {
+    const unsent = tillId ? await unsentWarning(tillId) : null;
+    if (unsent) { setNote(""); setError(unsent); }
+    return Boolean(unsent);
   }
 
   const shopName = (id: string) => shops.find((s) => s.id === id)?.name ?? "–";
@@ -86,6 +96,8 @@ export default function TillsPage() {
   }
 
   async function pairHere(t: Till) {
+    const cur = getTill()?.tillId;
+    if (cur !== t.id && await holdsUnsent(cur)) return;
     if (t.paired_at && !confirm(`${t.name} is already paired to another device. Pair it to this device instead? The other device stops working as a till.`)) return;
     setBusy(true); setError(""); setNote("");
     loadSeq.current++;
@@ -98,11 +110,13 @@ export default function TillsPage() {
   }
 
   async function unpair(t: Till) {
+    if (await holdsUnsent(getTill()?.tillId === t.id ? t.id : undefined)) return;
     if (!confirm(`Unpair the device from ${t.name}? It goes back to a normal sign-in screen. The till stays in the list so you can pair a new device.`)) return;
     if (await run(() => supabase.rpc("unpair_till", { p_till_id: t.id }), `${t.name} unpaired.`) && thisTill?.tillId === t.id) { forgetTill(); setThisTill(null); }
   }
 
   async function remove(t: Till) {
+    if (await holdsUnsent(getTill()?.tillId === t.id ? t.id : undefined)) return;
     if (!confirm(`Remove ${t.name}? Its device stops working as a till at once. Sales history is kept.`)) return;
     setBusy(true); setError(""); setNote("");
     const { data, error: err } = await supabase.rpc("delete_till", { p_till_id: t.id });
@@ -128,6 +142,7 @@ export default function TillsPage() {
     setEdit(null);
   }
 
+  const left = outbox.filter((o) => o.tillId !== thisTill?.tillId).length;
   const active = tills.filter((t) => !t.revoked_at);
   const removed = tills.filter((t) => t.revoked_at);
   const rows = showRemoved ? [...active, ...removed] : active;
@@ -145,11 +160,12 @@ export default function TillsPage() {
         {thisTill ? (
           <div style={{ marginTop: 10, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
             <p style={{ margin: 0, flex: 1 }}>Paired as <b>{thisTill.tillName}</b> at <b>{thisTill.shopName}</b>. Sign out and budtenders can open it with their PIN.</p>
-            <button className="btn small" disabled={busy} onClick={() => { const t = tills.find((x) => x.id === thisTill.tillId); if (t) void unpair(t); else { forgetTill(); setThisTill(null); } }}>Unpair this device</button>
+            <button className="btn small" disabled={busy} onClick={() => { const t = tills.find((x) => x.id === thisTill.tillId); if (t) void unpair(t); else void holdsUnsent(thisTill.tillId).then((held) => { if (!held) { forgetTill(); setThisTill(null); } }); }}>Unpair this device</button>
           </div>
         ) : (
           <p className="muted" style={{ marginTop: 10 }}>Not a till. Register it as a new till below, or tap <b>Pair this device</b> next to an existing till.</p>
         )}
+        {left > 0 && <p className="notice" style={{ marginTop: 12 }}>{left} offline {left === 1 ? "sale is" : "sales are"} still stored on this device from an earlier till. {thisTill ? "Tap the waiting sales button at the top to send them." : "Pair the device to a till in the same shop, then send them from the button at the top."}</p>}
       </div>
 
       <div className="card">
