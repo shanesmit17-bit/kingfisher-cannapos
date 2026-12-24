@@ -5,10 +5,13 @@
 -- 3. The receipt says how much of each line was already refunded; market orders round per line, like the cart.
 -- References the till gave up on after a dropped connection: a first try that arrives late is refused.
 create table private.cancelled_sales (
-  ref              uuid primary key,
+  ref              uuid not null,
+  till_id          uuid not null references public.tills(id) on delete cascade,
   organisation_id  uuid not null references public.organisations(id) on delete cascade,
-  created_at       timestamptz not null default now()
+  created_at       timestamptz not null default now(),
+  primary key (ref, till_id) -- a till can only close its own references, never another till's or business's
 );
+create index cancelled_sales_till_idx on private.cancelled_sales (till_id);
 create index cancelled_sales_org_idx on private.cancelled_sales (organisation_id);
 alter table private.cancelled_sales enable row level security;
 revoke all on private.cancelled_sales from public, anon, authenticated;
@@ -65,7 +68,11 @@ begin
   -- A manager may send the waiting offline sales of someone who isn't there any more. They stay under the seller's name.
   v_seller := v_me.id;
   if v_offline_at is not null and v_lead and nullif(p ->> 'sold_by', '') is not null then
-    select id into v_seller from public.staff where id = (p ->> 'sold_by')::uuid and organisation_id = v_me.organisation_id;
+    -- Only someone who works or worked at this shop can be named; otherwise the sale is under the sender.
+    select st.id into v_seller from public.staff st
+     where st.id = (p ->> 'sold_by')::uuid and st.organisation_id = v_me.organisation_id
+       and (st.shop_id = v_till.shop_id or st.role = 'owner'
+            or exists (select 1 from public.staff_shifts sh where sh.staff_id = st.id and sh.shop_id = v_till.shop_id));
     v_seller := coalesce(v_seller, v_me.id);
   end if;
 
@@ -82,7 +89,7 @@ begin
     end if;
     return v_existing;
   end if;
-  if exists (select 1 from private.cancelled_sales where ref = v_ref) then
+  if exists (select 1 from private.cancelled_sales where ref = v_ref and till_id = v_till.id) then
     raise exception 'This sale was cancelled after its connection dropped. Start the sale again.';
   end if;
 
@@ -346,7 +353,7 @@ begin
     if v_s.till_id <> v_till.id then raise exception 'This sale reference was already used. Start the sale again.'; end if;
     return jsonb_build_object('id', v_s.id, 'sale_no', v_s.sale_no, 'total_cents', v_s.total_cents, 'change_cents', v_s.change_cents);
   end if;
-  insert into private.cancelled_sales (ref, organisation_id) values (p_ref, v_me.organisation_id) on conflict do nothing;
+  insert into private.cancelled_sales (ref, till_id, organisation_id) values (p_ref, v_till.id, v_me.organisation_id) on conflict do nothing;
   return null;
 end $$;
 revoke all on function public.settle_sale(uuid, uuid) from public, anon;

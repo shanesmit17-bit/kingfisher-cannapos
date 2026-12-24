@@ -790,6 +790,12 @@ select pg_temp.check((public.settle_sale(current_setting('t.till2')::uuid, (sele
 select set_config('t.gone', gen_random_uuid()::text, false);
 select pg_temp.check(public.settle_sale(current_setting('t.till2')::uuid, current_setting('t.gone')::uuid) is null, 'a dropped sale that never arrived is not found');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', %L, 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.gone'), current_setting('t.m1'), current_setting('t.p2')), '%was cancelled%'), 'and can no longer turn up later');
+-- (Closing it on one till never closes it for another.)
+select set_config('t.other_ref', gen_random_uuid()::text, false);
+select public.settle_sale(current_setting('t.till3')::uuid, current_setting('t.other_ref')::uuid);
+select pg_temp.check((public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', current_setting('t.other_ref'), 'member_id', current_setting('t.m1'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))).id is not null, 'a till cannot close another till''s reference');
 select pg_temp.check(pg_temp.fails('select * from private.cancelled_sales'), 'closed references are not readable');
 -- The sale stays on the till (drawer) that made it, whichever till of the shop sends it.
 begin;
@@ -816,6 +822,14 @@ insert into public.shops (organisation_id, code, name) select organisation_id, '
 insert into public.tills (shop_id, name, registered_by) select id, 'Other', current_setting('t.owner')::uuid from public.shops where code = 'ZZQX';
 select set_config('t.fartill', (select t.id::text from public.tills t join public.shops s on s.id = t.shop_id where s.code = 'ZZQX'), true);
 set local role authenticated;
+reset role;
+update public.staff set shop_id = (select id from public.shops where code = 'ZZQX') where id = current_setting('t.bud')::uuid;
+set local role authenticated;
+select pg_temp.check((pg_temp.left_behind(current_setting('t.till2')::uuid)).staff_id::text = current_setting('t.bud'), 'a seller who has moved shops keeps the sales they made here');
+reset role;
+delete from public.staff_shifts where staff_id = current_setting('t.bud')::uuid;
+set local role authenticated;
+select pg_temp.check((pg_temp.left_behind(current_setting('t.till2')::uuid)).staff_id::text = current_setting('t.owner'), 'someone who never worked at this shop can''t be named as the seller');
 select pg_temp.check(pg_temp.fails_with('select pg_temp.left_behind(current_setting(''t.fartill'')::uuid)', '%made at another shop%'), 'a sale from another shop is never booked here');
 rollback;
 reset role;

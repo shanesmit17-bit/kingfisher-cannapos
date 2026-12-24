@@ -146,7 +146,9 @@ export default function TillsPage() {
 
   const own = outbox.filter((o) => !!me && ownSale(o, me));
   const left = own.filter((o) => o.tillId !== thisTill?.tillId).length;
-  const foreign = outbox.length - own.length; // another business's, or from a till that no longer exists: only the number is shown
+  // Only the number is shown for these: another business's sales, and older ones whose till we can't look up.
+  const foreign = outbox.filter((o) => o.orgId && me && !ownSale(o, me)).length;
+  const unknown = outbox.length - own.length - foreign;
   const active = tills.filter((t) => !t.revoked_at);
   const removed = tills.filter((t) => t.revoked_at);
   const rows = showRemoved ? [...active, ...removed] : active;
@@ -170,7 +172,8 @@ export default function TillsPage() {
           <p className="muted" style={{ marginTop: 10 }}>Not a till. Register it as a new till below, or tap <b>Pair this device</b> next to an existing till.</p>
         )}
         {left > 0 && <p className="notice" style={{ marginTop: 12 }}>{left} offline {left === 1 ? "sale is" : "sales are"} still stored on this device from an earlier till. {thisTill ? "Tap the waiting sales button at the top to send them." : "Pair the device to a till in the same shop, then send them from the button at the top."}</p>}
-        {foreign > 0 && <p className="notice" style={{ marginTop: 12 }}>This device also holds {foreign} offline {foreign === 1 ? "sale" : "sales"} that {foreign === 1 ? "doesn't" : "don't"} belong to a till you can see. {foreign === 1 ? "It stays" : "They stay"} stored until the business that made {foreign === 1 ? "it" : "them"} signs in here.</p>}
+        {foreign > 0 && <p className="notice" style={{ marginTop: 12 }}>This device also holds {foreign} offline {foreign === 1 ? "sale" : "sales"} of another business. {foreign === 1 ? "It stays" : "They stay"} stored until the business that made {foreign === 1 ? "it" : "them"} signs in here.</p>}
+        {unknown > 0 && <p className="notice" style={{ marginTop: 12 }}>This device holds {unknown} older offline {unknown === 1 ? "sale" : "sales"} and we can't tell which shop {unknown === 1 ? "it's" : "they're"} from. The person who made {unknown === 1 ? "it" : "them"}, the owner, or a manager of that shop can sign in here so the till can look it up.</p>}
       </div>
 
       <div className="card">

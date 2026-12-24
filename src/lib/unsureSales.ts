@@ -1,0 +1,53 @@
+// On-account and points sales whose connection dropped. They can't wait in the outbox (the server refuses them when they
+// arrive late), so each is noted on the device before it is sent. The note stays, whatever happens to the cart or the tab,
+// until the server has said if the sale went through; a note that needs a person to act stays until they tick it off.
+import { useEffect, useState } from "react";
+import { supabase } from "./supabase";
+import { isNetworkError } from "./checkout";
+import { reportNetwork } from "./net";
+import { changeKv, readKv } from "./offline";
+import { needsChecking, type UnsureSale } from "./unsureRules";
+
+export interface SettledSale { id: string; sale_no: string; total_cents: number; change_cents: number }
+
+const KEY = "unsure";
+const listeners = new Set<() => void>();
+let cache: UnsureSale[] = [];
+const publish = (list: UnsureSale[]) => { cache = list; listeners.forEach((l) => l()); };
+
+export async function getUnsure(): Promise<UnsureSale[]> {
+  try { publish((await readKv<UnsureSale[]>(KEY)) ?? []); } catch { /* keep last */ }
+  return cache;
+}
+const change = async (fn: (list: UnsureSale[]) => UnsureSale[]) => publish(await changeKv<UnsureSale[]>(KEY, (cur) => fn(cur ?? [])));
+
+/** Before sending. A tablet that can't store it still sells: the cart itself then remembers. */
+export const noteUnsure = (s: UnsureSale) => change((list) => [...list.filter((x) => x.ref !== s.ref), s]).catch(() => undefined);
+export const forgetUnsure = (ref: string) => change((list) => list.filter((x) => x.ref !== ref)).catch(() => undefined);
+
+/** Asks the server for the final answer. `undefined`: no answer yet. `null`: it did not go through, and never will. */
+export async function settleSale(tillId: string, ref: string): Promise<{ sale?: SettledSale | null; error?: unknown }> {
+  const { data, error } = await supabase.rpc("settle_sale", { p_till_id: tillId, p_ref: ref });
+  if (error) { if (isNetworkError(error)) { reportNetwork(false); return {}; } return { error }; }
+  return { sale: data as SettledSale | null };
+}
+
+/** Finds out about sales whose cart is gone. The cart on screen (`current`) is left to the checkout itself. */
+export async function settleLeftBehind(tillId: string, current: string): Promise<void> {
+  for (const s of (await getUnsure()).filter((x) => x.ref !== current && needsChecking(x, tillId, Date.now()))) {
+    const { sale, error } = await settleSale(tillId, s.ref);
+    if (error || sale === undefined) return; // tried again later
+    await change((list) => list.map((x) => (x.ref === s.ref ? { ...x, outcome: sale ? "saved" : "lost", saleNo: sale?.sale_no } : x))).catch(() => undefined);
+  }
+}
+
+export function useUnsure(): UnsureSale[] {
+  const [list, setList] = useState(cache);
+  useEffect(() => {
+    const l = () => setList(cache);
+    listeners.add(l);
+    void getUnsure();
+    return () => { listeners.delete(l); };
+  }, []);
+  return list;
+}

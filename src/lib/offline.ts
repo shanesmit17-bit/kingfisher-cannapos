@@ -44,6 +44,7 @@ function db(): Promise<IDBDatabase> {
   });
   return dbp;
 }
+export { kvGet as readKv };
 async function kvGet<T>(key: string): Promise<T | undefined> {
   const d = await db();
   return new Promise((ok, fail) => {
@@ -59,6 +60,21 @@ async function kvSet(key: string, value: unknown): Promise<void> {
     tx.objectStore("kv").put(value, key);
     tx.oncomplete = () => ok();
     tx.onerror = () => fail(tx.error);
+  });
+}
+
+/** Read, change and write in one database transaction, so another tab can never write in between and get lost. */
+export async function changeKv<T>(key: string, fn: (cur: T | undefined) => T): Promise<T> {
+  const d = await db();
+  return new Promise((ok, fail) => {
+    const tx = d.transaction("kv", "readwrite");
+    const store = tx.objectStore("kv");
+    const r = store.get(key);
+    let next: T;
+    let bad: unknown;
+    r.onsuccess = () => { try { next = fn(r.result as T | undefined); store.put(next, key); } catch (e) { bad = e; tx.abort(); } };
+    tx.oncomplete = () => ok(next);
+    tx.onerror = tx.onabort = () => fail(bad ?? tx.error);
   });
 }
 
@@ -167,17 +183,9 @@ export async function getOutbox(): Promise<OutboxSale[]> {
   try { outboxCache = (await kvGet<OutboxSale[]>(OUTBOX)) ?? []; } catch { /* keep last */ }
   return outboxCache;
 }
-// Every change goes through this queue, so two writes can never overwrite each other.
-let chain: Promise<unknown> = Promise.resolve();
-function changeOutbox(fn: (list: OutboxSale[]) => OutboxSale[]): Promise<void> {
-  const run = chain.then(async () => {
-    const next = fn(await getOutbox());
-    await kvSet(OUTBOX, next);
-    outboxCache = next;
-    emit();
-  });
-  chain = run.catch(() => undefined);
-  return run;
+async function changeOutbox(fn: (list: OutboxSale[]) => OutboxSale[]): Promise<void> {
+  outboxCache = await changeKv<OutboxSale[]>(OUTBOX, (cur) => fn(cur ?? []));
+  emit();
 }
 
 export function queueSale(sale: OutboxSale): Promise<void> {
@@ -205,7 +213,10 @@ export async function identifyOrigins(): Promise<void> {
 /** Why this device must not stop being a till yet: its waiting sales would be left behind. Null when nothing is waiting. */
 export async function unsentWarning(tillId: string): Promise<string | null> {
   const n = (await getOutbox()).filter((o) => o.tillId === tillId).length;
-  if (!n) return null;
+  if (!n) {
+    const open = ((await kvGet<{ tillId: string; outcome?: string }[]>("unsure").catch(() => undefined)) ?? []).some((s) => s.tillId === tillId && !s.outcome);
+    return open ? "This till still has to find out if a sale went through after its connection dropped. Open Checkout while it's online, wait a minute, then try again." : null;
+  }
   return `${n} offline ${n === 1 ? "sale is" : "sales are"} still waiting on this device. Sign in here as a manager or owner, tap the "${n === 1 ? "sale" : "sales"} waiting" button at the top and send ${n === 1 ? "it" : "them"} first.`;
 }
 

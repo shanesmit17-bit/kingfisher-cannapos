@@ -33,7 +33,14 @@ export default function CashUpPage() {
   const [historyError, setHistoryError] = useState("");
   const gen = useRef(0);
   // Offline sales not yet on the server would make the drawer look over: send them first.
-  const waiting = useOutbox().filter((o) => o.tillId === tillId || (device?.tillId === tillId && sendableHere(o, device))).length;
+  // Another active till keeps its own sales in its own drawer; only a removed till's sales count here (see create_sale).
+  const [activeIds, setActiveIds] = useState<string[] | null>(null);
+  const waiting = useOutbox().filter((o) => o.tillId === tillId
+    || (device?.tillId === tillId && sendableHere(o, device) && !activeIds?.includes(o.tillId))).length;
+  useEffect(() => {
+    if (!token) return;
+    void supabase.from("tills").select("id").is("revoked_at", null).then(({ data }) => { if (data) setActiveIds((data as { id: string }[]).map((t) => t.id)); });
+  }, [token]);
 
   useEffect(() => {
     if (!token || !lead) return;

@@ -7,6 +7,8 @@ import { money, per, qty as fmtQty, STRAIN_LABEL, type FoundProduct } from "../l
 import { fullName, STATUS_LABEL, type Member } from "../lib/members";
 import { cartTotals, fmtTime, grams, isNetworkError, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt, qtyCents } from "../lib/checkout";
 import { useNet, isOnline, reportNetwork } from "../lib/net";
+import { forgetUnsure, noteUnsure, settleLeftBehind, settleSale, useUnsure } from "../lib/unsureSales";
+import { unsureMessage } from "../lib/unsureRules";
 import { getSnapshot, queueSale, recordSaleInSnapshot, refreshSnapshot, searchSnapshot, searchSnapshotMembers, snapshotAllowance, useOutbox, type Snapshot } from "../lib/offline";
 import Icon from "../components/Icon";
 import ProductThumb from "../components/ProductThumb";
@@ -59,7 +61,12 @@ export default function CheckoutPage() {
   const [ref, setRef] = useState(saved?.ref ?? newRef());
   // The connection dropped while an on-account or points sale was being sent, so it may already be on the server.
   const [unsure, setUnsure] = useState(saved?.unsure ? saved.ref : "");
-  const held = unsure === ref; // until we know, this sale can't be changed or paid another way
+  const [busy, setBusy] = useState(false);
+  const refNow = useRef(ref); // the cart on screen now: an answer about an earlier one must not touch it
+  refNow.current = ref;
+  const unsureSales = useUnsure();
+  // (Also when the page was reloaded while it was being sent: the device's own note says so.)
+  const held = unsure === ref || (!busy && unsureSales.some((s) => s.ref === ref && !s.outcome)); // until we know, this sale can't be changed or paid another way
   const [checking, setChecking] = useState(false);
   const [allow, setAllow] = useState<{ memberId: string; data: Allowance } | null>(null);
   const [allowError, setAllowError] = useState("");
@@ -70,7 +77,6 @@ export default function CheckoutPage() {
   const [weigh, setWeigh] = useState<{ p: FoundProduct; current: number | null } | null>(null);
   const [paying, setPaying] = useState<"cash" | "card" | "account" | null>(null);
   const [usuals, setUsuals] = useState<{ memberId: string; data: Usuals } | null>(null);
-  const [busy, setBusy] = useState(false);
   const [payError, setPayError] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState<Done | null>(null);
@@ -333,7 +339,10 @@ export default function CheckoutPage() {
       if (needsNet) return stop("On-account and points payments need the internet. Take cash or card, or wait for the connection.");
       return saveOffline(draft);
     }
+    if (needsNet && till) await noteUnsure({ ref: draft.ref, tillId: till.tillId, who: member ? fullName(member) : "a walk-in", at: new Date().toISOString(), totalCents: totals.total,
+      takenCents: draft.payments.filter((x) => x.method !== "account" && x.method !== "points").reduce((a, x) => a + x.amount_cents, 0) });
     const { data, error: err } = await supabase.rpc("create_sale", { p: draft.payload });
+    if (needsNet && !(err && isNetworkError(err))) await forgetUnsure(draft.ref);
     if (err) {
       if (isNetworkError(err)) {
         // We can't tell whether the sale reached the server. Keep it on the till and send it again later with the same
@@ -356,18 +365,30 @@ export default function CheckoutPage() {
   // replacement gets a new one and the first try can't turn up later.
   async function checkHeld() {
     if (!held || checking || !till || !isOnline()) return;
+    const asked = ref;
     setChecking(true); setError("");
-    const { data, error: findErr } = await supabase.rpc("settle_sale", { p_till_id: till.tillId, p_ref: ref });
+    const { sale: first, error: findErr } = await settleSale(till.tillId, asked);
     setChecking(false);
-    if (findErr) { if (isNetworkError(findErr)) reportNetwork(false); else setError(friendlyError(findErr)); return; }
-    const first = data as SavedSale | null;
+    if (refNow.current !== asked) return void settleLeftBehind(till.tillId, refNow.current); // cleared meanwhile: reported next to the new cart
+    if (findErr) return setError(friendlyError(findErr));
+    if (first === undefined) return;
+    const taken = unsureSales.find((s) => s.ref === asked)?.takenCents ?? 0;
     setUnsure("");
+    void forgetUnsure(asked);
     if (first) {
       lastCash.current = false;
       finish(first, true);
       setNotice(`Sale ${first.sale_no} had already gone through the first time, so nothing was charged again.`);
-    } else { setRef(newRef()); setNotice("That sale did not go through and nothing was charged. Take payment again."); }
+    } else { setRef(newRef()); setNotice("That sale did not go through and nothing went on the account. Take payment again." + (taken > 0 ? ` ${money(taken)} in cash or card was already part of it: don't take that twice.` : "")); }
   }
+  // Dropped sales whose cart was cleared, replaced or closed with its tab.
+  useEffect(() => {
+    if (!net || !token || !till) return;
+    const check = () => void settleLeftBehind(till.tillId, refNow.current);
+    check();
+    const t = window.setInterval(check, 30_000);
+    return () => window.clearInterval(t);
+  }, [net, token, till?.tillId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (held && net && token) void checkHeld(); }, [held, net, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** `found`: the server already had this sale, so its fresh numbers include it and it mustn't be taken off the till's copy again. */
@@ -448,7 +469,7 @@ export default function CheckoutPage() {
   }
 
   function clearSale() {
-    if (lines.length && !confirm(held ? "This sale may already be on the member's account: the connection dropped while it was being sent. Clear the cart anyway? Check Sales once the till is online." : "Clear this cart?")) return;
+    if (lines.length && !confirm(held ? "This sale may already be on the member's account: the connection dropped while it was being sent. Clear the cart anyway? The till keeps checking and tells you here if it went through." : "Clear this cart?")) return;
     setLines([]); setMember(null); setError(""); setRef(newRef()); setWeigh(null);
   }
 
@@ -556,6 +577,9 @@ export default function CheckoutPage() {
           {q ? <kbd>Esc</kbd> : hw.scanner.camera ? <button className="tscan" onClick={() => setScan("product")} aria-label="Scan with camera"><Icon name="scan" size={20} /></button> : null}
         </div>
         {error && <div className="error" role="alert">{error}</div>}
+        {unsureSales.filter((s) => s.tillId === till.tillId && s.ref !== ref && (s.outcome || Date.now() - Date.parse(s.at) > 60_000 || !net)).map((s) => (
+          <div key={s.ref} className="notice small" role="status">{unsureMessage(s, money)} {s.outcome && <button className="linkbtn" onClick={() => void forgetUnsure(s.ref)}>Done</button>}</div>
+        ))}
         {notice && <div className="notice-text small" role="status">{notice} <button className="linkbtn" onClick={() => setNotice("")}>OK</button></div>}
 
         {q.trim() && (

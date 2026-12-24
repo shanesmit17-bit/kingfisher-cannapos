@@ -43,8 +43,9 @@ const lastActiveAt = () => Number(localStorage.getItem(ACTIVE_KEY) ?? Date.now()
 
 // The offline lock is kept on the device too, so reloading the page or opening another tab can't get around it.
 const LOCKED_KEY = "cannapos.locked";
-const keepLock = (userId: string | null) => {
-  try { if (userId) localStorage.setItem(LOCKED_KEY, userId); else localStorage.removeItem(LOCKED_KEY); } catch { /* private mode */ }
+/** False when the device couldn't store the lock (storage full or blocked): a reload would then open the till. */
+const keepLock = (userId: string | null): boolean => {
+  try { if (userId) localStorage.setItem(LOCKED_KEY, userId); else localStorage.removeItem(LOCKED_KEY); return localStorage.getItem(LOCKED_KEY) === userId; } catch { return false; }
 };
 const wasLocked = (userId: string) => { try { return localStorage.getItem(LOCKED_KEY) === userId; } catch { return false; } };
 
@@ -63,6 +64,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const gen = useRef(0);
 
   const [locked, setLocked] = useState(false);
+  // Goes up with every unlock, here or in another tab, so a lock that was still being decided on doesn't undo it.
+  const unlocks = useRef(0);
 
   const resolve = useCallback(async (session: Session | null, fresh = false) => {
     const mine = ++gen.current;
@@ -80,8 +83,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const c = cachedStaff(session.user.id);
       if (!c) return set({ status: "error", message: "Can't reach CannaPOS right now." });
       if (expired || kept) {
-        if (!canPinUnlock(c.staff.staff_code)) { await supabase.auth.signOut({ scope: "local" }); return set({ status: "signed-out" }); }
-        if (mine === gen.current) { keepLock(session.user.id); setLocked(true); }
+        if (!canPinUnlock(c.staff.staff_code) || (mine === gen.current && !keepLock(session.user.id))) { await supabase.auth.signOut({ scope: "local" }); return set({ status: "signed-out" }); }
+        if (mine === gen.current) setLocked(true);
       }
       return set({ status: "ready", session, staff: c.staff, canApproveMembers: c.canApprove });
     }
@@ -147,18 +150,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const userId = state.status === "ready" ? state.session.user.id : "";
   const lock = useCallback(async () => {
     // Signing out without internet would leave nobody able to sign back in, so lock with the PIN instead.
-    if (staffCode && canPinUnlock(staffCode) && !(await reachable())) { keepLock(userId); setLocked(true); return; }
+    // If the lock can't be stored, sign out after all: a lock that a reload removes protects nothing.
+    if (staffCode && canPinUnlock(staffCode)) {
+      const before = unlocks.current;
+      const online = await reachable();
+      if (before !== unlocks.current) return;
+      if (!online && keepLock(userId)) { setLocked(true); return; }
+    }
     const till = getTill();
     if (staffId && till) await syncOutbox(staffId, till.tillId).catch(() => 0);
     await signOut();
   }, [staffCode, staffId, userId, signOut]);
-  const unlock = useCallback(() => { keepLock(null); markActive(); setLocked(false); }, []);
+  const unlock = useCallback(() => { unlocks.current++; keepLock(null); markActive(); setLocked(false); }, []);
 
   // Locked or unlocked in another tab: do the same here.
   useEffect(() => {
     if (!userId) return;
-    const onStorage = (e: StorageEvent) => { if (e.key === LOCKED_KEY || e.key === null) setLocked(wasLocked(userId)); };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== LOCKED_KEY && e.key !== null) return;
+      const now = wasLocked(userId);
+      if (!now) unlocks.current++;
+      setLocked(now);
+    };
     window.addEventListener("storage", onStorage);
+    setLocked(wasLocked(userId)); // a change from just before we started listening
     return () => window.removeEventListener("storage", onStorage);
   }, [userId]);
 
