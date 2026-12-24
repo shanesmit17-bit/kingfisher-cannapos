@@ -1439,4 +1439,43 @@ set local role authenticated;
 select pg_temp.check(pg_temp.fails_with(format($$select public.restore_till(%L)$$, current_setting('t.till3')), '%shop is closed%'), 'tills: no restore into a closed shop');
 rollback;
 
+-- ───────────── System check, batch C ─────────────
+begin;
+set local session_replication_role = replica;
+insert into staff (organisation_id, shop_id, staff_code, full_name, role, active)
+  select organisation_id, null, 'ZZ' || lpad(n::text, 2, '0'), 'Filler', 'owner', false from staff, generate_series(1, 99) n where id = current_setting('t.owner')::uuid;
+set local session_replication_role = origin;
+select pg_temp.check(private.next_staff_code('ZZ') = 'ZZ100', 'staff IDs: number 100 follows 99');
+rollback;
+
+begin;
+insert into staff (organisation_id, shop_id, full_name, role, active) select organisation_id, shop_id, 'Old ' || n, 'budtender', false from staff, generate_series(1, 25) n where id = current_setting('t.bud')::uuid;
+select pg_temp.check((select count(*) from staff where full_name like 'Old %') = 25, 'staff limit: people who are switched off do not count');
+update staff set active = true where id in (select id from staff where full_name like 'Old %' limit (20 - (select count(*) from staff x where x.active and x.shop_id = (select shop_id from staff where id = current_setting('t.bud')::uuid))));
+select pg_temp.check(pg_temp.fails_with($$update staff set active = true where id = (select id from staff where full_name like 'Old %' and not active limit 1)$$, '%20 active staff%'), 'staff limit: switching on number 21 is refused');
+rollback;
+
+set role service_role;
+select public.admin_update_staff((select id from staff where staff_code = current_setting('t.mgr_code')), (select id from staff where staff_code = current_setting('t.mgr_code')), null, '654321');
+select pg_temp.check(pg_temp.fails($$select public.admin_update_staff((select id from staff where staff_code = current_setting('t.mgr_code')), current_setting('t.owner')::uuid, null, '111111')$$), 'own PIN: a manager cannot set the owner''s PIN');
+select pg_temp.check(pg_temp.fails($$select public.admin_update_staff((select id from staff where staff_code = current_setting('t.mgr_code')), (select id from staff where staff_code = current_setting('t.mgr_code')), false, null)$$), 'own PIN: a manager cannot switch themselves off');
+reset role;
+
+-- The same refund sent twice (lost answer, pressed again) happens once.
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select set_config('t.cs1', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'offline_at', now(),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 3, 'unit_price_cents', 2500)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 7500))))).id::text, false);
+select set_config('t.cl1', (select id::text from sale_lines where sale_id = current_setting('t.cs1')::uuid limit 1), false);
+select set_config('t.cref', gen_random_uuid()::text, false);
+select set_config('t.cr1', (public.refund_sale(current_setting('t.cref')::uuid, current_setting('t.cs1')::uuid, current_setting('t.till2')::uuid, jsonb_build_array(jsonb_build_object('sale_line_id', current_setting('t.cl1'), 'qty', 1)), 'card', 'changed mind')).id::text, false);
+select pg_temp.check((public.refund_sale(current_setting('t.cref')::uuid, current_setting('t.cs1')::uuid, current_setting('t.till2')::uuid, jsonb_build_array(jsonb_build_object('sale_line_id', current_setting('t.cl1'), 'qty', 1)), 'card', 'changed mind')).id::text = current_setting('t.cr1'), 'send once: the second press returns the first refund');
+select pg_temp.check((select count(*) from refunds where sale_id = current_setting('t.cs1')::uuid) = 1, 'send once: only one refund is recorded');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(pg_temp.fails_with(format($$select public.refund_sale(%L::uuid, %L::uuid, %L::uuid, '[]'::jsonb, 'card', 'x')$$, current_setting('t.cref'), current_setting('t.cs1'), current_setting('t.till2')), '%already sent%'), 'send once: someone else cannot reuse a reference');
+select pg_temp.check(pg_temp.fails('select * from private.sent_once'), 'send once: the list is not readable');
+select pg_temp.check(not has_table_privilege('authenticated', 'public.audit_log', 'truncate'), 'nobody can empty the audit log');
+reset role;
+
 select 'ALL SECURITY TESTS PASSED' as result;

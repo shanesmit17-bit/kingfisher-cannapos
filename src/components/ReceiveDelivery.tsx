@@ -1,3 +1,4 @@
+import { rpcOnce } from "../lib/once";
 import { qtyCents } from "../lib/checkout";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { supabase, friendlyError } from "../lib/supabase";
@@ -159,7 +160,7 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
         po_line_id: r.po_line_id, product_id: r.product_id, batch_code: r.batch.trim().toUpperCase(), qty: num(r.qty),
         cost_cents: toCents(r.cost), sell_cents: r.sell.trim() === "" || (!r.isNew && r.sell.trim() === r.sell0.trim()) ? null : toCents(r.sell), expiry: r.expiry || null,
       }));
-      const { data, error: err } = await supabase.rpc("receive_delivery", {
+      const { data, error: err } = await rpcOnce("receive_delivery", {
         p_shop_id: shopId, p_po_id: source === "po" ? selPo : null, p_supplier_id: sup, p_other_text: source === "other" ? other : null,
         p_lines: lines, p_delivery_note: note.trim() || null, p_close: source === "po" && outstanding ? closeIt === "close" : false,
         p_keep_open_reason: source === "po" && outstanding && closeIt === "open" ? reason.trim() : null,

@@ -8,18 +8,25 @@ const IMAGES = "cannapos-images-v1";
 const IMAGE_PATH = "/storage/v1/object/public/product-images/";
 const MAX_IMAGES = 600;
 
+// The website answers unknown addresses with the app's page, so a missing file comes back as a web page, not an error.
+const isPage = (res) => (res.headers.get("content-type") ?? "").includes("text/html");
+
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(APP);
-    // One by one, so a single missing file can't stop the rest from being saved.
+    // Save every file. If the page or an app file is missing, this version isn't used: the till keeps the complete
+    // version it has, and the browser tries again later (files already saved here are not downloaded twice).
+    const failed = [];
     await Promise.all(PRECACHE.map(async (url) => {
       try {
+        if (await cache.match(url)) return;
         const res = await fetch(new Request(url, { cache: "reload" }));
-        if (!res.ok) return;
+        if (!res.ok || (url !== "/" && isPage(res))) throw new Error("missing");
         // A redirected answer can't be used to open a page, so keep a clean copy of it.
         await cache.put(url, res.redirected ? new Response(await res.blob(), { status: 200, headers: res.headers }) : res);
-      } catch { /* skipped: fetched again next time it's used */ }
+      } catch { if (url === "/" || url.startsWith("/assets/")) failed.push(url); /* pictures are fetched again when used */ }
     }));
+    if (failed.length) throw new Error(`Offline copy incomplete: ${failed.length} files missing`);
     await self.skipWaiting();
   })());
 });
@@ -83,7 +90,8 @@ self.addEventListener("fetch", (event) => {
     if (hit) return hit;
     try {
       const res = await fetch(req);
-      if (res.ok && (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/brand/") || /\.(png|svg|webp|woff2|webmanifest)$/.test(url.pathname))) {
+      if (url.pathname.startsWith("/assets/") && isPage(res)) return Response.error(); // an old file that's gone
+      if (res.ok && !isPage(res) && (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/brand/") || /\.(png|svg|webp|woff2|webmanifest)$/.test(url.pathname))) {
         await cache.put(req, res.clone());
       }
       return res;

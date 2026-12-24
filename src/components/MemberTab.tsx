@@ -1,3 +1,4 @@
+import { rpcOnce } from "../lib/once";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
@@ -42,7 +43,7 @@ export function PayTab({ tab, onClose, onDone }: { tab: TabAccount; onClose: () 
     e.preventDefault();
     if (busy || !till) return;
     setBusy(true); setError("");
-    const { data, error: err } = await supabase.rpc("pay_account", { p_till_id: till.tillId, p_member_id: tab.member_id, p_method: method, p_amount_cents: toCents(amount), p_note: note });
+    const { data, error: err } = await rpcOnce("pay_account", { p_till_id: till.tillId, p_member_id: tab.member_id, p_method: method, p_amount_cents: toCents(amount), p_note: note });
     setBusy(false);
     if (err) return setError(friendlyError(err));
     window.dispatchEvent(new Event(TAB_EVENT));

@@ -119,7 +119,7 @@ Deno.serve(async (req) => {
     });
     if (error) {
       console.error("staff-admin: update failed", error.message);
-      return json(req, { error: /not allowed|only/i.test(error.message) ? "You can't change this staff member" : "Could not save. Try again." }, 400);
+      return json(req, { error: /20 active staff/i.test(error.message) ? "This shop already has 20 active staff, which is the maximum" : /not allowed|only/i.test(error.message) ? "You can't change this staff member" : "Could not save. Try again." }, 400);
     }
     // A deactivated person loses all data access at once: every security rule checks "active".
     return json(req, { ok: true });
@@ -349,8 +349,8 @@ Deno.serve(async (req) => {
     const password = body.password == null ? "" : String(body.password);
     const newRole = role ?? target.role;
     const needsLogin = newRole !== "budtender";
-    if (needsLogin && target.role === "budtender" && (!email || password.length < 8)) {
-      return json(req, { error: "To make a budtender a manager or owner, give them an email and a password of 8+ characters" }, 400);
+    if (needsLogin && target.role === "budtender" && (!email || password.length < 10 || password.length > 72)) {
+      return json(req, { error: "To make a budtender a manager or owner, give them an email and a password of 10 to 72 characters" }, 400);
     }
     // Change the sign-in email first (it can clash with another account), then the staff record.
     const oldEmail = target.user_id ? (await admin.auth.admin.getUserById(target.user_id)).data.user?.email ?? null : null;

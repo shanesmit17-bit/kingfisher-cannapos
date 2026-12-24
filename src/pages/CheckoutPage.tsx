@@ -41,6 +41,17 @@ function loadSaved(staffId: string, tillId: string): Saved | null {
 }
 const HELD = "First find out if the last sale went through. See the message under the cart.";
 
+
+// Limits and VAT of every product. The server answers at most 1000 rows at a time, so ask until there are no more.
+async function allExtras() {
+  const data: Extra[] = [];
+  for (let from = 0; ; from += 1000) {
+    const r = await supabase.from("products").select("id,counts_to_limit,grams_per_unit,vat_rate").is("archived_at", null).order("id").range(from, from + 999);
+    if (r.error) return { data, error: r.error };
+    data.push(...((r.data ?? []) as Extra[]));
+    if ((r.data ?? []).length < 1000) return { data, error: null };
+  }
+}
 // Only what's needed to show and sell to the member again.
 const slimMember = (m: Member) => ({ id: m.id, first_name: m.first_name, last_name: m.last_name, member_no: m.member_no, status: m.status }) as Member;
 
@@ -57,6 +68,8 @@ export default function CheckoutPage() {
   const [extra, setExtra] = useState<Record<string, Extra>>({});
   const [q, setQ] = useState("");
   const [lines, setLines] = useState<CartLine[]>(saved?.lines ?? []);
+  const cartNow = useRef(lines); // the cart as it is right now, for work that finishes later
+  cartNow.current = lines;
   const [member, setMember] = useState<Member | null>(saved?.member ?? null);
   const [ref, setRef] = useState(saved?.ref ?? newRef());
   // The connection dropped while an on-account or points sale was being sent, so it may already be on the server.
@@ -131,7 +144,7 @@ export default function CheckoutPage() {
     });
     const [f, x] = await Promise.all([
       supabase.rpc("find_products", { p_shop_id: till.shopId, p_query: "", p_category_id: null }),
-      supabase.from("products").select("id,counts_to_limit,grams_per_unit,vat_rate").is("archived_at", null),
+      allExtras(),
     ]);
     if (f.error && isNetworkError(f.error)) { reportNetwork(false); return applySnap(await getSnapshot(till.tillId)); }
     if (f.error) setError(friendlyError(f.error));
@@ -139,16 +152,32 @@ export default function CheckoutPage() {
     const list = ((f.data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) }));
     list.forEach((p) => known.current.set(p.id, p));
     setProducts(list);
-    const ex: Record<string, Extra> = Object.fromEntries(((x.data ?? []) as Extra[]).map((e) => [e.id, { ...e, grams_per_unit: e.grams_per_unit === null ? null : Number(e.grams_per_unit), vat_rate: Number(e.vat_rate) }]));
+    const ex: Record<string, Extra> = Object.fromEntries(x.data.map((e) => [e.id, { ...e, grams_per_unit: e.grams_per_unit === null ? null : Number(e.grams_per_unit), vat_rate: Number(e.vat_rate) }]));
     setExtra(ex);
+    // The list stops at 200 products, so cart lines outside it are looked up by themselves.
+    const missing = cartNow.current.map((l) => l.productId).filter((id) => !list.some((p) => p.id === id));
+    const found = new Map<string, { price_cents: number }>();
+    let foundOk = true;
+    if (missing.length) {
+      const m = await supabase.from("products").select("id,price_cents").in("id", missing).is("archived_at", null).eq("active", true);
+      foundOk = !m.error;
+      for (const p of (m.data ?? []) as { id: string; price_cents: number }[]) found.set(p.id, { price_cents: Number(p.price_cents) });
+    }
     // Bring a saved cart up to date with today's prices and catalogue before any money is taken.
-    if (!f.error && !x.error) {
+    if (!f.error && !x.error && foundOk) {
       const changed: string[] = [];
+      const now = (l: CartLine) => list.find((p) => p.id === l.productId) ?? found.get(l.productId);
+      for (const l of cartNow.current) {
+        const p = now(l);
+        if (!p || !ex[l.productId]) { if (!l.gone) changed.push(`${l.name} is no longer for sale`); }
+        else if (p.price_cents !== l.priceCents) changed.push(`${l.name} is now ${money(p.price_cents)} ${per(l.sellBy)}`);
+      }
+      const checked = new Set(cartNow.current.map((l) => l.productId)); // anything added meanwhile is already up to date
       setLines((cur) => cur.map((l) => {
-        const p = list.find((q) => q.id === l.productId) ?? known.current.get(l.productId);
-        if (!p || !ex[l.productId]) { if (!l.gone) changed.push(`${l.name} is no longer for sale`); return { ...l, gone: true }; }
-        if (p.price_cents !== l.priceCents) changed.push(`${l.name} is now ${money(p.price_cents)} ${per(p.sell_by)}`);
-        return { ...l, priceCents: p.price_cents, vatRate: ex[l.productId]!.vat_rate, onHand: p.on_hand, gone: false };
+        if (!checked.has(l.productId)) return l;
+        const p = now(l);
+        if (!p || !ex[l.productId]) return { ...l, gone: true };
+        return { ...l, priceCents: p.price_cents, vatRate: ex[l.productId]!.vat_rate, onHand: "on_hand" in p ? Number(p.on_hand) : l.onHand, gone: false };
       }));
       if (changed.length) setNotice(`Cart updated: ${changed.join("; ")}.`);
     }

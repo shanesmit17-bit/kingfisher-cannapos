@@ -5,7 +5,7 @@ const allowed = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
   .filter(Boolean);
 
 export function isAllowedOrigin(origin: string): boolean {
-  return allowed.includes(origin) || /^https:\/\/(([a-z0-9-]+\.)?kingfisher-cannapos\.pages\.dev|([a-z0-9-]+-)?kingfisher-cannapos\.smitspty\.workers\.dev)$/.test(origin);
+  return allowed.includes(origin) || /^https:\/\/([a-z0-9-]+-)?kingfisher-cannapos\.smitspty\.workers\.dev$/.test(origin);
 }
 
 // Parses a JSON request body and accepts only a plain object.

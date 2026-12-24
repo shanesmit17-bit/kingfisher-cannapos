@@ -1,3 +1,4 @@
+import { rpcOnce } from "../../lib/once";
 import { qtyCents } from "../../lib/checkout";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -48,7 +49,7 @@ export default function MarketCartPage() {
   async function place() {
     if (!shopId) return setError("Choose the shop this order is for");
     setBusy(true); setError("");
-    const { data, error: err } = await supabase.rpc("market_place_order", { p_shop_id: shopId, p_items: items.map((i) => ({ listing_id: i.listing_id, qty: i.qty })), p_note: note.trim() || null });
+    const { data, error: err } = await rpcOnce("market_place_order", { p_shop_id: shopId, p_items: items.map((i) => ({ listing_id: i.listing_id, qty: i.qty })), p_note: note.trim() || null });
     setBusy(false);
     if (err) return setError(friendlyError(err));
     setCart([]);

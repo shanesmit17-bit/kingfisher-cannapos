@@ -72,8 +72,10 @@ Deno.serve(async (req) => {
     for (const c of (due ?? []) as { invoice_no: string; amount_cents: number; email: string; authorization_code: string }[]) {
       const r = await paystack("/transaction/charge_authorization", {
         authorization_code: c.authorization_code, email: c.email, amount: c.amount_cents, currency: "ZAR", reference: ref(c.invoice_no), metadata: { invoice_no: c.invoice_no } });
-      // Success and failure both arrive as webhooks too; a refused request is recorded straight away.
+      // Success arrives as a webhook too. A refused request or a declined card is recorded straight away; a declined card
+      // uses the webhook's event id, so if that arrives as well it only counts once.
       if (!r.status) await admin.rpc("billing_payment_failed", { p: { event_id: `renew:${c.invoice_no}:${Date.now()}`, invoice_no: c.invoice_no, reason: r.message } });
+      else if (r.data?.status === "failed") await admin.rpc("billing_payment_failed", { p: { event_id: `paystack:charge.failed:${String(r.data.id ?? r.data.reference)}`, invoice_no: c.invoice_no, reason: String(r.data.gateway_response ?? "Card declined") } });
       tried++;
     }
     return json(req, { ok: true, tried });
