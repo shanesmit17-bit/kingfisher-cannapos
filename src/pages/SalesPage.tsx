@@ -13,6 +13,7 @@ const FLAG_LABEL: Record<string, string> = {
   stock_short: "sold more than the system had: count the stock",
   over_limit: "member went over a limit",
   price_changed: "price changed while offline: sold at the old price",
+  after_cash_up: "sent after the till was cashed up: its money is in the earlier count",
   product_not_for_sale: "a product was taken off sale while offline",
   member_suspended: "member was suspended", member_pending: "member wasn't approved", member_declined: "member was declined", member_archived: "member was archived",
 };
@@ -164,6 +165,10 @@ export default function SalesPage() {
 }
 
 function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void; onChanged: (msg: string) => void }) {
+  const { state } = useAuth();
+  const lead = state.status === "ready" && state.staff.role !== "budtender";
+  // Money goes back the way it came in. Only a manager or owner can pick another way (the server checks this too).
+  const paidBy = [...new Set(r.payments.map((p) => p.method))];
   const [mode, setMode] = useState<"view" | "void" | "refund">("view");
   const [reason, setReason] = useState("");
   const [qty, setQty] = useState<Record<string, string>>({});
@@ -250,8 +255,9 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
             </ul>
             <label className="check"><input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} /> Put items back in stock (untick if damaged or opened)</label>
             <div className="segmented" role="radiogroup" aria-label="Refund to">
-              {(["cash", "card", "account", "points"] as PayMethod[]).filter((m) => (m !== "account" && m !== "points") || r.member).map((m) => <button key={m} role="radio" aria-checked={method === m} onClick={() => setMethod(m)}>{METHOD_LABEL[m]}</button>)}
+              {(["cash", "card", "account", "points"] as PayMethod[]).filter((m) => paidBy.includes(m) || ((lead || paidBy.length === 0) && ((m !== "account" && m !== "points") || r.member))).map((m) => <button key={m} role="radio" aria-checked={method === m} onClick={() => setMethod(m)}>{METHOD_LABEL[m]}</button>)}
             </div>
+            {!paidBy.includes(method) && paidBy.length > 0 && <div className="notice small">This sale was paid by {paidBy.map((m) => METHOD_LABEL[m].toLowerCase()).join(" and ")}. You are refunding it another way.</div>}
             <div className="field"><label htmlFor="rr">Reason</label><input id="rr" className="input" placeholder="e.g. Member changed their mind" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
             {error && <div className="error" role="alert">{error}</div>}
             <div className="row" style={{ justifyContent: "flex-end" }}>

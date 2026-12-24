@@ -11,7 +11,7 @@ import { needsAction } from "../lib/unsureRules";
 import { sendableHere } from "../lib/outboxRules";
 import CashUpApprove from "../components/CashUpApprove";
 
-interface Summary { till_id: string; till_name: string; since: string; sales_count: number; sales_cents: number; vat_cents: number; cash_cents: number; card_cents: number; account_cents: number; cash_refunds_cents: number; refunds_cents: number; voids_count: number; last_sale_at: string | null; tab_cash_cents?: number; tab_card_cents?: number }
+interface Summary { till_id: string; till_name: string; since: string; sales_count: number; sales_cents: number; vat_cents: number; cash_cents: number; card_cents: number; account_cents: number; cash_refunds_cents: number; refunds_cents: number; voids_count: number; last_sale_at: string | null; tab_cash_cents?: number; tab_card_cents?: number; late_cash_cents?: number }
 interface CashUp { id: string; till_name: string; by_name: string | null; period_start: string; period_end: string; float_cents: number; expected_cash_cents: number; counted_cash_cents: number; variance_cents: number; card_cents: number; card_counted_cents: number | null; card_variance_cents: number; account_cents: number; account_counted_cents: number | null; account_variance_cents: number; sales_count: number; sales_cents: number; notes: string | null; status: "balanced" | "pending" | "approved" | "old"; approved_by_name: string | null; approved_at: string | null }
 interface Till { id: string; name: string; shop_id: string }
 
@@ -103,9 +103,9 @@ export default function CashUpPage() {
     catch { setBusy(false); return setError(NO_STORAGE); }
     const why = await unsentWarning(tillId);
     if (why) { setBusy(false); return setError(why); }
-    const { data, error: err } = await supabase.rpc("cash_up_till", { p_till_id: sum!.till_id, p_float_cents: floatC, p_counted_cash_cents: countedC, p_card_counted_cents: Number.isFinite(cardC) ? cardC : null, p_account_counted_cents: Number.isFinite(acctC) ? acctC : null, p_notes: notes });
+    const { data, error: err } = await supabase.rpc("cash_up_till", { p_till_id: sum!.till_id, p_float_cents: floatC, p_counted_cash_cents: countedC, p_card_counted_cents: Number.isFinite(cardC) ? cardC : null, p_account_counted_cents: Number.isFinite(acctC) ? acctC : null, p_notes: notes, p_since: sum!.since });
     setBusy(false);
-    if (err) return setError(friendlyError(err));
+    if (err) { await load(); return setError(friendlyError(err)); } // the figures may have moved on: show the latest
     setResult(data as CashUp); setFloat(""); setCounted(""); setCardCounted(""); setAcctCounted(""); setNotes("");
     void load();
   }
@@ -134,6 +134,7 @@ export default function CashUpPage() {
 
       {sumOk && sum && (
         <>
+          {Number(sum.late_cash_cents ?? 0) > 0 && <div className="notice">{money(Number(sum.late_cash_cents))} of the cash below came from offline sales made before the last cash-up. That money was already in the earlier count, so expect this count to be short by that amount.</div>}
           <div className="grid tiles">
             <Link className="card tile" to={`/sales?shop=${shopOfTill}&till=${sum.till_id}`}><div className="small muted">Sales since {fmtTime(sum.since, true)}</div><div className="figure">{money(Number(sum.sales_cents))}</div><div className="small muted">{sum.sales_count} sales · {sum.voids_count} voided</div></Link>
             <Link className="card tile" to={`/sales?shop=${shopOfTill}&till=${sum.till_id}&method=cash`}><div className="small muted">Cash taken</div><div className="figure">{money(Number(sum.cash_cents))}</div><div className="small muted">less {money(Number(sum.cash_refunds_cents))} cash refunds{Number(sum.tab_cash_cents ?? 0) > 0 ? ` · incl. ${money(Number(sum.tab_cash_cents))} tab payments` : ""}</div></Link>
