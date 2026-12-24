@@ -13,6 +13,9 @@ export const needsChecking = (s: UnsureSale, tillId: string, now: number) =>
 /** Still something to find out or put right, so the device has to stay the till that made it. */
 export const needsAction = (s: { tillId: string; outcome?: string }, tillId: string) => s.tillId === tillId && s.outcome !== "saved";
 
+export const closeLostNote = (list: UnsureSale[], ref: string): UnsureSale[] =>
+  list.flatMap((x) => (x.ref !== ref ? [x] : x.takenCents > 0 ? [{ ...x, outcome: "lost" as const }] : []));
+
 /** What a person has to know about a sale whose cart is gone. */
 export function unsureMessage(s: UnsureSale, money: (cents: number) => string, tillId = s.tillId): string {
   const sale = `${money(s.totalCents)} for ${s.who}`;

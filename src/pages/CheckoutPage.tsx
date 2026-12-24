@@ -7,7 +7,7 @@ import { money, per, qty as fmtQty, STRAIN_LABEL, type FoundProduct } from "../l
 import { fullName, STATUS_LABEL, type Member } from "../lib/members";
 import { cartTotals, fmtTime, grams, isNetworkError, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt, qtyCents } from "../lib/checkout";
 import { useNet, isOnline, reportNetwork } from "../lib/net";
-import { forgetUnsure, keepOutcome, noteUnsure, settleLeftBehind, settleSale, useUnsure } from "../lib/unsureSales";
+import { closeLost, forgetUnsure, noteUnsure, settleLeftBehind, settleSale, useUnsure } from "../lib/unsureSales";
 import { unsureMessage } from "../lib/unsureRules";
 import { getSnapshot, queueSale, recordSaleInSnapshot, refreshSnapshot, searchSnapshot, searchSnapshotMembers, snapshotAllowance, useOutbox, type Snapshot } from "../lib/offline";
 import Icon from "../components/Icon";
@@ -373,9 +373,8 @@ export default function CheckoutPage() {
     if (refNow.current !== asked) return void settleLeftBehind(till.tillId, refNow.current); // cleared meanwhile: reported next to the new cart
     if (findErr) return setError(friendlyError(findErr));
     if (first === undefined) return;
-    const taken = unsureSales.find((s) => s.ref === asked)?.takenCents ?? 0;
-    if (first || !taken) await forgetUnsure(asked);
-    else await keepOutcome(asked, "lost"); // money was taken: that stays on screen until someone ticks it off
+    if (first) await forgetUnsure(asked);
+    else await closeLost(asked); // if money was taken, that stays on screen until someone ticks it off
     if (refNow.current !== asked) return;
     setUnsure("");
     if (first) {

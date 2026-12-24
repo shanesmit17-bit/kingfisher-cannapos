@@ -6,7 +6,7 @@ import { supabase } from "./supabase";
 import { isNetworkError } from "./checkout";
 import { reportNetwork } from "./net";
 import { changeKv, readKv } from "./offline";
-import { needsChecking, type UnsureSale } from "./unsureRules";
+import { closeLostNote, needsChecking, type UnsureSale } from "./unsureRules";
 
 export interface SettledSale { id: string; sale_no: string; total_cents: number; change_cents: number }
 
@@ -27,6 +27,9 @@ export const noteUnsure = (s: UnsureSale) => change((list) => [...list.filter((x
 export const keepOutcome = (ref: string, outcome: "saved" | "lost", saleNo?: string) =>
   change((list) => list.map((x) => (x.ref === ref ? { ...x, outcome, saleNo } : x))).catch(() => undefined);
 export const forgetUnsure = (ref: string) => change((list) => list.filter((x) => x.ref !== ref)).catch(() => undefined);
+
+/** The cart is still on screen and gets paid again, so only cash or card already taken needs a follow-up. Decided on what is stored, not on what is loaded. */
+export const closeLost = (ref: string) => change((list) => closeLostNote(list, ref)).catch(() => undefined);
 
 /** Asks the server for the final answer. `undefined`: no answer yet. `null`: it did not go through, and never will. */
 export async function settleSale(tillId: string, ref: string): Promise<{ sale?: SettledSale | null; error?: unknown }> {

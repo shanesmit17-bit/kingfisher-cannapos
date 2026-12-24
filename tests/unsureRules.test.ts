@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { needsAction, needsChecking, unsureMessage, type UnsureSale } from "../src/lib/unsureRules.ts";
+import { closeLostNote, needsAction, needsChecking, unsureMessage, type UnsureSale } from "../src/lib/unsureRules.ts";
 
 const at = "2026-12-24T10:00:00Z", t0 = Date.parse(at);
 const s: UnsureSale = { ref: "r", tillId: "t1", orgId: "A", who: "Sam M", at, totalCents: 25000, takenCents: 5000 };
@@ -28,4 +28,10 @@ test("a device stays the till that made the sale until it is found or a person h
 
 test("if the till was removed elsewhere, the note says where to look", () => {
   assert.match(unsureMessage(s, money, "t2"), /Look for it under Sales.*R50 in cash or card/);
+});
+
+test("closing a lost sale keeps the note only when cash or card was taken, and never touches other notes", () => {
+  const other = { ...s, ref: "o" };
+  assert.deepEqual(closeLostNote([s, other], "r"), [{ ...s, outcome: "lost" }, other]);
+  assert.deepEqual(closeLostNote([{ ...s, takenCents: 0 }, other], "r"), [other]);
 });
