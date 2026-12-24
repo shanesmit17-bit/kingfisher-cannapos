@@ -8,6 +8,7 @@ import { supabase, friendlyError } from "./supabase";
 import { isNetworkError, shopYmd, type Allowance, type PayMethod } from "./checkout";
 import type { Category, FoundProduct, SellBy } from "./products";
 import { isOnline, reportNetwork } from "./net";
+import { ownSale, sendableHere, type Me } from "./outboxRules";
 
 export interface SnapProduct extends FoundProduct { counts_to_limit: boolean; grams_per_unit: number | null; vat_rate: number }
 export interface SnapMember {
@@ -191,14 +192,6 @@ export function useOutbox(): OutboxSale[] {
 }
 void getOutbox().then(emit);
 
-/** Sales a manager can send from this till: its own, and ones left behind by an earlier till of the same shop on this device. */
-export const sendableHere = (o: OutboxSale, till: { tillId: string; shopId: string }) =>
-  o.tillId === till.tillId || (!!o.shopId && o.shopId === till.shopId);
-
-/** Only the business that made a waiting sale may see it, send it or remove it. */
-export const ownSale = (o: OutboxSale, orgId: string, tillId: string | undefined) =>
-  (o.orgId ? o.orgId === orgId : !!tillId && o.tillId === tillId);
-
 /** Sales queued before they carried their business and shop: look those up from the till that made them. Unknown tills stay unknown. */
 export async function identifyOrigins(orgId: string): Promise<void> {
   const ids = [...new Set((await getOutbox()).filter((o) => !o.orgId).map((o) => o.tillId))];
@@ -232,9 +225,9 @@ export function syncOutbox(staffId: string, tillId: string): Promise<number> {
 }
 
 /** A manager or owner sends everyone's waiting sales on this device. Each stays with the person and the till (drawer) that made it. */
-export async function sendAllWaiting(till: { tillId: string; shopId: string }): Promise<number> {
+export async function sendAllWaiting(till: { tillId: string; shopId: string }, me: Me): Promise<number> {
   if (syncing) await syncing.catch(() => 0);
-  return send((o) => sendableHere(o, till), (o) => ({ ...salePayload(o), till_id: till.tillId, sold_till: o.tillId, sold_by: o.staffId }));
+  return send((o) => ownSale(o, me) && sendableHere(o, till), (o) => ({ ...salePayload(o), till_id: till.tillId, sold_till: o.tillId, sold_by: o.staffId }));
 }
 
 function send(pick: (o: OutboxSale) => boolean, payload: (o: OutboxSale) => object): Promise<number> {

@@ -785,6 +785,12 @@ select pg_temp.check((select staff_id::text = current_setting('t.owner') from pu
   'offline_at', now() - interval '30 minutes', 'sold_by', gen_random_uuid(),
   'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
   'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))), 'an unknown seller falls back to the manager');
+-- A sale whose connection dropped: found if it was saved, otherwise its reference is closed for good.
+select pg_temp.check((public.settle_sale(current_setting('t.till2')::uuid, (select client_ref from sales where id = current_setting('t.os5')::uuid)) ->> 'id') = current_setting('t.os5'), 'a dropped sale that was saved is found');
+select set_config('t.gone', gen_random_uuid()::text, false);
+select pg_temp.check(public.settle_sale(current_setting('t.till2')::uuid, current_setting('t.gone')::uuid) is null, 'a dropped sale that never arrived is not found');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', %L, 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.gone'), current_setting('t.m1'), current_setting('t.p2')), '%was cancelled%'), 'and can no longer turn up later');
+select pg_temp.check(pg_temp.fails('select * from private.cancelled_sales'), 'closed references are not readable');
 -- The sale stays on the till (drawer) that made it, whichever till of the shop sends it.
 begin;
 create function pg_temp.left_behind(p_from uuid) returns public.sales language sql as $f$

@@ -5,7 +5,8 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, toCents } from "../lib/products";
 import { fmtTime } from "../lib/checkout";
-import { sendableHere, useOutbox } from "../lib/offline";
+import { useOutbox } from "../lib/offline";
+import { sendableHere } from "../lib/outboxRules";
 import CashUpApprove from "../components/CashUpApprove";
 
 interface Summary { till_id: string; till_name: string; since: string; sales_count: number; sales_cents: number; vat_cents: number; cash_cents: number; card_cents: number; account_cents: number; cash_refunds_cents: number; refunds_cents: number; voids_count: number; last_sale_at: string | null; tab_cash_cents?: number; tab_card_cents?: number }

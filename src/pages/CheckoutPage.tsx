@@ -352,18 +352,21 @@ export default function CheckoutPage() {
   }
 
   // Did the sale that lost its connection reach the server? Runs by itself as soon as the till is online.
+  // "No" is final: the server waits for a sale still being saved and refuses this reference from then on, so the
+  // replacement gets a new one and the first try can't turn up later.
   async function checkHeld() {
-    if (!held || checking || !isOnline()) return;
+    if (!held || checking || !till || !isOnline()) return;
     setChecking(true); setError("");
-    const { data: first, error: findErr } = await supabase.from("sales").select("id,sale_no,total_cents,change_cents").eq("client_ref", ref).maybeSingle();
+    const { data, error: findErr } = await supabase.rpc("settle_sale", { p_till_id: till.tillId, p_ref: ref });
     setChecking(false);
     if (findErr) { if (isNetworkError(findErr)) reportNetwork(false); else setError(friendlyError(findErr)); return; }
+    const first = data as SavedSale | null;
     setUnsure("");
     if (first) {
       lastCash.current = false;
-      finish(first as SavedSale, true);
+      finish(first, true);
       setNotice(`Sale ${first.sale_no} had already gone through the first time, so nothing was charged again.`);
-    } else setNotice("That sale did not go through and nothing was charged. Take payment again.");
+    } else { setRef(newRef()); setNotice("That sale did not go through and nothing was charged. Take payment again."); }
   }
   useEffect(() => { if (held && net && token) void checkHeld(); }, [held, net, token]); // eslint-disable-line react-hooks/exhaustive-deps
 

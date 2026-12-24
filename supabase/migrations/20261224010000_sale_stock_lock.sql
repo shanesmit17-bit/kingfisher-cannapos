@@ -3,6 +3,16 @@
 -- 2. A manager can send offline sales left behind by a budtender who no longer signs in; the seller and the till
 --    (drawer) it was made on stay on the sale.
 -- 3. The receipt says how much of each line was already refunded; market orders round per line, like the cart.
+-- References the till gave up on after a dropped connection: a first try that arrives late is refused.
+create table private.cancelled_sales (
+  ref              uuid primary key,
+  organisation_id  uuid not null references public.organisations(id) on delete cascade,
+  created_at       timestamptz not null default now()
+);
+create index cancelled_sales_org_idx on private.cancelled_sales (organisation_id);
+alter table private.cancelled_sales enable row level security;
+revoke all on private.cancelled_sales from public, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION public.create_sale(p jsonb)
  RETURNS sales
  LANGUAGE plpgsql
@@ -71,6 +81,9 @@ begin
       raise exception 'This sale reference was already used. Start the sale again.';
     end if;
     return v_existing;
+  end if;
+  if exists (select 1 from private.cancelled_sales where ref = v_ref) then
+    raise exception 'This sale was cancelled after its connection dropped. Start the sale again.';
   end if;
 
   if coalesce(jsonb_typeof(p -> 'lines'), '') <> 'array' or jsonb_array_length(p -> 'lines') = 0 then raise exception 'The cart is empty'; end if;
@@ -315,3 +328,26 @@ begin
   if jsonb_array_length(v_out) = 0 then raise exception 'Nothing in your cart is on the market any more'; end if;
   return v_out;
 end $$;
+
+-- The connection dropped while a sale was being sent: did it get through? Waits for a sale that is still being saved
+-- (same lock as create_sale). If there is none, the reference is closed, so "no" stays "no" and the till can safely take
+-- the payment again.
+create or replace function public.settle_sale(p_till_id uuid, p_ref uuid)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare v_till public.tills; v_me public.staff := public.current_staff(); v_s public.sales;
+begin
+  v_till := private.check_till(p_till_id);
+  if p_ref is null then raise exception 'Missing sale reference'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_ref::text, 0));
+  select * into v_s from public.sales where client_ref = p_ref;
+  if v_s.id is not null then
+    if v_s.till_id <> v_till.id then raise exception 'This sale reference was already used. Start the sale again.'; end if;
+    return jsonb_build_object('id', v_s.id, 'sale_no', v_s.sale_no, 'total_cents', v_s.total_cents, 'change_cents', v_s.change_cents);
+  end if;
+  insert into private.cancelled_sales (ref, organisation_id) values (p_ref, v_me.organisation_id) on conflict do nothing;
+  return null;
+end $$;
+revoke all on function public.settle_sale(uuid, uuid) from public, anon;
+grant execute on function public.settle_sale(uuid, uuid) to authenticated;
