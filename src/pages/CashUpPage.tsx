@@ -5,7 +5,9 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, toCents } from "../lib/products";
 import { fmtTime } from "../lib/checkout";
-import { getOutbox, useOutbox } from "../lib/offline";
+import { getOutbox, unsentWarning, useOutbox } from "../lib/offline";
+import { useUnsure } from "../lib/unsureSales";
+import { needsAction } from "../lib/unsureRules";
 import { sendableHere } from "../lib/outboxRules";
 import CashUpApprove from "../components/CashUpApprove";
 
@@ -39,6 +41,8 @@ export default function CashUpPage() {
   const countWaiting = (list: typeof outbox, active: string[] | null) => list.filter((o) => o.tillId === tillId
     || (device?.tillId === tillId && sendableHere(o, device) && !active?.includes(o.tillId))).length;
   const waiting = countWaiting(outbox, activeIds);
+  // An on-account or points sale whose connection dropped can have put cash in this drawer that the server doesn't know about.
+  const dropped = useUnsure().some((s) => needsAction(s, tillId));
   /** Asked again right before finishing: a till can be removed elsewhere while this page is open. No answer: count everything. */
   const readActive = useCallback(async () => {
     const { data } = await supabase.from("tills").select("id").is("revoked_at", null);
@@ -95,6 +99,8 @@ export default function CashUpPage() {
     if (variance === null || !sumOk || !cardOk || !acctOk) return;
     setBusy(true); setError("");
     if (countWaiting(await getOutbox(), await readActive()) > 0) { setBusy(false); return; } // the notice above says why
+    const why = await unsentWarning(tillId); // straight from storage, and it also blocks when storage can't be read
+    if (why) { setBusy(false); return setError(why); }
     const { data, error: err } = await supabase.rpc("cash_up_till", { p_till_id: sum!.till_id, p_float_cents: floatC, p_counted_cash_cents: countedC, p_card_counted_cents: Number.isFinite(cardC) ? cardC : null, p_account_counted_cents: Number.isFinite(acctC) ? acctC : null, p_notes: notes });
     setBusy(false);
     if (err) return setError(friendlyError(err));
@@ -122,6 +128,7 @@ export default function CashUpPage() {
       </div>
       {error && <div className="error" role="alert">{error}</div>}
       {waiting > 0 && <div className="error" role="alert">{waiting} offline {waiting === 1 ? "sale from this till hasn't" : "sales from this till haven't"} reached the server yet. Their cash is in the drawer, so cash-up waits until they've sent (tap the "waiting to send" button at the top).</div>}
+      {dropped && <div className="error" role="alert">A sale on this till lost its connection, and cash from it may be in the drawer. Cash-up waits until that's sorted: <Link to="/checkout">open Checkout</Link>, do what the message at the top says and tap Done.</div>}
 
       {sumOk && sum && (
         <>
@@ -154,7 +161,7 @@ export default function CashUpPage() {
             {acctVar !== null && <div className={`pay-change ${acctVar === 0 ? "" : "short"}`}><span>{acctVar === 0 ? "Account matches" : acctVar > 0 ? "Account over by" : "Account short by"}</span><span className="mono">{money(Math.abs(acctVar))}</span></div>}
             {((variance ?? 0) !== 0 || (cardVar ?? 0) !== 0 || (acctVar ?? 0) !== 0) && <p className="small muted">A difference needs a manager or owner to approve it. You can do that right after saving, or it waits in Approvals.</p>}
             <div className="field"><label htmlFor="nt">Notes (optional)</label><input id="nt" className="input" placeholder="e.g. R20 note torn, kept in drawer" value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
-            <button className="btn primary" disabled={busy || variance === null || !cardOk || !acctOk || cardVar === null || acctVar === null || waiting > 0} onClick={() => void submit()}>{busy ? "Saving…" : "Finish cash-up"}</button>
+            <button className="btn primary" disabled={busy || variance === null || !cardOk || !acctOk || cardVar === null || acctVar === null || waiting > 0 || dropped} onClick={() => void submit()}>{busy ? "Saving…" : "Finish cash-up"}</button>
             <p className="small muted">After cash-up a new period starts on this till. Sales before it can only be refunded, not voided.</p>
           </div>
         </>

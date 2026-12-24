@@ -149,9 +149,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const staffId = state.status === "ready" ? state.staff.id : "";
   const userId = state.status === "ready" ? state.session.user.id : "";
   const lock = useCallback(async () => {
+    const before = unlocks.current;
     // Signing out without internet would leave nobody able to sign back in, so lock with the PIN instead.
     if (staffCode && canPinUnlock(staffCode)) {
-      const before = unlocks.current;
       const online = await reachable();
       if (before !== unlocks.current) return;
       if (!online) {
@@ -168,6 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const till = getTill();
     if (staffId && till) await syncOutbox(staffId, till.tillId).catch(() => 0);
+    if (before !== unlocks.current) return; // the right PIN was entered while the waiting sales were being sent
     await signOut();
   }, [staffCode, staffId, userId, signOut]);
   const unlock = useCallback(() => { unlocks.current++; keepLock(null); markActive(); setLocked(false); }, []);

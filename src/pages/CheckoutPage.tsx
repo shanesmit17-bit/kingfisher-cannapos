@@ -64,6 +64,7 @@ export default function CheckoutPage() {
   const [busy, setBusy] = useState(false);
   const refNow = useRef(ref); // the cart on screen now: an answer about an earlier one must not touch it
   refNow.current = ref;
+  const sending = useRef(""); // the on-account or points sale being sent right now
   const unsureSales = useUnsure();
   // (Also when the page was reloaded while it was being sent: the device's own note says so.)
   const held = unsure === ref || (!busy && unsureSales.some((s) => s.ref === ref)); // until we know, this sale can't be changed or paid another way
@@ -100,13 +101,17 @@ export default function CheckoutPage() {
   const { points } = useMemberPoints(offline ? null : member?.id ?? null);
   const [payingTab, setPayingTab] = useState(false);
   const [snap, setSnap] = useState<Snapshot | null>(null);
+  useEffect(() => { if (held) setPaying(null); }, [held]); // found out late (another tab, a slow read): no money for it now
   const outbox = useOutbox();
   const mSeq = useRef(0);
 
-  useEffect(() => {
+  // While an on-account or points sale is being sent, the saved cart already counts as unsure: if the page closes before the
+  // answer, the restored cart starts out held, whether or not the device's own notes can be read by then.
+  const saveCart = () => {
     if (!staffId || !till) return;
-    sessionStorage.setItem(CART_KEY, JSON.stringify({ staffId, tillId: till.tillId, lines, member: member && slimMember(member), ref, unsure: unsure === ref } satisfies Saved));
-  }, [lines, member, ref, unsure, staffId, till?.tillId]); // eslint-disable-line react-hooks/exhaustive-deps
+    sessionStorage.setItem(CART_KEY, JSON.stringify({ staffId, tillId: till.tillId, lines, member: member && slimMember(member), ref, unsure: unsure === ref || sending.current === ref } satisfies Saved));
+  };
+  useEffect(saveCart, [lines, member, ref, unsure, staffId, till?.tillId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const applySnap = useCallback((s: Snapshot | null) => {
     setSnap(s);
@@ -335,15 +340,18 @@ export default function CheckoutPage() {
     setBusy(true); setPayError(""); setError("");
     const needsNet = draft.payments.some((x) => x.method === "account" || x.method === "points");
     const stop = (msg: string) => { setBusy(false); setPayError(msg); };
+    const sent = () => { if (!sending.current) return; sending.current = ""; try { saveCart(); } catch { /* storage full: the cart just isn't kept */ } };
     if (!isOnline()) {
       if (needsNet) return stop("On-account and points payments need the internet. Take cash or card, or wait for the connection.");
       return saveOffline(draft);
     }
-    if (needsNet && till && state.status === "ready") try { await noteUnsure({ ref: draft.ref, tillId: till.tillId, orgId: state.staff.organisation_id, who: member ? fullName(member) : "a walk-in", at: new Date().toISOString(), totalCents: totals.total,
+    if (needsNet && till && state.status === "ready") try { sending.current = draft.ref; saveCart(); await noteUnsure({ ref: draft.ref, tillId: till.tillId, orgId: state.staff.organisation_id, who: member ? fullName(member) : "a walk-in", at: new Date().toISOString(), totalCents: totals.total,
       takenCents: draft.payments.filter((x) => x.method !== "account" && x.method !== "points").reduce((a, x) => a + x.amount_cents, 0) });
-    } catch { return stop("This tablet couldn't store the sale (storage full or private browsing), so on-account and points payments don't work on it now. Take cash or card."); }
+    } catch { sent(); return stop("This tablet couldn't store the sale (storage full or private browsing), so on-account and points payments don't work on it now. Take cash or card."); }
     const { data, error: err } = await supabase.rpc("create_sale", { p: draft.payload });
     if (needsNet && !(err && isNetworkError(err))) await forgetUnsure(draft.ref);
+    if (err && !isNetworkError(err)) sent(); // refused: the cart can be paid another way
+    else sending.current = ""; // saved: the cart is cleared below. Dropped: it is held below
     if (err) {
       if (isNetworkError(err)) {
         // We can't tell whether the sale reached the server. Keep it on the till and send it again later with the same
@@ -374,7 +382,8 @@ export default function CheckoutPage() {
     if (findErr) return setError(friendlyError(findErr));
     if (first === undefined) return;
     if (first) await forgetUnsure(asked);
-    else await closeLost(asked); // if money was taken, that stays on screen until someone ticks it off
+    else try { await closeLost(asked); } // if money was taken, that stays on screen until someone ticks it off
+    catch { return setError("That sale did not go through, but this tablet couldn't store that. Don't take payment yet. Reload the page and tap Check the sale."); }
     if (refNow.current !== asked) return;
     setUnsure("");
     if (first) {

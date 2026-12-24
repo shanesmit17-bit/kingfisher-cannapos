@@ -28,8 +28,9 @@ export const keepOutcome = (ref: string, outcome: "saved" | "lost", saleNo?: str
   change((list) => list.map((x) => (x.ref === ref ? { ...x, outcome, saleNo } : x))).catch(() => undefined);
 export const forgetUnsure = (ref: string) => change((list) => list.filter((x) => x.ref !== ref)).catch(() => undefined);
 
-/** The cart is still on screen and gets paid again, so only cash or card already taken needs a follow-up. Decided on what is stored, not on what is loaded. */
-export const closeLost = (ref: string) => change((list) => closeLostNote(list, ref)).catch(() => undefined);
+/** The cart is still on screen and gets paid again, so only cash or card already taken needs a follow-up. Decided on what is stored, not on what is loaded.
+ *  Throws when it can't be stored: the sale must then stay held, or the reminder about that money would be lost. */
+export const closeLost = (ref: string) => change((list) => closeLostNote(list, ref));
 
 /** Asks the server for the final answer. `undefined`: no answer yet. `null`: it did not go through, and never will. */
 export async function settleSale(tillId: string, ref: string): Promise<{ sale?: SettledSale | null; error?: unknown }> {

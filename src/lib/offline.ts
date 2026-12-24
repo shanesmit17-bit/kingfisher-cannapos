@@ -211,13 +211,14 @@ export async function identifyOrigins(): Promise<void> {
   if (tills.length) await changeOutbox((list) => stampOrigins(list, tills));
 }
 
-/** Why this device must not stop being a till yet: its waiting sales would be left behind. Null when nothing is waiting. */
+/** Why this device must not stop being a till, or finish its cash-up, yet: a sale on it still has to be sent or followed up. Null when nothing is waiting. */
 export async function unsentWarning(tillId: string): Promise<string | null> {
-  const n = (await getOutbox()).filter((o) => o.tillId === tillId).length;
+  // Read from storage itself: getOutbox falls back to what this tab last saw, and an empty list there proves nothing.
+  let queued: OutboxSale[], notes: { tillId: string; outcome?: string }[];
+  try { queued = (await kvGet<OutboxSale[]>(OUTBOX)) ?? []; notes = (await kvGet<typeof notes>("unsure")) ?? []; }
+  catch { return "This device can't read its own storage right now, so we can't tell if a sale is still waiting on it. Reload the page and try again."; }
+  const n = queued.filter((o) => o.tillId === tillId).length;
   if (!n) {
-    let notes: { tillId: string; outcome?: string }[];
-    try { notes = (await kvGet<typeof notes>("unsure")) ?? []; }
-    catch { return "This device can't read its own storage right now, so we can't tell if a sale is still waiting on it. Reload the page and try again."; }
     return notes.some((x) => needsAction(x, tillId))
       ? "A sale on this till lost its connection and still needs a follow-up. Open Checkout while the till is online, do what the message at the top says and tap Done, then try again."
       : null;
