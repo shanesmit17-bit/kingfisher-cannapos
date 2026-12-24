@@ -8,7 +8,7 @@ import { supabase, friendlyError } from "./supabase";
 import { isNetworkError, shopYmd, type Allowance, type PayMethod } from "./checkout";
 import type { Category, FoundProduct, SellBy } from "./products";
 import { isOnline, reportNetwork } from "./net";
-import { ownSale, sendableHere, type Me } from "./outboxRules";
+import { ownSale, sendableHere, stampOrigins, type Me } from "./outboxRules";
 
 export interface SnapProduct extends FoundProduct { counts_to_limit: boolean; grams_per_unit: number | null; vat_rate: number }
 export interface SnapMember {
@@ -193,13 +193,13 @@ export function useOutbox(): OutboxSale[] {
 void getOutbox().then(emit);
 
 /** Sales queued before they carried their business and shop: look those up from the till that made them. Unknown tills stay unknown. */
-export async function identifyOrigins(orgId: string): Promise<void> {
+export async function identifyOrigins(): Promise<void> {
   const ids = [...new Set((await getOutbox()).filter((o) => !o.orgId).map((o) => o.tillId))];
   if (!ids.length || !isOnline()) return;
-  // The database only returns tills this person may see, so whatever comes back is this business's.
-  const { data } = await supabase.from("tills").select("id,shop_id").in("id", ids);
-  const shopOf = new Map(((data ?? []) as { id: string; shop_id: string }[]).map((t) => [t.id, t.shop_id]));
-  if (shopOf.size) await changeOutbox((list) => list.map((o) => (!o.orgId && shopOf.has(o.tillId) ? { ...o, orgId, shopId: shopOf.get(o.tillId)! } : o)));
+  const { data } = await supabase.from("tills").select("id,shop_id,shops!inner(organisation_id)").in("id", ids);
+  const tills = ((data ?? []) as unknown as { id: string; shop_id: string; shops: { organisation_id: string } }[])
+    .map((t) => ({ id: t.id, shopId: t.shop_id, orgId: t.shops.organisation_id }));
+  if (tills.length) await changeOutbox((list) => stampOrigins(list, tills));
 }
 
 /** Why this device must not stop being a till yet: its waiting sales would be left behind. Null when nothing is waiting. */

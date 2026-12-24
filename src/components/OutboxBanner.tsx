@@ -19,7 +19,7 @@ export default function OutboxBanner() {
   const all = state.status === "ready" ? outbox.filter((o) => ownSale(o, state.staff)) : [];
   const [open, setOpen] = useState(false);
   const unknown = outbox.some((o) => !o.orgId);
-  useEffect(() => { if (orgId && online && unknown) void identifyOrigins(orgId).catch(() => undefined); }, [orgId, online, unknown]);
+  useEffect(() => { if (orgId && online && unknown) void identifyOrigins().catch(() => undefined); }, [orgId, online, unknown]);
   if (state.status !== "ready" || !till || all.length === 0) return null;
   const me = state.staff;
   const lead = me.role === "owner" || me.role === "manager";
