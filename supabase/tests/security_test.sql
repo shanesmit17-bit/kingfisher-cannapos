@@ -40,6 +40,8 @@ select pg_temp.check((public.admin_create_staff(current_setting('t.owner')::uuid
 select public.admin_create_staff(current_setting('t.owner')::uuid, '00000000-0000-0000-0000-0000000000c1', current_setting('t.shop')::uuid, 'Mia', 'manager', 'mgr@example.com', '654321');
 select set_config('t.bud', (select id::text from staff where role = 'budtender'), false);
 select set_config('t.bud_code', (select staff_code from staff where role = 'budtender'), false);
+-- Same shape as isStaffCode in supabase/functions/_shared/staffCode.ts: a code outside it can't sign in on a till.
+select pg_temp.check((select bool_and(staff_code ~ '^[A-Z]{2,4}-?[0-9]{2,10}$') from staff), 'every staff ID passes the till sign-in shape check');
 reset role;
 
 set role authenticated;

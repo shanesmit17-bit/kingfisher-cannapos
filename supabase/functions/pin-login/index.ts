@@ -3,6 +3,7 @@
 // 2. On success we mint a one-time sign-in token that the till exchanges for a normal session.
 import { createClient } from "npm:@supabase/supabase-js@2.87.0";
 import { json, preflight, SECRET_KEY, readObject } from "../_shared/http.ts";
+import { isStaffCode } from "../_shared/staffCode.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, SECRET_KEY(), {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -21,7 +22,7 @@ Deno.serve(async (req) => {
   const tillId = String(body.till_id ?? "");
   const tillSecret = String(body.till_secret ?? "");
 
-  if (!/^[A-Z]{2,4}-\d{4,}$/.test(staffCode) || !/^\d{6}$/.test(pin) || !UUID.test(tillId) || !/^[0-9a-f]{64}$/.test(tillSecret)) {
+  if (!isStaffCode(staffCode) || !/^\d{6}$/.test(pin) || !UUID.test(tillId) || !/^[0-9a-f]{64}$/.test(tillSecret)) {
     return json(req, { error: "Staff ID or PIN is wrong" }, 401);
   }
 
