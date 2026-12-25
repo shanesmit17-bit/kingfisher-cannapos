@@ -146,3 +146,30 @@ test("a try another tab saves while this one is writing its answer is not wiped 
     assert.ok(device.load().some((w) => w.ref === "other" && !w.doneAt));
   }
 });
+test("a refused retry keeps the first try, so what it did is still found later", async () => {
+  const { s, rpc } = server(); let access = true;
+  const send = onceSender(async (fn, args) => (access ? rpc(fn, args) : { data: null, error: { message: "Not your shop.", code: "P0001" }, status: 400 }), () => assert.fail("no question for a retry"));
+  s.drop = [{ reach: true, as: lost }];
+  await send("f1", "order", { a: 1 });
+  access = false;
+  assert.equal((await send("f1", "order", { a: 1 })).error?.message, "Not your shop.");
+  access = true;
+  assert.equal((await send("f1", "order", { a: 1 })).data, 1);
+  assert.equal(s.n, 1);
+});
+test("a first send refused while its retry is still under way doesn't forget the try", async () => {
+  const { s, rpc } = server(); const device = newDevice(); let refuse = () => {}; let first = true;
+  const slow: OnceDeps["rpc"] = (fn, args) => {
+    if (!first) return rpc(fn, args);
+    first = false;
+    return new Promise((r) => { refuse = () => r({ data: null, error: { message: "Not enough stock", code: "P0001" }, status: 400 }); });
+  };
+  const send = onceSender(slow, () => assert.fail("no question for a retry"), device);
+  const a = send("f1", "order", { a: 1 });
+  while (first) await new Promise((r) => setImmediate(r));
+  s.drop = [{ reach: true, as: lost }];
+  await send("f1", "order", { a: 1 }); // goes through, but its answer is lost
+  refuse(); await a;
+  assert.equal((await send("f1", "order", { a: 1 })).data, 1);
+  assert.equal(s.n, 1);
+});

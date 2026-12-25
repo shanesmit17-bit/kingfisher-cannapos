@@ -10,7 +10,7 @@ export interface OnceError { message: string; code?: string }
 export interface OnceResult { data: unknown; error: OnceError | null; status?: number }
 type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<OnceResult>;
 /** A try without an answer yet, or answered (`doneAt`) a moment ago: someone who pressed before that answer didn't know it. `sum` is a fingerprint of the details: they can hold member ids, which aren't kept on the device. */
-export interface Waiting { form: string; fn: string; sum: string; ref: string; at: number; doneAt?: number }
+export interface Waiting { form: string; fn: string; sum: string; ref: string; at: number; doneAt?: number; retried?: boolean }
 /** `put` throws when the device can't store it. */
 export interface OnceStore { load: () => Waiting[]; put: (w: Waiting) => void; remove: (ref: string) => void }
 
@@ -51,7 +51,7 @@ export interface OnceDeps {
 export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) {
   const old = (w: Waiting) => w.at <= Date.now() - KEEP_MS || (!!w.doneAt && w.doneAt < Date.now() - DONE_MS);
   const waiting = () => store.load().filter((w) => { if (old(w)) store.remove(w.ref); return !old(w); });
-  // Both only touch their own try, so they are safe outside the lock.
+  // Both only touch their own try, never someone else's.
   const drop = (w: Waiting) => store.remove(w.ref);
   const answered = (w: Waiting) => { try { store.put({ ...w, doneAt: Date.now() }); } catch { /* it stays listed: the server is asked about it again */ } };
 
@@ -63,7 +63,11 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
       if (same || w.form === form) mine.push({ w, same });
     }
     const retry = mine.find((x) => x.same && x.w.form === form);
-    if (retry) return { w: retry.w };
+    if (retry) {
+      const w = { ...retry.w, retried: true };
+      try { store.put(w); } catch { return { answer: { data: null, error: { message: NO_STORAGE, code: "P0001" } } }; }
+      return { w };
+    }
     for (const { w, same } of mine) {
       const { data, error } = await rpc("settle_once", { p_ref: w.ref });
       if (error) return { answer: { data: null, error } };
@@ -95,7 +99,12 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
     const res = await rpc(fn, { p_ref: go.w.ref, ...args });
     // Only the database itself answers with a code. Anything else (no connection, a gateway page) leaves it open.
     if (!res.error) answered(go.w);
-    else if (res.error.code && res.status !== 0) drop(go.w);
+    // A refusal settles a try that was sent once. After a retry it says nothing about the sends before it (the person may have
+    // lost access to the shop since), so the try stays listed. In turn with `prepare`, which marks a retry; the answer needn't wait for it.
+    else if (res.error.code && res.status !== 0) {
+      const { ref } = go.w;
+      void lock(async () => { const w = waiting().find((x) => x.ref === ref); if (w && !w.retried) drop(w); }).catch(() => { /* it stays listed */ });
+    }
     return res;
   };
 }
