@@ -13,6 +13,31 @@ export const supabase = createClient(url, key || "not-configured", {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "implicit" },
 });
 
+/** Finishes a PIN sign-in. The new session claims its PIN entry before it becomes this device's session. If a later PIN
+ *  entry elsewhere replaces it after that, AuthProvider's session check (on opening and every minute) signs it out. */
+export async function finishPinSignIn(tokenHash: string, entry: string): Promise<void> {
+  const once = createClient(url, key || "not-configured", {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "cannapos-pin-sign-in" },
+  });
+  try {
+    const { data, error } = await once.auth.verifyOtp({ token_hash: tokenHash, type: "magiclink" });
+    if (error) throw error;
+    if (!data.session) throw new Error("Sign-in failed. Try again.");
+    const { data: claimed, error: claimErr } = await once.rpc("claim_pin_session", { p_entry: entry });
+    if (claimErr || claimed !== true) {
+      await once.auth.signOut({ scope: "local" }).catch(() => undefined);
+      throw claimErr ?? new Error("This staff ID just signed in on another till. Enter the PIN again to use this one.");
+    }
+    const { error: setErr } = await supabase.auth.setSession(data.session);
+    if (setErr) {
+      await once.auth.signOut({ scope: "local" }).catch(() => undefined);
+      throw new Error("Sign-in didn't finish. Enter the PIN again.");
+    }
+  } finally {
+    await once.auth.stopAutoRefresh(); // also removes the page listener this client added
+  }
+}
+
 export type Role = "owner" | "manager" | "budtender" | "support";
 
 export interface Staff {
@@ -24,6 +49,9 @@ export interface Staff {
   full_name: string;
   role: Role;
   email: string | null;
+  phone?: string | null;
+  is_superuser?: boolean;
+  is_main_admin?: boolean;
   active: boolean;
   created_at: string;
 }
@@ -35,11 +63,24 @@ export interface Shop {
   code: string;
   address: string | null;
   vat_number: string | null;
+  timezone?: string;
+  legal_name?: string | null;
+  reg_number?: string | null;
+  licence_number?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  website?: string | null;
+  facebook?: string | null;
+  instagram?: string | null;
+  tiktok?: string | null;
+  whatsapp?: string | null;
+  opening_hours?: Record<string, string> | null;
+  archived_at?: string | null;
 }
 
 export function friendlyError(e: unknown): string {
   const msg = typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
-  if (/Failed to fetch|NetworkError/i.test(msg)) return "Can't reach the server. Check the internet connection and try again.";
+  if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) return "Can't reach the server. Check the internet connection and try again.";
   if (/Invalid login credentials/i.test(msg)) return "Email or password is wrong.";
   return msg.replace(/^.*?ERROR:\s*/, "");
 }

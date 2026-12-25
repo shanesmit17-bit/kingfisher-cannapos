@@ -23,9 +23,12 @@
 
 ## Security in one paragraph
 
-Every table has row-level security, so each shop only sees its own data, enforced by the database itself. Managers and
-owners need a code from an authenticator app every time they sign in; budtenders can only sign in with their PIN on a
-registered till, and a PIN locks for 15 minutes after 5 wrong tries. PIN and till secrets are stored as one-way hashes
+Every table has row-level security, enforced by the database itself. Shop operations (staff, tills, stock, cost prices,
+audit) are limited to the staff member's own shop; the owner sees all shops. Members belong to the business, so staff at
+any of its shops can look a member up (they can shop at every branch); ID documents are only viewable by approvers, and
+full ID numbers are never shown. Managers and owners need a code from an authenticator app every time they sign in;
+budtenders can only sign in with their PIN on a registered till (removing the till ends their session), and a PIN locks
+for 15 minutes after 5 wrong tries. PIN and till secrets are stored as one-way hashes
 that no app user can read. Every change is written to an audit log that nobody, the owner included, can edit or delete.
 
 See [docs/SETUP.md](docs/SETUP.md) to connect Supabase and Cloudflare.

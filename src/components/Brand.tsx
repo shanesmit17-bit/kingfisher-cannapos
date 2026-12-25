@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 
-export function BrandPanel({ product = "Checkout" }: { product?: string }) {
+/** The brand stage on the left of the sign-in, sign-up and supplier pages (compact header on phones). */
+export function BrandPanel({ sub = "Tills, stock, members and every branch, in one place." }: { sub?: string }) {
   return (
     <aside className="brand">
-      <span />
-      <img className="mark" src="/brand/kingfisher-mark-hd.webp" alt="KingFisher" width={1400} height={1309} />
-      <div>
-        <img className="wordmark" src="/brand/kingfisher-wordmark-dark.webp" alt="KingFisher" />
-        <div className="subline" style={{ marginTop: 14 }}>{product}</div>
+      <img className="mark" src="/brand/kingfisher-mark-hd.webp" alt="" width={1400} height={1309} />
+      <div className="foot">
+        <img className="wordmark" src="/brand/kingfisher-wordmark-dark.webp" alt="KingFisher CannaPOS" />
+        <p className="brand-tag">One Platform.<br /><span>Total Control.</span></p>
+        <p className="sub">{sub}</p>
       </div>
     </aside>
   );
