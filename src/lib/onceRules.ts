@@ -6,11 +6,13 @@
 //   a second one. The server is asked about the first try. If it went through, the person decides. If not, it can't turn up
 //   later any more.
 //   Saying no with changed details is not a success: what was changed was never sent, so the form must keep it.
+// - After a refused retry: also asked first, since an earlier send may have gone through.
 export interface OnceError { message: string; code?: string }
 export interface OnceResult { data: unknown; error: OnceError | null; status?: number }
 type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<OnceResult>;
 /** A try without an answer yet, or answered (`doneAt`) a moment ago: someone who pressed before that answer didn't know it. `sum` is a fingerprint of the details: they can hold member ids, which aren't kept on the device. */
-export interface Waiting { form: string; fn: string; sum: string; ref: string; at: number; doneAt?: number; retried?: boolean }
+/** `retried`: sent more than once. `refused`: a retry was refused, so whoever pressed it doesn't know if another send went through: the server is asked first. */
+export interface Waiting { form: string; fn: string; sum: string; ref: string; at: number; doneAt?: number; retried?: boolean; refused?: boolean }
 /** `put` throws when the device can't store it. */
 export interface OnceStore { load: () => Waiting[]; put: (w: Waiting) => void; remove: (ref: string) => void }
 
@@ -53,7 +55,10 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
   const waiting = () => store.load().filter((w) => { if (old(w)) store.remove(w.ref); return !old(w); });
   // Both only touch their own try, never someone else's.
   const drop = (w: Waiting) => store.remove(w.ref);
-  const answered = (w: Waiting) => { try { store.put({ ...w, doneAt: Date.now() }); } catch { /* it stays listed: the server is asked about it again */ } };
+  /** The person knows what became of it. */
+  const settled = (w: Waiting) => { try { store.put({ ...w, doneAt: Date.now() }); } catch { /* it stays listed: the server is asked about it again */ } };
+  // On top of what is stored now: another send of the same try can have changed it since. After a refused retry it stays open.
+  const answered = (sent: Waiting) => { const w = waiting().find((x) => x.ref === sent.ref) ?? sent; if (!w.refused) settled(w); };
 
   /** The try to send, or the answer when nothing should be sent. */
   async function prepare(form: string, fn: string, key: string, known: Set<string>): Promise<{ w: Waiting } | { answer: OnceResult }> {
@@ -62,7 +67,7 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
       const same = w.sum === await fingerprint(w.ref, key);
       if (same || w.form === form) mine.push({ w, same });
     }
-    const retry = mine.find((x) => x.same && x.w.form === form);
+    const retry = mine.find((x) => x.same && x.w.form === form && !x.w.refused);
     if (retry) {
       const w = { ...retry.w, retried: true };
       try { store.put(w); } catch { return { answer: { data: null, error: { message: NO_STORAGE, code: "P0001" } } }; }
@@ -75,10 +80,10 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
       if (first.done && !sendAnother(!same)) {
         // Still waiting: the next press asks again.
         if (!same || first.hidden) return { answer: { data: null, error: { message: first.hidden ? NOT_SENT_HIDDEN : NOT_SENT, code: "P0001" } } };
-        answered(w);
+        settled(w);
         return { answer: { data: first.result, error: null } };
       }
-      if (first.done) answered(w); else drop(w);
+      if (first.done) settled(w); else drop(w);
     }
     const ref = newRef();
     const w: Waiting = { form, fn, sum: await fingerprint(ref, key), ref, at: Date.now() };
@@ -100,10 +105,14 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
     // Only the database itself answers with a code. Anything else (no connection, a gateway page) leaves it open.
     if (!res.error) answered(go.w);
     // A refusal settles a try that was sent once. After a retry it says nothing about the sends before it (the person may have
-    // lost access to the shop since), so the try stays listed. In turn with `prepare`, which marks a retry; the answer needn't wait for it.
+    // lost access to the shop since), so the try is open again, also when another send got its answer meanwhile.
+    // In turn with `prepare`, which marks a retry; the answer needn't wait for it.
     else if (res.error.code && res.status !== 0) {
       const { ref } = go.w;
-      void lock(async () => { const w = waiting().find((x) => x.ref === ref); if (w && !w.retried) drop(w); }).catch(() => { /* it stays listed */ });
+      void lock(async () => {
+        const w = waiting().find((x) => x.ref === ref);
+        if (w?.retried) store.put({ ...w, refused: true, doneAt: undefined }); else if (w) drop(w);
+      }).catch(() => { /* it stays listed */ });
     }
     return res;
   };

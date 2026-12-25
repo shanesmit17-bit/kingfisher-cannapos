@@ -147,29 +147,52 @@ test("a try another tab saves while this one is writing its answer is not wiped 
   }
 });
 test("a refused retry keeps the first try, so what it did is still found later", async () => {
-  const { s, rpc } = server(); let access = true;
-  const send = onceSender(async (fn, args) => (access ? rpc(fn, args) : { data: null, error: { message: "Not your shop.", code: "P0001" }, status: 400 }), () => assert.fail("no question for a retry"));
+  const { s, rpc } = server(); let access = true; let asked = 0;
+  const send = onceSender(async (fn, args) => (access ? rpc(fn, args) : { data: null, error: { message: "Not your shop.", code: "P0001" }, status: 400 }), () => { asked++; return false; });
   s.drop = [{ reach: true, as: lost }];
   await send("f1", "order", { a: 1 });
   access = false;
   assert.equal((await send("f1", "order", { a: 1 })).error?.message, "Not your shop.");
   access = true;
   assert.equal((await send("f1", "order", { a: 1 })).data, 1);
-  assert.equal(s.n, 1);
+  assert.deepEqual([s.n, asked], [1, 1]);
 });
 test("a first send refused while its retry is still under way doesn't forget the try", async () => {
-  const { s, rpc } = server(); const device = newDevice(); let refuse = () => {}; let first = true;
+  const { s, rpc } = server(); const device = newDevice(); let refuse = () => {}; let first = true; let asked = 0;
   const slow: OnceDeps["rpc"] = (fn, args) => {
     if (!first) return rpc(fn, args);
     first = false;
     return new Promise((r) => { refuse = () => r({ data: null, error: { message: "Not enough stock", code: "P0001" }, status: 400 }); });
   };
-  const send = onceSender(slow, () => assert.fail("no question for a retry"), device);
+  const send = onceSender(slow, () => { asked++; return false; }, device);
   const a = send("f1", "order", { a: 1 });
   while (first) await new Promise((r) => setImmediate(r));
   s.drop = [{ reach: true, as: lost }];
   await send("f1", "order", { a: 1 }); // goes through, but its answer is lost
   refuse(); await a;
   assert.equal((await send("f1", "order", { a: 1 })).data, 1);
-  assert.equal(s.n, 1);
+  assert.deepEqual([s.n, asked], [1, 1]);
+});
+test("a retry refused while the first send goes through: the next press asks, whichever answer came first", async () => {
+  const no: OnceResult = { data: null, error: { message: "Not your shop.", code: "P0001" }, status: 400 };
+  for (const refusedFirst of [true, false]) for (const again of [true, false]) {
+    const { s, rpc } = server(); const device = newDevice(); const sent: ((r: OnceResult) => void)[] = []; let asked = 0; let held = true;
+    const slow: OnceDeps["rpc"] = (fn, args) => {
+      if (!held || fn === "settle_once") return rpc(fn, args);
+      if (!sent.length) void rpc(fn, args); // the first send does the work
+      return new Promise((r) => { sent.push(r); });
+    };
+    const send = onceSender(slow, () => { asked++; return again; }, device);
+    const until = async (n: number) => { while (sent.length < n) await new Promise((r) => setImmediate(r)); };
+    const a = send("f1", "order", { a: 1 }); await until(1);
+    const b = send("f1", "order", { a: 1 }); await until(2);
+    const done: OnceResult = { data: 1, error: null, status: 200 };
+    const answers = [async () => { sent[1](no); assert.ok((await b).error); }, async () => { sent[0](done); assert.equal((await a).data, 1); }];
+    for (const answer of refusedFirst ? answers : answers.reverse()) await answer();
+    held = false;
+    assert.equal((await send("f1", "order", { a: 1 })).data, again ? 2 : 1);
+    assert.deepEqual([s.n, asked], [again ? 2 : 1, 1]);
+    await send("f1", "order", { a: 1 }); // settled now: a new one, without a question
+    assert.deepEqual([s.n, asked], [again ? 3 : 2, 1]);
+  }
 });
