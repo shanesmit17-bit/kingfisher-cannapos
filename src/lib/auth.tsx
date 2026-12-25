@@ -27,10 +27,15 @@ interface AuthApi {
   /** Lock the till: signs out when online; when the internet is down, locks with the PIN instead. */
   lock: () => Promise<void>;
   unlock: () => void;
+  /** Why the last till sign-in was ended, for the sign-in page. It outlives that page being opened and closed. */
+  notice: string;
+  clearNotice: () => void;
 }
 
 // KingFisher Market suppliers sign in with their own account (never staff of a shop).
 export interface SupplierSession { supplier_id: string; trading_name: string; status: "pending" | "approved" | "declined" | "suspended"; verified: boolean; role: "owner" | "staff"; full_name: string }
+
+const SESSION_ENDED = "That sign-in has ended. The staff ID was used on another till, or this till was changed. Enter the PIN again.";
 
 const Ctx = createContext<AuthApi | null>(null);
 
@@ -62,6 +67,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Each sign-in check gets a number; signing out (or a newer check) makes older checks stale so they can't
   // put a signed-out screen back into a signed-in state.
   const gen = useRef(0);
+
+  const [notice, setNotice] = useState("");
+  const clearNotice = useCallback(() => setNotice(""), []);
 
   const [locked, setLocked] = useState(false);
   // Goes up with every unlock, here or in another tab, so a lock that was still being decided on doesn't undo it.
@@ -115,7 +123,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return set({ status: "needs-mfa", session, staff, hasFactor });
       }
     }
-    const { data: canApprove } = await supabase.rpc("has_right", { p_right: "approve_members" });
+    const [{ data: canApprove }, { data: sessionOk }] = await Promise.all([
+      supabase.rpc("has_right", { p_right: "approve_members" }),
+      staff.role === "budtender" ? supabase.rpc("session_ok") : Promise.resolve({ data: true }),
+    ]);
+    // A budtender session that a later PIN entry replaced can't do anything: back to the PIN page, with the reason.
+    // Only a clear no ends it. A dropped connection doesn't; the check runs again every minute.
+    if (sessionOk === false) {
+      if (mine !== gen.current) return;
+      setNotice(SESSION_ENDED);
+      await supabase.auth.signOut({ scope: "local" });
+      return set({ status: "signed-out" });
+    }
     if (mine === gen.current) {
       try { localStorage.setItem(STAFF_KEY, JSON.stringify({ userId: session.user.id, staff, canApprove: Boolean(canApprove) } satisfies StaffCache)); } catch { /* private mode */ }
       // Locked while the internet was down: stays locked, and the effect below sends waiting sales and signs out.
@@ -241,18 +260,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { stopped = true; window.clearInterval(t1); window.clearInterval(t2); off(); };
   }, [ready, staffId]);
 
-  // "Still here" signal for the owner's and manager's live staff view.
+  // "Still here" signal for the owner's and manager's live staff view. Also notices when this budtender signed in elsewhere.
   useEffect(() => {
     if (!ready) return;
-    const beat = () => { void supabase.rpc("staff_heartbeat", { p_till_id: getTill()?.tillId ?? null }).then(() => undefined, () => undefined); }; // .then() is what actually sends it
+    let stopped = false;
+    const stillMine = async () => {
+      const mine = gen.current;
+      const { data } = await supabase.rpc("session_ok");
+      if (data !== false || stopped || mine !== gen.current) return;
+      gen.current++;
+      setNotice(SESSION_ENDED);
+      await supabase.auth.signOut({ scope: "local" });
+    };
+    const beat = () => { if (role === "budtender") void stillMine().catch(() => undefined); void supabase.rpc("staff_heartbeat", { p_till_id: getTill()?.tillId ?? null }).then(() => undefined, () => undefined); }; // .then() is what actually sends it
     beat();
     const t = window.setInterval(beat, 60_000);
     const onVisible = () => { if (document.visibilityState === "visible") beat(); };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", onVisible); };
-  }, [ready]);
+    return () => { stopped = true; window.clearInterval(t); document.removeEventListener("visibilitychange", onVisible); };
+  }, [ready, role]);
 
-  const api = useMemo(() => ({ state, locked, refresh, signOut, lock, unlock }), [state, locked, refresh, signOut, lock, unlock]);
+  const api = useMemo(() => ({ state, locked, refresh, signOut, lock, unlock, notice, clearNotice }), [state, locked, refresh, signOut, lock, unlock, notice, clearNotice]);
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
 }
 

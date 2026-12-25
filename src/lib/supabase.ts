@@ -13,10 +13,8 @@ export const supabase = createClient(url, key || "not-configured", {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "implicit" },
 });
 
-const OVERTAKEN = "This staff ID just signed in on another till. Enter the PIN again to use this one.";
-
-/** Finishes a PIN sign-in. The new session claims its PIN entry before it becomes this device's session, and is checked
- *  once more after, so the till doesn't stay open on a session that a later PIN entry elsewhere has replaced. */
+/** Finishes a PIN sign-in. The new session claims its PIN entry before it becomes this device's session. If a later PIN
+ *  entry elsewhere replaces it after that, AuthProvider's session check (on opening and every minute) signs it out. */
 export async function finishPinSignIn(tokenHash: string, entry: string): Promise<void> {
   const once = createClient(url, key || "not-configured", {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "cannapos-pin-sign-in" },
@@ -28,15 +26,12 @@ export async function finishPinSignIn(tokenHash: string, entry: string): Promise
     const { data: claimed, error: claimErr } = await once.rpc("claim_pin_session", { p_entry: entry });
     if (claimErr || claimed !== true) {
       await once.auth.signOut({ scope: "local" }).catch(() => undefined);
-      throw claimErr ?? new Error(OVERTAKEN);
+      throw claimErr ?? new Error("This staff ID just signed in on another till. Enter the PIN again to use this one.");
     }
     const { error: setErr } = await supabase.auth.setSession(data.session);
-    if (setErr) throw new Error("Sign-in didn't finish. Enter the PIN again.");
-    // Claiming again answers "still mine?". Only a clear no signs out; a dropped connection doesn't.
-    const { data: still } = await supabase.rpc("claim_pin_session", { p_entry: entry });
-    if (still === false) {
-      await supabase.auth.signOut({ scope: "local" });
-      throw new Error(OVERTAKEN);
+    if (setErr) {
+      await once.auth.signOut({ scope: "local" }).catch(() => undefined);
+      throw new Error("Sign-in didn't finish. Enter the PIN again.");
     }
   } finally {
     await once.auth.stopAutoRefresh(); // also removes the page listener this client added
