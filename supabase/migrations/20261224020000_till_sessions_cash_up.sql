@@ -70,6 +70,9 @@ declare
 begin
   v_till := private.check_till((p ->> 'till_id')::uuid);
   if v_ref is null then raise exception 'Missing sale reference'; end if;
+  -- The same sale sent twice (e.g. a retry after a dropped connection) is only recorded once.
+  -- Always the reference first, then the till: settle_sale takes them in that order too, so they can't block each other.
+  perform pg_advisory_xact_lock(hashtextextended(v_ref::text, 0));
   v_lead := public.is_manager_or_owner();
   -- A manager may send offline sales made on an earlier till of this device. The money went into that till's drawer, so
   -- the sale stays on that till. A removed till can't be cashed up any more: its sales count on the till sending them.
@@ -95,8 +98,6 @@ begin
     v_seller := coalesce(v_seller, v_me.id);
   end if;
 
-  -- The same sale sent twice (e.g. a retry after a dropped connection) is only recorded once.
-  perform pg_advisory_xact_lock(hashtextextended(v_ref::text, 0));
   select * into v_existing from public.sales where client_ref = v_ref;
   if v_existing.id is not null then
     -- Only the same till may pick up its own earlier sale; anything else is a clash, and reveals nothing.
@@ -403,6 +404,7 @@ begin
 end $function$;
 
 -- p_since is the start of the period the person counted. If someone else cashed up meanwhile, the old figures are refused.
+-- It is required: a page from before this update is asked to reload instead of saving figures nobody can check.
 CREATE OR REPLACE FUNCTION public.cash_up_till(p_till_id uuid, p_float_cents bigint, p_counted_cash_cents bigint, p_card_counted_cents bigint, p_account_counted_cents bigint, p_notes text, p_since timestamptz)
  RETURNS cash_ups
  LANGUAGE plpgsql
@@ -416,7 +418,8 @@ begin
   if v_t.id is null or not public.can_access_shop(v_t.shop_id) or not public.session_ok() then raise exception 'Till not found'; end if;
   if coalesce(p_counted_cash_cents, -1) < 0 then raise exception 'Enter the cash counted in the drawer'; end if;
   v_sum := public.till_summary(v_t.id);
-  if p_since is not null and p_since <> (v_sum ->> 'since')::timestamptz then
+  if p_since is null then raise exception 'This page is out of date. Reload it, then count again.'; end if;
+  if p_since <> (v_sum ->> 'since')::timestamptz then
     raise exception 'This till was cashed up while you were counting. The figures are updated: check them and count again.';
   end if;
   v_card_sys := (v_sum ->> 'card_cents')::bigint; v_acc_sys := (v_sum ->> 'account_cents')::bigint;
@@ -438,6 +441,7 @@ begin
   return v_c;
 end $function$;
 
+-- The two older forms stay only to give a page from before this update that message.
 create or replace function public.cash_up_till(p_till_id uuid, p_float_cents bigint, p_counted_cash_cents bigint, p_card_counted_cents bigint, p_account_counted_cents bigint, p_notes text)
 returns public.cash_ups language sql security definer set search_path = public
 as $$ select * from public.cash_up_till(p_till_id, p_float_cents, p_counted_cash_cents, p_card_counted_cents, p_account_counted_cents, p_notes, null::timestamptz) $$;
@@ -445,7 +449,8 @@ revoke all on function public.cash_up_till(uuid, bigint, bigint, bigint, bigint,
 grant execute on function public.cash_up_till(uuid, bigint, bigint, bigint, bigint, text, timestamptz) to authenticated;
 
 -- Every budtender sign-in belongs to one PIN entry on one paired till. A sign-in from before the latest PIN entry
--- (an old tablet that is still open, or the device a till was paired to before) no longer counts.
+-- (an old tablet that is still open, or the device a till was paired to before) no longer counts. The session is always
+-- made after the PIN check, and only the newest one works, so two sign-ins at the same moment can't both stay open.
 CREATE OR REPLACE FUNCTION public.session_ok()
  RETURNS boolean
  LANGUAGE sql
@@ -460,7 +465,8 @@ AS $function$
            select 1 from public.staff_till_binding b join public.tills t on t.id = b.till_id
               join auth.sessions a on a.user_id = s.user_id and a.id::text = auth.jwt() ->> 'session_id'
             where b.staff_id = s.id and t.revoked_at is null and t.shop_id = s.shop_id
-              and a.created_at >= b.bound_at - interval '10 seconds'))  -- the session is made just after the PIN check
+              and a.created_at >= b.bound_at
+              and not exists (select 1 from auth.sessions n where n.user_id = a.user_id and n.created_at > a.created_at)))
         or (s.role <> 'budtender' and (coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2' or not o.mfa_required))
       )
   )
