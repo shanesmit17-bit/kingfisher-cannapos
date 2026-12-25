@@ -148,6 +148,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT") { gen.current++; keepLock(null); setLocked(false); setState({ status: "signed-out" }); }
       else if (event === "SIGNED_IN" || event === "MFA_CHALLENGE_VERIFIED" || event === "USER_UPDATED") {
+        gen.current++; // a late answer about the session before this one must not sign this one out
         // Defer: supabase-js warns against awaiting other calls inside this callback.
         setTimeout(() => resolve(session, true), 0);
       }
