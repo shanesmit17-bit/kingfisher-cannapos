@@ -5,7 +5,7 @@ import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, useShopChoice } from "../lib/products";
-import { METHOD_LABEL, SHOP_TZ, addDaysYmd, fmtTime, grams, isYmd, shopDayStart, shopYmd, type PayMethod, type Receipt, refundCents, returnQty } from "../lib/checkout";
+import { newRef, METHOD_LABEL, SHOP_TZ, addDaysYmd, fmtTime, grams, isYmd, shopDayStart, shopYmd, type PayMethod, type Receipt, refundCents, returnQty } from "../lib/checkout";
 import { PrintableReceipt, ReceiptSlip, printReceipt } from "../components/Receipt";
 
 interface SaleRow { id: string; sale_no: string; created_at: string; total_cents: number; status: "completed" | "voided"; staff_id: string; member_id: string | null; till_id: string; offline_at: string | null; offline_flags: string[] | null; tills: { name: string } | null; members: { member_no: string; first_name: string; last_name: string } | null; sale_payments: { method: PayMethod; amount_cents: number }[]; sale_lines: { id: string }[] }
@@ -171,6 +171,7 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
   // Money goes back the way it came in. Only a manager or owner can pick another way (the server checks this too).
   const paidBy = [...new Set(r.payments.map((p) => p.method))];
   const [mode, setMode] = useState<"view" | "void" | "refund">("view");
+  const [form, setForm] = useState(newRef); // a new one each time the refund form opens
   const [reason, setReason] = useState("");
   const [qty, setQty] = useState<Record<string, string>>({});
   const [restock, setRestock] = useState(true);
@@ -197,7 +198,7 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
     if (!till) return setError("Refunds are done on a till, so the cash drawer balances.");
     const lines = r.lines.map((l) => ({ sale_line_id: l.id, qty: returnQty(qty[l.id]), restock })).filter((l) => l.qty > 0);
     setBusy(true); setError("");
-    const { data, error: err } = await rpcOnce("refund_sale", { p_sale_id: r.id, p_till_id: till.tillId, p_lines: lines, p_method: method, p_reason: reason });
+    const { data, error: err } = await rpcOnce(form, "refund_sale", { p_sale_id: r.id, p_till_id: till.tillId, p_lines: lines, p_method: method, p_reason: reason });
     setBusy(false);
     if (err) return setError(friendlyError(err));
     setMode("view"); setQty({}); setReason(""); onChanged(`Refund of ${money(Number((data as { amount_cents: number } | null)?.amount_cents ?? refundTotal))} recorded.`);
@@ -217,7 +218,7 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
             <div className="slip-preview"><ReceiptSlip r={r} /></div>
             <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
               <button className="btn" onClick={printReceipt}>Reprint</button>
-              {r.status === "completed" && anyLeft && <button className="btn" onClick={() => { setReason(""); setMode("refund"); }}>Refund items</button>}
+              {r.status === "completed" && anyLeft && <button className="btn" onClick={() => { setReason(""); setForm(newRef()); setMode("refund"); }}>Refund items</button>}
               {r.status === "completed" && r.refunds.length === 0 && <button className="btn danger" onClick={() => { setReason(""); setMode("void"); }}>Void sale</button>}
             </div>
           </>

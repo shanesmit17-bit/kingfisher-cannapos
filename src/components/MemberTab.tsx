@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, toCents } from "../lib/products";
+import { newRef } from "../lib/checkout";
 import Icon from "./Icon";
 import { printDoc } from "../lib/print";
 import { openDrawer, useHardware } from "../lib/hardware";
@@ -37,13 +38,14 @@ export function PayTab({ tab, onClose, onDone }: { tab: TabAccount; onClose: () 
   const [amount, setAmount] = useState((tab.balance_cents / 100).toFixed(2));
   const [method, setMethod] = useState<"cash" | "card">("cash");
   const [note, setNote] = useState("");
+  const [form] = useState(newRef);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy || !till) return;
     setBusy(true); setError("");
-    const { data, error: err } = await rpcOnce("pay_account", { p_till_id: till.tillId, p_member_id: tab.member_id, p_method: method, p_amount_cents: toCents(amount), p_note: note });
+    const { data, error: err } = await rpcOnce(form, "pay_account", { p_till_id: till.tillId, p_member_id: tab.member_id, p_method: method, p_amount_cents: toCents(amount), p_note: note });
     setBusy(false);
     if (err) return setError(friendlyError(err));
     window.dispatchEvent(new Event(TAB_EVENT));

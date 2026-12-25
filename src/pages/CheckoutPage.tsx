@@ -42,6 +42,8 @@ function loadSaved(staffId: string, tillId: string): Saved | null {
 const HELD = "First find out if the last sale went through. See the message under the cart.";
 
 
+// Grams that one unit (or one gram) counts towards the member's limit.
+const limitOf = (e: Extra | undefined, sellBy: string) => (e?.counts_to_limit ? (sellBy === "gram" ? 1 : e.grams_per_unit ?? 0) : 0);
 // Limits and VAT of every product. The server answers at most 1000 rows at a time, so ask until there are no more.
 async function allExtras() {
   const data: Extra[] = [];
@@ -68,6 +70,9 @@ export default function CheckoutPage() {
   const [extra, setExtra] = useState<Record<string, Extra>>({});
   const [q, setQ] = useState("");
   const [lines, setLines] = useState<CartLine[]>(saved?.lines ?? []);
+  // Online, a cart is only paid once its prices, limits and VAT were checked against the server.
+  const [cartCheck, setCartCheck] = useState<"checking" | "ok" | "failed">("checking");
+  const checkSeq = useRef(0);
   const cartNow = useRef(lines); // the cart as it is right now, for work that finishes later
   cartNow.current = lines;
   const [member, setMember] = useState<Member | null>(saved?.member ?? null);
@@ -136,6 +141,7 @@ export default function CheckoutPage() {
 
   const loadProducts = useCallback(async () => {
     if (!till) return;
+    const seq = ++checkSeq.current;
     if (!isOnline()) return applySnap(await getSnapshot(till.tillId));
     // Keep the offline copy fresh (at most every 5 minutes from here; the till also refreshes it every 10).
     void getSnapshot(till.tillId).then((s) => {
@@ -146,41 +152,46 @@ export default function CheckoutPage() {
       supabase.rpc("find_products", { p_shop_id: till.shopId, p_query: "", p_category_id: null }),
       allExtras(),
     ]);
-    if (f.error && isNetworkError(f.error)) { reportNetwork(false); return applySnap(await getSnapshot(till.tillId)); }
-    if (f.error) setError(friendlyError(f.error));
-    else setError("");
+    if (seq !== checkSeq.current) return; // a newer load is on its way
+    const failed = async (e: { message: string }) => {
+      if (isNetworkError(e)) { reportNetwork(false); return applySnap(await getSnapshot(till.tillId)); }
+      setCartCheck("failed"); setError(friendlyError(e));
+    };
+    if (f.error) return failed(f.error);
+    if (x.error) return failed(x.error);
+    setError("");
     const list = ((f.data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) }));
     list.forEach((p) => known.current.set(p.id, p));
     setProducts(list);
     const ex: Record<string, Extra> = Object.fromEntries(x.data.map((e) => [e.id, { ...e, grams_per_unit: e.grams_per_unit === null ? null : Number(e.grams_per_unit), vat_rate: Number(e.vat_rate) }]));
     setExtra(ex);
     // The list stops at 200 products, so cart lines outside it are looked up by themselves.
-    const missing = cartNow.current.map((l) => l.productId).filter((id) => !list.some((p) => p.id === id));
+    const cart = cartNow.current; // anything added after this is already up to date
+    const missing = cart.map((l) => l.productId).filter((id) => !list.some((p) => p.id === id));
     const found = new Map<string, { price_cents: number }>();
-    let foundOk = true;
     if (missing.length) {
       const m = await supabase.from("products").select("id,price_cents").in("id", missing).is("archived_at", null).eq("active", true);
-      foundOk = !m.error;
+      if (seq !== checkSeq.current) return;
+      if (m.error) return failed(m.error);
       for (const p of (m.data ?? []) as { id: string; price_cents: number }[]) found.set(p.id, { price_cents: Number(p.price_cents) });
     }
     // Bring a saved cart up to date with today's prices and catalogue before any money is taken.
-    if (!f.error && !x.error && foundOk) {
-      const changed: string[] = [];
-      const now = (l: CartLine) => list.find((p) => p.id === l.productId) ?? found.get(l.productId);
-      for (const l of cartNow.current) {
-        const p = now(l);
-        if (!p || !ex[l.productId]) { if (!l.gone) changed.push(`${l.name} is no longer for sale`); }
-        else if (p.price_cents !== l.priceCents) changed.push(`${l.name} is now ${money(p.price_cents)} ${per(l.sellBy)}`);
-      }
-      const checked = new Set(cartNow.current.map((l) => l.productId)); // anything added meanwhile is already up to date
-      setLines((cur) => cur.map((l) => {
-        if (!checked.has(l.productId)) return l;
-        const p = now(l);
-        if (!p || !ex[l.productId]) return { ...l, gone: true };
-        return { ...l, priceCents: p.price_cents, vatRate: ex[l.productId]!.vat_rate, onHand: "on_hand" in p ? Number(p.on_hand) : l.onHand, gone: false };
-      }));
-      if (changed.length) setNotice(`Cart updated: ${changed.join("; ")}.`);
+    const changed: string[] = [];
+    const now = (l: CartLine) => list.find((p) => p.id === l.productId) ?? found.get(l.productId);
+    for (const l of cart) {
+      const p = now(l);
+      if (!p || !ex[l.productId]) { if (!l.gone) changed.push(`${l.name} is no longer for sale`); }
+      else if (p.price_cents !== l.priceCents) changed.push(`${l.name} is now ${money(p.price_cents)} ${per(l.sellBy)}`);
     }
+    const checked = new Set(cart.map((l) => l.productId));
+    setLines((cur) => cur.map((l) => {
+      if (!checked.has(l.productId)) return l;
+      const p = now(l);
+      if (!p || !ex[l.productId]) return { ...l, gone: true };
+      return { ...l, priceCents: p.price_cents, vatRate: ex[l.productId]!.vat_rate, limitGrams: limitOf(ex[l.productId], l.sellBy), onHand: "on_hand" in p ? Number(p.on_hand) : l.onHand, gone: false };
+    }));
+    if (changed.length) setNotice(`Cart updated: ${changed.join("; ")}.`);
+    setCartCheck("ok");
   }, [till?.shopId, applySnap]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (token) void loadProducts(); }, [token, loadProducts, net]);
 
@@ -271,8 +282,7 @@ export default function CheckoutPage() {
 
   const toLine = (p: FoundProduct, q: number): CartLine => {
     const e = extra[p.id];
-    const lim = e?.counts_to_limit ? (p.sell_by === "gram" ? 1 : e.grams_per_unit ?? 0) : 0;
-    return { productId: p.id, name: p.name + (p.size_label ? ` (${p.size_label})` : ""), sellBy: p.sell_by, priceCents: p.price_cents, vatRate: e?.vat_rate ?? 15, qty: q, onHand: p.on_hand, limitGrams: lim };
+    return { productId: p.id, name: p.name + (p.size_label ? ` (${p.size_label})` : ""), sellBy: p.sell_by, priceCents: p.price_cents, vatRate: e?.vat_rate ?? 15, qty: q, onHand: p.on_hand, limitGrams: limitOf(e, p.sell_by) };
   };
   const setQty = (p: FoundProduct, q: number) => {
     if (held) { setError(HELD); return; }
@@ -320,7 +330,8 @@ export default function CheckoutPage() {
   const overDaily = dailyLeft !== null && totals.grams > Number(dailyLeft);
   const overMonthly = monthlyLeft !== null && totals.grams > Number(monthlyLeft);
   const goneLines = lines.filter((l) => l.gone);
-  const blocked = held || lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
+  const unchecked = !offline && cartCheck !== "ok";
+  const blocked = held || lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || unchecked || busy;
   const rates = [...new Set(lines.map((l) => l.vatRate))];
   const vatLabel = rates.length === 1 ? `VAT included (${rates[0]}%)` : "VAT included";
   const [checkId, setCheckId] = useState(false);
@@ -709,6 +720,11 @@ export default function CheckoutPage() {
           {!member && <div className="notice-text small">Choose the member first. Every sale needs a registered member.</div>}
           {(overDaily || overMonthly) && <div className="error small">Over the member's {overDaily ? "daily" : "monthly"} limit. Take some off.</div>}
           {goneLines.length > 0 && <div className="error small">Remove items that are no longer for sale.</div>}
+          {!offline && cartCheck === "failed" && lines.length > 0 && (
+            <div className="error small" role="alert">The prices in this cart couldn't be checked, so don't take payment yet.
+              <button className="btn small" style={{ marginTop: 8, width: "100%" }} onClick={() => { setCartCheck("checking"); void loadProducts(); }}>Check again</button>
+            </div>
+          )}
           <div className="sale-total"><span>Total</span><b>{money(totals.total)}</b></div>
           {held ? (
             <div className="notice small" role="alert">

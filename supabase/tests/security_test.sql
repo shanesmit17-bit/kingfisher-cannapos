@@ -939,7 +939,14 @@ select pg_temp.check((select count(*) from public.billing_due_charges()) = 1, 'b
 select set_config('t.inv2no', (select invoice_no from billing_invoices where licence_id = current_setting('t.lic2')::uuid and status = 'open'), false);
 select set_config('t.inv2', (select id::text from billing_invoices where invoice_no = current_setting('t.inv2no')), false);
 select public.billing_payment_failed(jsonb_build_object('event_id', 'ev-3', 'invoice_no', current_setting('t.inv2no'), 'reason', 'Insufficient funds'));
-select pg_temp.check((select status = 'past_due' and grace_until > now() from subscriptions where licence_id = current_setting('t.lic2')::uuid), 'billing: failed card starts the grace period');
+select pg_temp.check((select status = 'active' and grace_until is null from subscriptions where licence_id = current_setting('t.lic2')::uuid)
+  and (select status = 'failed' and attempts = 1 from billing_invoices where invoice_no = current_setting('t.inv2no')), 'billing: a card declined before the licence ends is recorded, without starting the grace period');
+update licences set ends_at = now() - interval '1 hour' where id = current_setting('t.lic2')::uuid;
+select pg_temp.check((private.run_billing() ->> 'past_due')::int = 1, 'billing: an unpaid licence that ended is past due');
+select pg_temp.check((select status = 'past_due' and grace_until > now() from subscriptions where licence_id = current_setting('t.lic2')::uuid), 'billing: the grace period starts when the licence has ended');
+update subscriptions set status = 'active', grace_until = null where licence_id = current_setting('t.lic2')::uuid;
+select public.billing_payment_failed(jsonb_build_object('event_id', 'ev-3b', 'invoice_no', current_setting('t.inv2no'), 'reason', 'Insufficient funds'));
+select pg_temp.check((select status = 'past_due' and grace_until > now() from subscriptions where licence_id = current_setting('t.lic2')::uuid), 'billing: a card declined after the licence ended starts the grace period');
 update licences set ends_at = now() - interval '10 days' where id = current_setting('t.lic2')::uuid;
 update subscriptions set grace_until = now() - interval '1 day' where licence_id = current_setting('t.lic2')::uuid;
 select pg_temp.check((private.run_billing() ->> 'paused')::int = 1, 'billing: paused after the grace period');
@@ -1474,6 +1481,12 @@ select pg_temp.check((public.refund_sale(current_setting('t.cref')::uuid, curren
 select pg_temp.check((select count(*) from refunds where sale_id = current_setting('t.cs1')::uuid) = 1, 'send once: only one refund is recorded');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select pg_temp.check(pg_temp.fails_with(format($$select public.refund_sale(%L::uuid, %L::uuid, %L::uuid, '[]'::jsonb, 'card', 'x')$$, current_setting('t.cref'), current_setting('t.cs1'), current_setting('t.till2')), '%already sent%'), 'send once: someone else cannot reuse a reference');
+select pg_temp.check((public.settle_once(current_setting('t.cref')::uuid) -> 'result' ->> 'id') = current_setting('t.cr1'), 'send once: a colleague can ask whether it went through');
+select set_config('t.cref2', gen_random_uuid()::text, false);
+select pg_temp.check(not (public.settle_once(current_setting('t.cref2')::uuid) ->> 'done')::boolean, 'send once: one that never arrived is not done');
+select pg_temp.check(pg_temp.fails_with(format($$select public.refund_sale(%L::uuid, %L::uuid, %L::uuid, '[]'::jsonb, 'card', 'x')$$, current_setting('t.cref2'), current_setting('t.cs1'), current_setting('t.till2')), '%already sent%'), 'send once: after that answer it cannot turn up late');
+select pg_temp.check(not (public.settle_once(current_setting('t.cref2')::uuid) ->> 'done')::boolean, 'send once: asking again gives the same answer');
+select pg_temp.check(not has_function_privilege('anon', 'public.settle_once(uuid)', 'execute'), 'send once: not for people who are not signed in');
 select pg_temp.check(pg_temp.fails('select * from private.sent_once'), 'send once: the list is not readable');
 select pg_temp.check(not has_table_privilege('authenticated', 'public.audit_log', 'truncate'), 'nobody can empty the audit log');
 reset role;

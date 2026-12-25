@@ -24,14 +24,14 @@ Repository → **Settings → Secrets and variables → Actions → New reposito
 
 Then **Actions → Deploy database → Run workflow**. Green tick = the database is built.
 
-## C. Cloudflare Pages (the website)
+## C. Cloudflare Worker (the website)
 
-1. Cloudflare → **Workers & Pages → Create → Pages → Connect to Git** → choose `kingfisher-cannapos`.
-2. Framework preset: **Vite** (build command `npm run build`, output folder `dist`).
-3. **Environment variables**: `VITE_SUPABASE_URL` = Project URL, `VITE_SUPABASE_ANON_KEY` = anon key. Also add `NODE_VERSION` = `22`.
-4. **Save and deploy**. Your test address looks like `kingfisher-cannapos.pages.dev`.
-5. Back in Supabase step A4, set that address as the Site URL and add `https://kingfisher-cannapos.pages.dev/**` to Redirect URLs.
-6. Supabase → **Edge Functions → Secrets**: add `ALLOWED_ORIGINS` = `https://kingfisher-cannapos.pages.dev`.
+1. Cloudflare → **Workers & Pages → Create → Import a repository** → choose `kingfisher-cannapos`. Every push to `main` then goes live by itself.
+2. Build command `npm run build`. The rest comes from the repository's Wrangler settings.
+3. **Build variables**: `VITE_SUPABASE_URL` = Project URL, `VITE_SUPABASE_ANON_KEY` = anon key. Also add `NODE_VERSION` = `22`.
+4. The address looks like `https://kingfisher-cannapos.<account>.workers.dev`.
+5. Back in Supabase step A4, set that address as the Site URL and add it with `/**` at the end to Redirect URLs.
+6. Moved here from Cloudflare Pages? Remove every `pages.dev` address from Supabase: **Authentication → URL Configuration → Redirect URLs**, and **Edge Functions → Secrets → `ALLOWED_ORIGINS`**.
 
 ## D. First sign-in (owner)
 
@@ -41,7 +41,7 @@ Then **Actions → Deploy database → Run workflow**. Green tick = the database
 4. Scan the QR code with Google or Microsoft Authenticator, type the code. You're in.
 5. **Tills → Register this device as a till** on the counter tablet, then **Staff → Add staff member** for each budtender.
 
-When kingfisherpos.co.za is bought: add it under the Cloudflare Pages project → Custom domains, then update the Supabase Site URL and `ALLOWED_ORIGINS`.
+When kingfisherpos.co.za is bought: add it under the Cloudflare Worker → Settings → Domains & Routes, then update the Supabase Site URL and add it to `ALLOWED_ORIGINS`.
 
 ## Hardware
 

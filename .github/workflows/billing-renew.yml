@@ -31,3 +31,4 @@ jobs:
           done
           supabase secrets set --yes --project-ref "$PROJECT_REF" BILLING_CRON_TOKEN="$(openssl rand -hex 32)" >/dev/null
           [ "$CODE" = "200" ]
+          if grep -q '"ok":false' out.json; then echo "::error::Some renewals have no recorded result. See the billing function's logs."; exit 1; fi

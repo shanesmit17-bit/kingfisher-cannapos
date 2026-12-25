@@ -1,5 +1,5 @@
 import { rpcOnce } from "../../lib/once";
-import { qtyCents } from "../../lib/checkout";
+import { newRef, qtyCents } from "../../lib/checkout";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Icon from "../../components/Icon";
@@ -19,6 +19,7 @@ export default function MarketCartPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [placed, setPlaced] = useState<Placed[] | null>(null);
+  const [form] = useState(newRef);
 
   useEffect(() => {
     const on = () => setItems(getCart());
@@ -49,7 +50,7 @@ export default function MarketCartPage() {
   async function place() {
     if (!shopId) return setError("Choose the shop this order is for");
     setBusy(true); setError("");
-    const { data, error: err } = await rpcOnce("market_place_order", { p_shop_id: shopId, p_items: items.map((i) => ({ listing_id: i.listing_id, qty: i.qty })), p_note: note.trim() || null });
+    const { data, error: err } = await rpcOnce(form, "market_place_order", { p_shop_id: shopId, p_items: items.map((i) => ({ listing_id: i.listing_id, qty: i.qty })), p_note: note.trim() || null });
     setBusy(false);
     if (err) return setError(friendlyError(err));
     setCart([]);

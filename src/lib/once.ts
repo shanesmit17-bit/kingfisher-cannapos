@@ -1,17 +1,10 @@
-import { isNetworkError, newRef } from "./checkout";
+import { newRef } from "./checkout";
+import { onceSender } from "./onceRules";
 import { supabase } from "./supabase";
 
-// Requests that must never happen twice (refunds, tab payments, deliveries, market orders). When the connection drops
-// we can't know if the first try got through, so pressing the button again sends the same reference and the server
-// answers with the first result. After 10 minutes, or once there is an answer, the same details count as something new.
-const waiting = new Map<string, { ref: string; at: number }>();
-
-export async function rpcOnce(fn: string, args: Record<string, unknown>) {
-  const key = fn + JSON.stringify(args);
-  const old = waiting.get(key);
-  const ref = old && Date.now() - old.at < 10 * 60_000 ? old.ref : newRef();
-  waiting.set(key, { ref, at: Date.now() });
-  const res = await supabase.rpc(fn, { p_ref: ref, ...args });
-  if (!res.error || !isNetworkError(res.error)) waiting.delete(key);
-  return res;
-}
+/** Sends a request that must never happen twice. `form` is a newRef() made when the form opens. See onceRules.ts. */
+export const rpcOnce = onceSender(
+  (fn, args) => supabase.rpc(fn, args),
+  () => confirm("The connection dropped on your last try, but it did go through and is saved. Do you want to send this as a second, separate one?"),
+  newRef,
+);

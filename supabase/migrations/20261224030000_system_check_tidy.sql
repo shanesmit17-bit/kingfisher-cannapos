@@ -195,6 +195,25 @@ begin
   return private.apply_payment(p ->> 'invoice_no', (p ->> 'amount_cents')::bigint, 'card', p ->> 'ref', p ->> 'card_brand', p ->> 'card_last4', p ->> 'authorization', null);
 end $function$;
 
+-- A card declined before the licence has ended doesn't start the days of grace yet: the daily run does that when it ends.
+create or replace function public.billing_payment_failed(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v public.billing_invoices;
+begin
+  insert into private.billing_events (event_id, kind, invoice_no, payload) values (p ->> 'event_id', 'failed', p ->> 'invoice_no', p)
+  on conflict (event_id) do nothing;
+  if not found then return jsonb_build_object('status', 'duplicate'); end if;
+  update public.billing_invoices set status = 'failed', attempts = attempts + 1, last_error = left(p ->> 'reason', 300)
+   where invoice_no = p ->> 'invoice_no' and status in ('open', 'failed') returning * into v;
+  if v.id is null then return jsonb_build_object('status', 'ignored'); end if;
+  update public.subscriptions s set status = case when s.status = 'paused' then s.status else 'past_due' end,
+         grace_until = coalesce(s.grace_until, now() + make_interval(days => (private.billing_cfg() ->> 'grace_days')::int)), updated_at = now()
+    from public.licences l
+   where s.licence_id = v.licence_id and l.id = s.licence_id and s.status <> 'cancelled'
+     and not (s.status = 'active' and l.ends_at > now());
+  return jsonb_build_object('status', 'failed', 'invoice_no', v.invoice_no);
+end $$;
+
 -- ───────────── Send once ─────────────
 -- When the answer to a request gets lost, people press the button again. Each press carries a reference; the same
 -- reference from the same person gets the first answer back instead of doing the work twice. Kept for 7 days.
@@ -222,6 +241,29 @@ begin
   if v.staff_id <> v_me.id or v.kind <> p_kind then raise exception 'This was already sent. Refresh and check before trying again.'; end if;
   return v.result;
 end $$;
+-- Did this one go through? "No" is final: it waits for one still being saved, and refuses the reference from then on.
+create or replace function public.settle_once(p_ref uuid) returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare v private.sent_once; v_me public.staff := public.current_staff();
+begin
+  if v_me.id is null or not public.session_ok() then raise exception 'Sign in first'; end if;
+  if p_ref is null then raise exception 'Missing reference'; end if;
+  perform pg_advisory_xact_lock(hashtextextended('once:' || p_ref::text, 0));
+  select * into v from private.sent_once where ref = p_ref;
+  if v.ref is null then
+    insert into private.sent_once (ref, staff_id, kind, result) values (p_ref, v_me.id, 'closed', 'null');
+    return jsonb_build_object('done', false);
+  end if;
+  -- A colleague on the same till may finish what someone else started, but nobody from another business.
+  if v.staff_id <> v_me.id and not exists (select 1 from public.staff s where s.id = v.staff_id and s.organisation_id = v_me.organisation_id) then
+    raise exception 'This was already sent. Refresh and check before trying again.';
+  end if;
+  if v.kind = 'closed' then return jsonb_build_object('done', false); end if;
+  return jsonb_build_object('done', true, 'result', v.result);
+end $$;
+revoke all on function public.settle_once(uuid) from public, anon;
+grant execute on function public.settle_once(uuid) to authenticated;
 create or replace function private.once_put(p_kind text, p_ref uuid, p_result jsonb) returns void
 language plpgsql security definer set search_path = public
 as $$

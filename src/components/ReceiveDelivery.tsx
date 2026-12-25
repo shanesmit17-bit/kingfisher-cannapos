@@ -1,5 +1,5 @@
 import { rpcOnce } from "../lib/once";
-import { qtyCents } from "../lib/checkout";
+import { newRef, qtyCents } from "../lib/checkout";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { supabase, friendlyError } from "../lib/supabase";
 import { money, per, qty as fmtQty, toCents, type SellBy, type Supplier } from "../lib/products";
@@ -42,6 +42,7 @@ const num = (v: string) => Number(v.replace(",", "."));
 export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose }: Props) {
   const [source, setSource] = useState<Source>(poId ? "po" : "supplier");
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [form] = useState(newRef);
   const [supplierId, setSupplierId] = useState("");
   const [newSupplier, setNewSupplier] = useState("");
   const [other, setOther] = useState("");
@@ -160,7 +161,7 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
         po_line_id: r.po_line_id, product_id: r.product_id, batch_code: r.batch.trim().toUpperCase(), qty: num(r.qty),
         cost_cents: toCents(r.cost), sell_cents: r.sell.trim() === "" || (!r.isNew && r.sell.trim() === r.sell0.trim()) ? null : toCents(r.sell), expiry: r.expiry || null,
       }));
-      const { data, error: err } = await rpcOnce("receive_delivery", {
+      const { data, error: err } = await rpcOnce(form, "receive_delivery", {
         p_shop_id: shopId, p_po_id: source === "po" ? selPo : null, p_supplier_id: sup, p_other_text: source === "other" ? other : null,
         p_lines: lines, p_delivery_note: note.trim() || null, p_close: source === "po" && outstanding ? closeIt === "close" : false,
         p_keep_open_reason: source === "po" && outstanding && closeIt === "open" ? reason.trim() : null,

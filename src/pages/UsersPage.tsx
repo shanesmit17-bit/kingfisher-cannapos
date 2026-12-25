@@ -63,14 +63,15 @@ export default function UsersPage() {
   if (!me?.is_main_admin) return <div className="card empty">Only the main admin can open this page.</div>;
 
   const supers = staff.filter((s) => s.is_superuser && s.active);
-  // Role changes go in two steps when super user is involved: the Console access, then the account itself.
+  // The account goes first, so a refused change leaves the Console access alone. Making a super user a manager or budtender
+  // takes the Console away in the same step (the database does it). Only "owner" and "super user" need a second step.
   async function saveEdit(s: Staff, body: Record<string, unknown>, choice: Choice) {
     const wasSuper = !!s.is_superuser;
-    if (wasSuper && choice !== "super") {
+    await staffAdmin({ action: "super_update", staff_id: s.id, ...body });
+    if (wasSuper && choice === "owner") {
       const { error: err } = await supabase.rpc("set_super_user", { p_staff_id: s.id, p_on: false });
       if (err) throw err;
     }
-    await staffAdmin({ action: "super_update", staff_id: s.id, ...body });
     if (!wasSuper && choice === "super") {
       const { error: err } = await supabase.rpc("set_super_user", { p_staff_id: s.id, p_on: true });
       if (err) throw err;

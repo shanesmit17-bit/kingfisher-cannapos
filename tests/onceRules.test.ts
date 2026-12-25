@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { onceSender as make, type OnceResult } from "../src/lib/onceRules.ts";
+
+let refs = 0;
+const onceSender = (rpc: Parameters<typeof make>[0], ask: () => boolean) => make(rpc, ask, () => `r${++refs}`);
+
+const lost: OnceResult = { data: null, error: { message: "Failed to fetch", code: "" }, status: 0 };
+
+/** A server that does each reference once. `drop`: what the next answers turn into (the work itself is still done unless `reach` is false). */
+function server() {
+  const s = { done: new Map<string, unknown>(), closed: new Set<string>(), drop: [] as { reach: boolean; as: OnceResult }[], n: 0 };
+  const rpc = async (fn: string, args: Record<string, unknown>): Promise<OnceResult> => {
+    const ref = String(args.p_ref);
+    if (fn === "settle_once") {
+      if (!s.done.has(ref)) s.closed.add(ref);
+      return { data: { done: s.done.has(ref), result: s.done.get(ref) ?? null }, error: null, status: 200 };
+    }
+    const d = s.drop.shift();
+    if (d && !d.reach) return d.as;
+    if (!s.done.has(ref)) s.done.set(ref, ++s.n);
+    return d ? d.as : { data: s.done.get(ref), error: null, status: 200 };
+  };
+  return { s, rpc };
+}
+
+test("pressing again in the same form after a lost answer does the work once", async () => {
+  const { s, rpc } = server(); const send = onceSender(rpc, () => assert.fail("no question for a retry"));
+  s.drop = [{ reach: true, as: lost }];
+  assert.ok((await send("f1", "pay", { a: 20 })).error);
+  assert.equal((await send("f1", "pay", { a: 20 })).data, 1);
+  assert.equal(s.n, 1);
+});
+test("the same details from a new form: the person decides, and a second one is really done", async () => {
+  for (const again of [true, false]) {
+    const { s, rpc } = server(); const send = onceSender(rpc, () => again);
+    s.drop = [{ reach: true, as: lost }];
+    await send("f1", "pay", { a: 20 });
+    assert.equal((await send("f2", "pay", { a: 20 })).data, again ? 2 : 1);
+    assert.equal(s.n, again ? 2 : 1);
+  }
+});
+test("a first try that never arrived is closed off, without a question", async () => {
+  const { s, rpc } = server(); const send = onceSender(rpc, () => assert.fail("nothing went through"));
+  s.drop = [{ reach: false, as: lost }];
+  await send("f1", "pay", { a: 20 });
+  assert.equal((await send("f1", "pay", { a: 25 })).data, 1);
+  assert.equal(s.closed.size, 1);
+});
+test("a gateway error page counts as no answer, a refusal by the database as an answer", async () => {
+  const { s, rpc } = server(); const send = onceSender(rpc, () => assert.fail("no question"));
+  s.drop = [{ reach: true, as: { data: null, error: { message: "Bad Gateway" }, status: 502 } }];
+  await send("f1", "pay", { a: 20 });
+  await send("f1", "pay", { a: 20 });
+  assert.equal(s.n, 1);
+  s.drop = [{ reach: false, as: { data: null, error: { message: "Not allowed", code: "P0001" }, status: 400 } }];
+  await send("f3", "pay", { a: 30 });
+  await send("f4", "pay", { a: 30 });
+  assert.equal(s.closed.size, 0);
+});
+test("two payments of the same amount, both answered, are two payments", async () => {
+  const { s, rpc } = server(); const send = onceSender(rpc, () => assert.fail("no question"));
+  await send("f1", "pay", { a: 20 }); await send("f1", "pay", { a: 20 });
+  assert.equal(s.n, 2);
+});
