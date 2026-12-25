@@ -96,6 +96,8 @@ export default function CheckoutPage() {
   const [weigh, setWeigh] = useState<{ p: FoundProduct; current: number | null } | null>(null);
   const [paying, setPaying] = useState<"cash" | "card" | "account" | null>(null);
   const [usuals, setUsuals] = useState<{ memberId: string; data: Usuals } | null>(null);
+  const payNow = useRef({ paying: false, busy: false }); // is a payment open or being saved right now?
+  payNow.current = { paying: !!paying, busy };
   const [payError, setPayError] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState<Done | null>(null);
@@ -142,6 +144,7 @@ export default function CheckoutPage() {
   const loadProducts = useCallback(async () => {
     if (!till) return;
     const seq = ++checkSeq.current;
+    setCartCheck("checking"); // also after being offline: that cart was built from the till's own copy
     if (!isOnline()) return applySnap(await getSnapshot(till.tillId));
     // Keep the offline copy fresh (at most every 5 minutes from here; the till also refreshes it every 10).
     void getSnapshot(till.tillId).then((s) => {
@@ -190,7 +193,12 @@ export default function CheckoutPage() {
       if (!p || !ex[l.productId]) return { ...l, gone: true };
       return { ...l, priceCents: p.price_cents, vatRate: ex[l.productId]!.vat_rate, limitGrams: limitOf(ex[l.productId], l.sellBy), onHand: "on_hand" in p ? Number(p.on_hand) : l.onHand, gone: false };
     }));
-    if (changed.length) setNotice(`Cart updated: ${changed.join("; ")}.`);
+    if (changed.length) {
+      // A payment that was already open was for the old amount, so it starts again (unless it is being saved right now).
+      const open = payNow.current.paying && !payNow.current.busy;
+      if (open) setPaying(null);
+      setNotice(`Cart updated: ${changed.join("; ")}.${open ? " Start the payment again with the new total. If the card machine already approved the old amount, reverse that first." : ""}`);
+    }
     setCartCheck("ok");
   }, [till?.shopId, applySnap]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (token) void loadProducts(); }, [token, loadProducts, net]);
@@ -331,6 +339,8 @@ export default function CheckoutPage() {
   const overMonthly = monthlyLeft !== null && totals.grams > Number(monthlyLeft);
   const goneLines = lines.filter((l) => l.gone);
   const unchecked = !offline && cartCheck !== "ok";
+  const overLimit = overDaily || overMonthly || goneLines.length > 0;
+  useEffect(() => { if (overLimit && payNow.current.paying && !payNow.current.busy) setPaying(null); }, [overLimit]); // found by a new check: the cart says why
   const blocked = held || lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || unchecked || busy;
   const rates = [...new Set(lines.map((l) => l.vatRate))];
   const vatLabel = rates.length === 1 ? `VAT included (${rates[0]}%)` : "VAT included";
@@ -518,6 +528,7 @@ export default function CheckoutPage() {
 
   function pay(payments: Payment[]) {
     if (!till) return;
+    if (isOnline() && cartCheck !== "ok") return setPayError("The prices in this cart aren't checked yet.");
     const ps = payments.filter((x) => x.amount_cents > 0);
     lastCash.current = ps.some((x) => x.method === "cash");
     void send({ ref, payments: ps, payload: {
@@ -722,7 +733,7 @@ export default function CheckoutPage() {
           {goneLines.length > 0 && <div className="error small">Remove items that are no longer for sale.</div>}
           {!offline && cartCheck === "failed" && lines.length > 0 && (
             <div className="error small" role="alert">The prices in this cart couldn't be checked, so don't take payment yet.
-              <button className="btn small" style={{ marginTop: 8, width: "100%" }} onClick={() => { setCartCheck("checking"); void loadProducts(); }}>Check again</button>
+              <button className="btn small" style={{ marginTop: 8, width: "100%" }} onClick={() => void loadProducts()}>Check again</button>
             </div>
           )}
           <div className="sale-total"><span>Total</span><b>{money(totals.total)}</b></div>
@@ -744,7 +755,7 @@ export default function CheckoutPage() {
 
       {scan && <Scanner barcodes={scan === "product"} title={scan === "member" ? "Scan member card" : "Scan product"} hint={scan === "member" ? undefined : "Hold the barcode or CannaPOS QR label inside the frame."}
         onClose={() => setScan(null)} onResult={(t) => { if (scan === "member") void onMemberScan(t); else { setScan(null); void findByCode(t); } }} />}
-      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && !!account?.active} accountLeft={account?.available_cents ?? 0} accountLimit={account?.limit_cents ?? 0} lastPurchase={account?.last_purchase ?? null} points={points?.on && !offline ? points : null} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
+      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && !!account?.active} accountLeft={account?.available_cents ?? 0} accountLimit={account?.limit_cents ?? 0} lastPurchase={account?.last_purchase ?? null} points={points?.on && !offline ? points : null} busy={busy} check={unchecked ? cartCheck : "ok"} onCheck={() => void loadProducts()} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
       {done && (
         <div className="modal" role="dialog" aria-modal aria-label="Sale complete">
           <div className="modal-card success-card" style={{ textAlign: "center" }}>

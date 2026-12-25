@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { onceSender as make, type OnceResult } from "../src/lib/onceRules.ts";
+import { NOT_SENT, onceSender as make, type OnceResult } from "../src/lib/onceRules.ts";
 
 let refs = 0;
-const onceSender = (rpc: Parameters<typeof make>[0], ask: () => boolean) => make(rpc, ask, () => `r${++refs}`);
+const onceSender = (rpc: Parameters<typeof make>[0], ask: (changed: boolean) => boolean) => make(rpc, ask, () => `r${++refs}`);
 
 const lost: OnceResult = { data: null, error: { message: "Failed to fetch", code: "" }, status: 0 };
 
@@ -39,6 +39,19 @@ test("the same details from a new form: the person decides, and a second one is 
     assert.equal((await send("f2", "pay", { a: 20 })).data, again ? 2 : 1);
     assert.equal(s.n, again ? 2 : 1);
   }
+});
+test("changed details: saying no is not a success, and saying yes later still sends them", async () => {
+  let again = false; const asked: boolean[] = [];
+  const { s, rpc } = server(); const send = onceSender(rpc, (changed) => { asked.push(changed); return again; });
+  s.drop = [{ reach: true, as: lost }];
+  await send("f1", "order", { items: 1 });
+  const no = await send("f1", "order", { items: 2 });
+  assert.equal(no.data, null);
+  assert.equal(no.error?.message, NOT_SENT);
+  assert.equal(s.n, 1);
+  again = true;
+  assert.equal((await send("f1", "order", { items: 2 })).data, 2);
+  assert.deepEqual(asked, [true, true]);
 });
 test("a first try that never arrived is closed off, without a question", async () => {
   const { s, rpc } = server(); const send = onceSender(rpc, () => assert.fail("nothing went through"));

@@ -11,6 +11,9 @@ interface Props {
   lastPurchase?: { at: string; on_account: boolean; amount_cents: number; item: string | null; more_items: number } | null;
   busy: boolean;
   error: string;
+  /** Online, nothing is paid until the cart's prices were checked (again, after the till was offline). */
+  check?: "checking" | "ok" | "failed";
+  onCheck?: () => void;
   onPay: (payments: Payment[]) => void;
   onClose: () => void;
   /** Which method the dialog opens on (the till's Cash / Card buttons). */
@@ -23,7 +26,7 @@ interface Props {
 
 type Mode = PayMethod | "split";
 
-export default function PaymentDialog({ total, hasMember, hasAccount, accountLeft = 0, accountLimit = 0, lastPurchase = null, busy, error, onPay, onClose, initial = "cash", cardLabel = "Yoco", points = null }: Props) {
+export default function PaymentDialog({ total, hasMember, hasAccount, accountLeft = 0, accountLimit = 0, lastPurchase = null, busy, error, check = "ok", onCheck, onPay, onClose, initial = "cash", cardLabel = "Yoco", points = null }: Props) {
   const [mode, setMode] = useState<Mode>(initial);
   const [given, setGiven] = useState("");
   const [split, setSplit] = useState<{ method: PayMethod; amount: string }[]>([{ method: "card", amount: "" }, { method: "cash", amount: "" }]);
@@ -99,7 +102,7 @@ export default function PaymentDialog({ total, hasMember, hasAccount, accountLef
             </div>
           </div>
         )}
-        {mode === "card" && <p className="notice-text">Key <b className="mono">{money(total)}</b> into the card machine. When it says <b>Approved</b>, confirm below.</p>}
+        {mode === "card" && check === "ok" && <p className="notice-text">Key <b className="mono">{money(total)}</b> into the card machine. When it says <b>Approved</b>, confirm below.</p>}
         {mode === "account" && hasAccount && (
           <div className="acct-info">
             <div className="pay-change"><span>Account left to spend</span><span className="mono">{money(accountLeft)}{accountLimit > 0 ? ` of ${money(accountLimit)}` : ""}</span></div>
@@ -136,8 +139,14 @@ export default function PaymentDialog({ total, hasMember, hasAccount, accountLef
           </div>
         )}
 
-        {error && <div className="error" role="alert">{error}</div>}
-        <button className="btn green block pay-go" disabled={!payments || busy} onClick={() => payments && onPay(payments)}>
+        {check === "checking" && !busy && <p className="notice-text" role="status">Checking the prices in this cart. Don't take payment yet.</p>}
+        {check === "failed" && !busy && (
+          <div className="error" role="alert">The prices in this cart couldn't be checked, so don't take payment yet.
+            <button className="btn small" style={{ marginTop: 8, width: "100%" }} onClick={onCheck}>Check again</button>
+          </div>
+        )}
+        {error && check === "ok" && <div className="error" role="alert">{error}</div>}
+        <button className="btn green block pay-go" disabled={!payments || busy || check !== "ok"} onClick={() => payments && onPay(payments)}>
           {busy ? "Recording sale…" : mode === "card" ? `Card (${cardLabel}) approved · complete sale` : "Complete sale"}
         </button>
       </div>
