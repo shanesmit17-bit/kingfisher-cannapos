@@ -155,7 +155,7 @@ test("a refused retry keeps the first try, so what it did is still found later",
   assert.equal((await send("f1", "order", { a: 1 })).error?.message, "Not your shop.");
   access = true;
   assert.equal((await send("f1", "order", { a: 1 })).data, 1);
-  assert.deepEqual([s.n, asked], [1, 1]);
+  assert.deepEqual([s.n, asked], [1, 0]);
 });
 test("a first send refused while its retry is still under way doesn't forget the try", async () => {
   const { s, rpc } = server(); const device = newDevice(); let refuse = () => {}; let first = true; let asked = 0;
@@ -171,7 +171,7 @@ test("a first send refused while its retry is still under way doesn't forget the
   await send("f1", "order", { a: 1 }); // goes through, but its answer is lost
   refuse(); await a;
   assert.equal((await send("f1", "order", { a: 1 })).data, 1);
-  assert.deepEqual([s.n, asked], [1, 1]);
+  assert.deepEqual([s.n, asked], [1, 0]);
 });
 test("a retry refused while the first send goes through: the next press asks, whichever answer came first", async () => {
   const no: OnceResult = { data: null, error: { message: "Not your shop.", code: "P0001" }, status: 400 };
@@ -218,4 +218,84 @@ test("pressing again while a refused retry still waits for its turn to reopen th
     assert.equal((await c).data, again ? 2 : 1);
     assert.deepEqual([s.n, asked], [again ? 2 : 1, 1]);
   }
+});
+test("a try is kept for as long as the server knows it, but only sent again while it surely does", async (t) => {
+  const day = 24 * 3600_000; let now = 1_800_000_000_000; t.mock.method(Date, "now", () => now);
+  for (const [days, questions] of [[5, 0], [6.5, 1]] as const) {
+    const { s, rpc } = server(); let asked = 0; const send = onceSender(rpc, () => { asked++; return false; });
+    s.drop = [{ reach: true, as: lost }];
+    await send("f1", "order", { a: 1 });
+    now += days * day;
+    assert.equal((await send("f1", "order", { a: 1 })).data, 1);
+    assert.deepEqual([s.n, asked], [1, questions]);
+  }
+});
+test("storage that fails while the request is under way doesn't hide its answer", async () => {
+  const { s, rpc } = server(); const device = newDevice(); let broken = false;
+  const flaky = { ...device, load: () => { if (broken) throw new Error("SecurityError"); return device.load(); } };
+  const send = onceSender(async (fn, args) => { broken = true; return rpc(fn, args); }, () => assert.fail("no question"), flaky);
+  assert.equal((await send("f1", "order", { a: 1 })).data, 1);
+  assert.equal(s.n, 1);
+  assert.equal(device.load()[0].busy.length, 1); // still open: asked about later
+});
+test("an answer is given within a second when another tab holds the lock, and the try stays open until it is written down", async () => {
+  const { s, rpc } = server(); const device = newDevice(); let free = () => {}; let asked = 0;
+  const send = onceSender(async (fn, args) => { if (fn === "order" && !s.n) void device.lock(() => new Promise<void>((r) => { free = r; })); return rpc(fn, args); }, () => { asked++; return true; }, device);
+  assert.equal((await send("f1", "order", { a: 1 })).data, 1);
+  assert.equal(device.load()[0].doneAt, undefined);
+  const next = send("f1", "order", { a: 1 }); free();
+  assert.equal((await next).data, 2);
+  assert.equal(asked, 1);
+});
+test("whatever the order of presses, answers, refusals, lost answers and reloads: nothing is done again while someone doesn't know the outcome, unless they said so", async () => {
+  let seed = 7; const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  let doubles = 0, questions = 0;
+  for (let round = 0; round < 200; round++) {
+    // Per reference: is the work done, which sends are under way, and which ended without telling the person (`at`: step of the failure).
+    const refs = new Map<string, { done: boolean; closed: boolean; open: Map<number, number>; failed: number[] }>();
+    const device = newDevice(); let step = 0; let sends = 0;
+    interface Tab { alive: boolean; busy: boolean; pressed: number; unknown: Set<string>; allowed: Set<string>; end?: (how: "ok" | "refused" | "lost" | "missed") => void; press: () => void }
+    const unknown = () => new Set([...refs].filter(([, r]) => r.done && (r.open.size || r.failed.length)).map(([k]) => k));
+    const newTab = (): Tab => {
+      const tab: Tab = { alive: true, busy: false, pressed: 0, unknown: new Set(), allowed: new Set(), press: () => {
+        tab.busy = true; tab.pressed = step; tab.unknown = unknown(); tab.allowed = new Set();
+        void send("f1", "order", { a: 1 }).then(() => { tab.busy = false; });
+      } };
+      let about = "";
+      const send = make({ store: device, newRef: () => `x${++sends}`,
+        // A closed page never gets its turn any more, and doesn't keep others from theirs.
+        lock: (w) => new Promise((res, rej) => { void device.lock(async () => { if (tab.alive) await w().then(res, rej); }); }),
+        sendAnother: () => { questions++; const r = refs.get(about)!; r.failed = []; r.open.clear(); tab.allowed.add(about); return rnd(2) === 0; },
+        rpc: (fn, args) => {
+          const ref = String(args.p_ref);
+          if (fn === "settle_once") { about = ref; const r = refs.get(ref)!; if (!r.done) r.closed = true; return Promise.resolve({ data: { done: r.done, result: ref }, error: null, status: 200 }); }
+          if (!refs.has(ref)) {
+            for (const k of tab.unknown) assert.ok(tab.allowed.has(k) || !unknown().has(k), `round ${round}: sent again without a question`);
+            if ([...refs.values()].some((r) => r.done)) doubles++;
+            refs.set(ref, { done: false, closed: false, open: new Map(), failed: [] });
+          }
+          const r = refs.get(ref)!; const id = ++sends; const pressed = tab.pressed; r.open.set(id, pressed);
+          return new Promise((res) => { tab.end = (how) => {
+            tab.end = undefined; r.open.delete(id);
+            if (r.closed && how === "ok") how = "refused";
+            if (how === "ok" || (how === "lost" && !r.closed)) r.done = true;
+            if (how === "ok") r.failed = r.failed.filter((at) => at > pressed); else r.failed.push(step);
+            res(how === "ok" ? { data: ref, error: null, status: 200 } : how === "refused" ? { data: null, error: { message: "no", code: "P0001" }, status: 400 } : lost);
+          }; });
+        } });
+      return tab;
+    };
+    const tabs = [newTab(), newTab(), newTab()];
+    for (step = 1; step <= 14; step++) {
+      const i = rnd(3); const tab = tabs[i];
+      if (!tab.busy) tab.press();
+      else if (rnd(8) === 0) { tab.alive = false; tabs[i] = newTab(); } // reload: what was under way stays under way
+      else { tab.end?.((["ok", "ok", "refused", "lost", "missed"] as const)[rnd(5)]); await settle(); continue; }
+      if (rnd(3)) await settle();
+    }
+    for (const tab of tabs) tab.end?.("ok");
+    await settle();
+  }
+  assert.ok(doubles > 30 && questions > 30, `${doubles} second ones, ${questions} questions`);
 });
