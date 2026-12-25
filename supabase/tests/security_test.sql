@@ -1343,6 +1343,12 @@ select pg_temp.check(not public.session_ok(), 'sign-in: two sign-ins at the same
 select set_config('request.jwt.claims', '{"aal":"aal1","session_id":"00000000-0000-0000-0000-0000000000b9"}', false);
 select pg_temp.check(public.session_ok(), 'sign-in: two sign-ins at the same moment: the newest session works');
 reset role;
+update auth.sessions set created_at = current_setting('t.bound')::timestamptz + interval '2 seconds' where user_id = '00000000-0000-0000-0000-0000000000b1';
+set role authenticated;
+select set_config('t.tie', public.session_ok()::text, false);
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(current_setting('t.tie')::boolean <> public.session_ok(), 'sign-in: two sessions with the very same time: exactly one works');
+reset role;
 delete from auth.sessions where id = '00000000-0000-0000-0000-0000000000b9';
 set role authenticated;
 select set_config('request.jwt.claims', '{"aal":"aal1"}', false);

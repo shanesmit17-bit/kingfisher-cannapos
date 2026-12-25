@@ -466,7 +466,7 @@ AS $function$
               join auth.sessions a on a.user_id = s.user_id and a.id::text = auth.jwt() ->> 'session_id'
             where b.staff_id = s.id and t.revoked_at is null and t.shop_id = s.shop_id
               and a.created_at >= b.bound_at
-              and not exists (select 1 from auth.sessions n where n.user_id = a.user_id and n.created_at > a.created_at)))
+              and not exists (select 1 from auth.sessions n where n.user_id = a.user_id and (n.created_at, n.id) > (a.created_at, a.id))))
         or (s.role <> 'budtender' and (coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2' or not o.mfa_required))
       )
   )
