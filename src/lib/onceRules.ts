@@ -63,7 +63,8 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
   /** The try to send, or the answer when nothing should be sent. */
   async function prepare(form: string, fn: string, key: string, known: Set<string>): Promise<{ w: Waiting } | { answer: OnceResult }> {
     const mine: { w: Waiting; same: boolean }[] = [];
-    for (const w of waiting()) if (w.fn === fn && !known.has(w.ref)) {
+    // `known` no longer counts when a refused retry reopened it while we waited for our turn.
+    for (const w of waiting()) if (w.fn === fn && !(w.doneAt && known.has(w.ref))) {
       const same = w.sum === await fingerprint(w.ref, key);
       if (same || w.form === form) mine.push({ w, same });
     }

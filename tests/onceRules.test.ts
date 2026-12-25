@@ -196,3 +196,26 @@ test("a retry refused while the first send goes through: the next press asks, wh
     assert.deepEqual([s.n, asked], [again ? 3 : 2, 1]);
   }
 });
+test("pressing again while a refused retry still waits for its turn to reopen the try: the person is asked", async () => {
+  for (const again of [true, false]) {
+    const { s, rpc } = server(); const device = newDevice(); const sent: ((r: OnceResult) => void)[] = []; let asked = 0; let held = true;
+    const slow: OnceDeps["rpc"] = (fn, args) => {
+      if (!held || fn === "settle_once") return rpc(fn, args);
+      if (!sent.length) void rpc(fn, args); // the first send does the work
+      return new Promise((r) => { sent.push(r); });
+    };
+    const send = onceSender(slow, () => { asked++; return again; }, device);
+    const until = async (n: number) => { while (sent.length < n) await new Promise((r) => setImmediate(r)); };
+    const a = send("f1", "order", { a: 1 }); await until(1);
+    const b = send("f1", "order", { a: 1 }); await until(2);
+    sent[0]({ data: 1, error: null, status: 200 }); await a;
+    let free = () => {}; void device.lock(() => new Promise<void>((r) => { free = r; })); // another operation has the lock
+    sent[1]({ data: null, error: { message: "Not your shop.", code: "P0001" }, status: 400 }); await b;
+    held = false;
+    const c = send("f1", "order", { a: 1 }); // pressed while the try still reads as answered
+    assert.ok(device.load()[0].doneAt);
+    free();
+    assert.equal((await c).data, again ? 2 : 1);
+    assert.deepEqual([s.n, asked], [again ? 2 : 1, 1]);
+  }
+});
