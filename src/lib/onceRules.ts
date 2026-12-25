@@ -39,9 +39,9 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
   const answered = (ref: string) => change(waiting().map((w) => (w.ref === ref ? { ...w, doneAt: Date.now() } : w)));
 
   /** The reference to send with, or the answer when nothing should be sent. */
-  async function prepare(form: string, fn: string, key: string, pressedAt: number): Promise<{ ref: string } | { answer: OnceResult }> {
+  async function prepare(form: string, fn: string, key: string, known: Set<string>): Promise<{ ref: string } | { answer: OnceResult }> {
     const mine: { w: Waiting; same: boolean }[] = [];
-    for (const w of waiting()) if (w.fn === fn && !(w.doneAt && w.doneAt <= pressedAt)) {
+    for (const w of waiting()) if (w.fn === fn && !known.has(w.ref)) {
       const same = w.sum === await fingerprint(w.ref, key);
       if (same || w.form === form) mine.push({ w, same });
     }
@@ -68,8 +68,9 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
   }
 
   return async (form: string, fn: string, args: Record<string, unknown>): Promise<OnceResult> => {
-    const pressedAt = Date.now(); // before waiting for our turn
-    const go = await lock(() => prepare(form, fn, JSON.stringify(args), pressedAt));
+    // Before waiting for our turn: what was answered already when this was pressed. Anything answered later is an overlap.
+    const known = new Set(waiting().filter((w) => w.doneAt).map((w) => w.ref));
+    const go = await lock(() => prepare(form, fn, JSON.stringify(args), known));
     if ("answer" in go) return go.answer;
     const res = await rpc(fn, { p_ref: go.ref, ...args });
     // Only the database itself answers with a code. Anything else (no connection, a gateway page) leaves it open.

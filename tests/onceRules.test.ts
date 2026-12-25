@@ -108,15 +108,14 @@ test("a saved try at a shop this person can't open any more: nothing is sent unl
   again = true;
   assert.equal((await send("f2", "order", { a: 1 })).data, 2);
 });
-test("someone who pressed before another form's answer came in is asked, even when their turn comes after it", async () => {
+test("someone who pressed before another form's answer came in is asked, even when their turn comes after it", async (t) => {
+  t.mock.method(Date, "now", () => 1_800_000_000_000); // all in the same millisecond: the order may not depend on the clock
   for (const again of [false, true]) {
     const { s, rpc } = server(); const device = newDevice(); let asked = 0;
     await onceSender(rpc, () => assert.fail("nothing to ask"), device)("f1", "order", { a: 1 }); // an older, answered order is no reason to ask
-    await new Promise((r) => setTimeout(r, 5));
     let turn = () => {}; const held = new Promise<void>((r) => { turn = r; });
     const late = make({ rpc, sendAnother: () => { asked++; return again; }, newRef: () => `r${++refs}`, store: device, lock: async (w) => { await held; return w(); } });
     const c = late("f3", "order", { a: 1 });
-    await new Promise((r) => setTimeout(r, 5));
     await onceSender(rpc, () => assert.fail("nothing to ask"), device)("f2", "order", { a: 1 });
     turn();
     assert.equal((await c).data, again ? 3 : 2);
