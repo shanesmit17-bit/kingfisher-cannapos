@@ -1,3 +1,4 @@
+import { csvCell } from "../lib/csv";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../lib/auth";
@@ -14,7 +15,6 @@ interface Row {
   sale_payments: { method: PayMethod; amount_cents: number }[];
   sale_lines: { product_id: string; name: string; qty: number; line_cents: number }[];
 }
-const csvCell = (v: string | number) => { const s = String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 export default function CustomReportPage() {
   const { state } = useAuth();

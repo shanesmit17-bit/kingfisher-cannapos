@@ -41,6 +41,19 @@ function loadSaved(staffId: string, tillId: string): Saved | null {
 }
 const HELD = "First find out if the last sale went through. See the message under the cart.";
 
+
+// Grams that one unit (or one gram) counts towards the member's limit.
+const limitOf = (e: Extra | undefined, sellBy: string) => (e?.counts_to_limit ? (sellBy === "gram" ? 1 : e.grams_per_unit ?? 0) : 0);
+// Limits and VAT of every product. The server answers at most 1000 rows at a time, so ask until there are no more.
+async function allExtras() {
+  const data: Extra[] = [];
+  for (let from = 0; ; from += 1000) {
+    const r = await supabase.from("products").select("id,counts_to_limit,grams_per_unit,vat_rate").is("archived_at", null).order("id").range(from, from + 999);
+    if (r.error) return { data, error: r.error };
+    data.push(...((r.data ?? []) as Extra[]));
+    if ((r.data ?? []).length < 1000) return { data, error: null };
+  }
+}
 // Only what's needed to show and sell to the member again.
 const slimMember = (m: Member) => ({ id: m.id, first_name: m.first_name, last_name: m.last_name, member_no: m.member_no, status: m.status }) as Member;
 
@@ -57,6 +70,12 @@ export default function CheckoutPage() {
   const [extra, setExtra] = useState<Record<string, Extra>>({});
   const [q, setQ] = useState("");
   const [lines, setLines] = useState<CartLine[]>(saved?.lines ?? []);
+  // Online, a cart is only paid once its prices, limits and VAT were checked against the server.
+  const [cartCheck, setCartCheck] = useState<"checking" | "ok" | "failed">("checking");
+  const checkSeq = useRef(0);
+  const fresh = useRef(new Map<string, number>()); // prices the server gave us; a cart line with any other price is checked again
+  const cartNow = useRef(lines); // the cart as it is right now, for work that finishes later
+  cartNow.current = lines;
   const [member, setMember] = useState<Member | null>(saved?.member ?? null);
   const [ref, setRef] = useState(saved?.ref ?? newRef());
   // The connection dropped while an on-account or points sale was being sent, so it may already be on the server.
@@ -78,6 +97,8 @@ export default function CheckoutPage() {
   const [weigh, setWeigh] = useState<{ p: FoundProduct; current: number | null } | null>(null);
   const [paying, setPaying] = useState<"cash" | "card" | "account" | null>(null);
   const [usuals, setUsuals] = useState<{ memberId: string; data: Usuals } | null>(null);
+  const payNow = useRef({ paying: false, busy: false }); // is a payment open or being saved right now?
+  payNow.current = { paying: !!paying, busy };
   const [payError, setPayError] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState<Done | null>(null);
@@ -123,7 +144,9 @@ export default function CheckoutPage() {
 
   const loadProducts = useCallback(async () => {
     if (!till) return;
-    if (!isOnline()) return applySnap(await getSnapshot(till.tillId));
+    const seq = ++checkSeq.current;
+    setCartCheck("checking"); // also after being offline: that cart was built from the till's own copy
+    if (!isOnline()) { fresh.current.clear(); return applySnap(await getSnapshot(till.tillId)); }
     // Keep the offline copy fresh (at most every 5 minutes from here; the till also refreshes it every 10).
     void getSnapshot(till.tillId).then((s) => {
       setSnap((cur) => cur ?? s);
@@ -131,27 +154,59 @@ export default function CheckoutPage() {
     });
     const [f, x] = await Promise.all([
       supabase.rpc("find_products", { p_shop_id: till.shopId, p_query: "", p_category_id: null }),
-      supabase.from("products").select("id,counts_to_limit,grams_per_unit,vat_rate").is("archived_at", null),
+      allExtras(),
     ]);
-    if (f.error && isNetworkError(f.error)) { reportNetwork(false); return applySnap(await getSnapshot(till.tillId)); }
-    if (f.error) setError(friendlyError(f.error));
-    else setError("");
+    if (seq !== checkSeq.current) return; // a newer load is on its way
+    const failed = async (e: { message: string }) => {
+      if (isNetworkError(e)) { reportNetwork(false); return applySnap(await getSnapshot(till.tillId)); }
+      setCartCheck("failed"); setError(friendlyError(e));
+    };
+    if (f.error) return failed(f.error);
+    if (x.error) return failed(x.error);
+    setError("");
     const list = ((f.data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) }));
     list.forEach((p) => known.current.set(p.id, p));
     setProducts(list);
-    const ex: Record<string, Extra> = Object.fromEntries(((x.data ?? []) as Extra[]).map((e) => [e.id, { ...e, grams_per_unit: e.grams_per_unit === null ? null : Number(e.grams_per_unit), vat_rate: Number(e.vat_rate) }]));
+    const ex: Record<string, Extra> = Object.fromEntries(x.data.map((e) => [e.id, { ...e, grams_per_unit: e.grams_per_unit === null ? null : Number(e.grams_per_unit), vat_rate: Number(e.vat_rate) }]));
     setExtra(ex);
-    // Bring a saved cart up to date with today's prices and catalogue before any money is taken.
-    if (!f.error && !x.error) {
-      const changed: string[] = [];
-      setLines((cur) => cur.map((l) => {
-        const p = list.find((q) => q.id === l.productId) ?? known.current.get(l.productId);
-        if (!p || !ex[l.productId]) { if (!l.gone) changed.push(`${l.name} is no longer for sale`); return { ...l, gone: true }; }
-        if (p.price_cents !== l.priceCents) changed.push(`${l.name} is now ${money(p.price_cents)} ${per(p.sell_by)}`);
-        return { ...l, priceCents: p.price_cents, vatRate: ex[l.productId]!.vat_rate, onHand: p.on_hand, gone: false };
-      }));
-      if (changed.length) setNotice(`Cart updated: ${changed.join("; ")}.`);
+    // The list stops at 200 products, so cart lines outside it are looked up by themselves.
+    const cart = cartNow.current; // anything added after this is already up to date
+    const missing = cart.map((l) => l.productId).filter((id) => !list.some((p) => p.id === id));
+    const found = new Map<string, { price_cents: number }>();
+    if (missing.length) {
+      const m = await supabase.from("products").select("id,price_cents").in("id", missing).is("archived_at", null).eq("active", true);
+      if (seq !== checkSeq.current) return;
+      if (m.error) return failed(m.error);
+      for (const p of (m.data ?? []) as { id: string; price_cents: number }[]) {
+        found.set(p.id, { price_cents: Number(p.price_cents) });
+        const k = known.current.get(p.id);
+        if (k) known.current.set(p.id, { ...k, price_cents: Number(p.price_cents) });
+      }
     }
+    // Bring a saved cart up to date with today's prices and catalogue before any money is taken.
+    const changed: string[] = [];
+    const now = (l: CartLine) => list.find((p) => p.id === l.productId) ?? found.get(l.productId);
+    for (const l of cart) {
+      const p = now(l);
+      if (!p || !ex[l.productId]) { if (!l.gone) changed.push(`${l.name} is no longer for sale`); }
+      else if (p.price_cents !== l.priceCents) changed.push(`${l.name} is now ${money(p.price_cents)} ${per(l.sellBy)}`);
+    }
+    for (const p of list) fresh.current.set(p.id, p.price_cents);
+    for (const [id, p] of found) fresh.current.set(id, p.price_cents);
+    const checked = new Set(cart.map((l) => l.productId));
+    setLines((cur) => cur.map((l) => {
+      if (!checked.has(l.productId)) return l;
+      const p = now(l);
+      if (!p || !ex[l.productId]) return { ...l, gone: true };
+      return { ...l, priceCents: p.price_cents, vatRate: ex[l.productId]!.vat_rate, limitGrams: limitOf(ex[l.productId], l.sellBy), onHand: "on_hand" in p ? Number(p.on_hand) : l.onHand, gone: false };
+    }));
+    if (changed.length) {
+      // A payment that was already open was for the old amount, so it starts again (unless it is being saved right now).
+      const open = payNow.current.paying && !payNow.current.busy;
+      if (open) setPaying(null);
+      setNotice(`Cart updated: ${changed.join("; ")}.${open ? " Start the payment again with the new total. If the card machine already approved the old amount, reverse that first." : ""}`);
+    }
+    setCartCheck("ok");
   }, [till?.shopId, applySnap]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (token) void loadProducts(); }, [token, loadProducts, net]);
 
@@ -205,7 +260,7 @@ export default function CheckoutPage() {
       if (err && isNetworkError(err)) { reportNetwork(false); return; }
       if (err) return setError(friendlyError(err));
       const list = ((data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) }));
-      list.forEach((p) => known.current.set(p.id, p));
+      list.forEach((p) => { known.current.set(p.id, p); fresh.current.set(p.id, p.price_cents); });
       setResults(list);
     }, 200);
     return () => { live = false; clearTimeout(t); };
@@ -242,8 +297,7 @@ export default function CheckoutPage() {
 
   const toLine = (p: FoundProduct, q: number): CartLine => {
     const e = extra[p.id];
-    const lim = e?.counts_to_limit ? (p.sell_by === "gram" ? 1 : e.grams_per_unit ?? 0) : 0;
-    return { productId: p.id, name: p.name + (p.size_label ? ` (${p.size_label})` : ""), sellBy: p.sell_by, priceCents: p.price_cents, vatRate: e?.vat_rate ?? 15, qty: q, onHand: p.on_hand, limitGrams: lim };
+    return { productId: p.id, name: p.name + (p.size_label ? ` (${p.size_label})` : ""), sellBy: p.sell_by, priceCents: p.price_cents, vatRate: e?.vat_rate ?? 15, qty: q, onHand: p.on_hand, limitGrams: limitOf(e, p.sell_by) };
   };
   const setQty = (p: FoundProduct, q: number) => {
     if (held) { setError(HELD); return; }
@@ -277,6 +331,7 @@ export default function CheckoutPage() {
       const { data, error: err } = await supabase.rpc("find_products", { p_shop_id: till.shopId, p_query: code.trim(), p_category_id: null });
       if (err) return setError(friendlyError(err));
       list = ((data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) }));
+      list.forEach((p) => { known.current.set(p.id, p); fresh.current.set(p.id, p.price_cents); });
     }
     const hit = list.filter((p) => p.matched_code);
     const pick = hit.length === 1 ? hit[0] : list.length === 1 ? list[0] : null;
@@ -291,7 +346,14 @@ export default function CheckoutPage() {
   const overDaily = dailyLeft !== null && totals.grams > Number(dailyLeft);
   const overMonthly = monthlyLeft !== null && totals.grams > Number(monthlyLeft);
   const goneLines = lines.filter((l) => l.gone);
-  const blocked = held || lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
+  // A line added while a check was running, or from a window opened while offline, can still have an old price.
+  const stale = !offline && cartCheck === "ok" && lines.some((l) => !l.gone && fresh.current.get(l.productId) !== l.priceCents);
+  useEffect(() => { if (stale) void loadProducts(); }, [stale, loadProducts]);
+  const check = offline ? "ok" : stale ? "checking" : cartCheck;
+  const unchecked = check !== "ok";
+  const overLimit = overDaily || overMonthly || goneLines.length > 0;
+  useEffect(() => { if (overLimit && payNow.current.paying && !payNow.current.busy) setPaying(null); }, [overLimit]); // found by a new check: the cart says why
+  const blocked = held || lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || unchecked || busy;
   const rates = [...new Set(lines.map((l) => l.vatRate))];
   const vatLabel = rates.length === 1 ? `VAT included (${rates[0]}%)` : "VAT included";
   const [checkId, setCheckId] = useState(false);
@@ -478,6 +540,7 @@ export default function CheckoutPage() {
 
   function pay(payments: Payment[]) {
     if (!till) return;
+    if (isOnline() && (stale || cartCheck !== "ok")) return setPayError("The prices in this cart aren't checked yet.");
     const ps = payments.filter((x) => x.amount_cents > 0);
     lastCash.current = ps.some((x) => x.method === "cash");
     void send({ ref, payments: ps, payload: {
@@ -680,6 +743,11 @@ export default function CheckoutPage() {
           {!member && <div className="notice-text small">Choose the member first. Every sale needs a registered member.</div>}
           {(overDaily || overMonthly) && <div className="error small">Over the member's {overDaily ? "daily" : "monthly"} limit. Take some off.</div>}
           {goneLines.length > 0 && <div className="error small">Remove items that are no longer for sale.</div>}
+          {!offline && cartCheck === "failed" && lines.length > 0 && (
+            <div className="error small" role="alert">The prices in this cart couldn't be checked, so don't take payment yet.
+              <button className="btn small" style={{ marginTop: 8, width: "100%" }} onClick={() => void loadProducts()}>Check again</button>
+            </div>
+          )}
           <div className="sale-total"><span>Total</span><b>{money(totals.total)}</b></div>
           {held ? (
             <div className="notice small" role="alert">
@@ -699,7 +767,7 @@ export default function CheckoutPage() {
 
       {scan && <Scanner barcodes={scan === "product"} title={scan === "member" ? "Scan member card" : "Scan product"} hint={scan === "member" ? undefined : "Hold the barcode or CannaPOS QR label inside the frame."}
         onClose={() => setScan(null)} onResult={(t) => { if (scan === "member") void onMemberScan(t); else { setScan(null); void findByCode(t); } }} />}
-      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && !!account?.active} accountLeft={account?.available_cents ?? 0} accountLimit={account?.limit_cents ?? 0} lastPurchase={account?.last_purchase ?? null} points={points?.on && !offline ? points : null} busy={busy} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
+      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && !!account?.active} accountLeft={account?.available_cents ?? 0} accountLimit={account?.limit_cents ?? 0} lastPurchase={account?.last_purchase ?? null} points={points?.on && !offline ? points : null} busy={busy} check={check} onCheck={() => void loadProducts()} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
       {done && (
         <div className="modal" role="dialog" aria-modal aria-label="Sale complete">
           <div className="modal-card success-card" style={{ textAlign: "center" }}>

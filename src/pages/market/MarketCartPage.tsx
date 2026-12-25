@@ -1,4 +1,6 @@
+import { rpcOnce } from "../../lib/once";
 import { qtyCents } from "../../lib/checkout";
+import { useAuth } from "../../lib/auth";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Icon from "../../components/Icon";
@@ -18,6 +20,9 @@ export default function MarketCartPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [placed, setPlaced] = useState<Placed[] | null>(null);
+  const { state } = useAuth();
+  // The cart outlives this page (also a reload), so for one person it is always the same form.
+  const form = `market:${state.status === "ready" ? state.staff.id : ""}`;
 
   useEffect(() => {
     const on = () => setItems(getCart());
@@ -48,7 +53,7 @@ export default function MarketCartPage() {
   async function place() {
     if (!shopId) return setError("Choose the shop this order is for");
     setBusy(true); setError("");
-    const { data, error: err } = await supabase.rpc("market_place_order", { p_shop_id: shopId, p_items: items.map((i) => ({ listing_id: i.listing_id, qty: i.qty })), p_note: note.trim() || null });
+    const { data, error: err } = await rpcOnce(form, "market_place_order", { p_shop_id: shopId, p_items: items.map((i) => ({ listing_id: i.listing_id, qty: i.qty })), p_note: note.trim() || null });
     setBusy(false);
     if (err) return setError(friendlyError(err));
     setCart([]);

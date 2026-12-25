@@ -44,7 +44,8 @@ Deno.serve(async (req) => {
     if (!same(await hmac512(secret(), raw), signature)) return new Response("bad signature", { status: 401 });
     const ev = JSON.parse(raw) as { event: string; data: Record<string, unknown> };
     const d = ev.data ?? {};
-    const eventId = `paystack:${ev.event}:${String(d.id ?? d.reference)}`;
+    // A failed charge is known by its reference: the renewal run below records it under the same id, so it counts once.
+    const eventId = ev.event === "charge.failed" ? `paystack:charge.failed:${String(d.reference ?? d.id)}` : `paystack:${ev.event}:${String(d.id ?? d.reference)}`;
     const auth = (d.authorization ?? {}) as Record<string, unknown>;
     if (ev.event === "charge.success") {
       const { error } = await admin.rpc("billing_payment", { p: {
@@ -52,7 +53,8 @@ Deno.serve(async (req) => {
         card_brand: String(auth.brand ?? ""), card_last4: String(auth.last4 ?? ""), authorization: auth.reusable ? String(auth.authorization_code ?? "") : "" } });
       if (error) { console.error("billing: payment not applied", error.message); return new Response("retry", { status: 500 }); }
     } else if (ev.event === "charge.failed" || ev.event === "invoice.payment_failed") {
-      await admin.rpc("billing_payment_failed", { p: { event_id: eventId, invoice_no: invoiceOf(d), reason: String(d.gateway_response ?? d.message ?? ev.event) } });
+      const { error } = await admin.rpc("billing_payment_failed", { p: { event_id: eventId, old_event_id: `paystack:${ev.event}:${String(d.id ?? d.reference)}`, invoice_no: invoiceOf(d), reason: String(d.gateway_response ?? d.message ?? ev.event) } });
+      if (error) { console.error("billing: failed payment not recorded", error.message); return new Response("retry", { status: 500 }); }
     }
     return new Response("ok");
   }
@@ -67,16 +69,26 @@ Deno.serve(async (req) => {
     const token = Deno.env.get("BILLING_CRON_TOKEN") ?? "";
     if (!token || !same(req.headers.get("x-cron-token") ?? "", token)) return json(req, { error: "Not allowed" }, 403);
     if (!secret()) return json(req, { ok: true, skipped: "card payments not switched on yet" });
-    const { data: due } = await admin.rpc("billing_due_charges");
+    const { data: due, error: dueErr } = await admin.rpc("billing_due_charges");
+    if (dueErr) { console.error("billing: due list failed", dueErr.message); return json(req, { error: "Could not read what is due" }, 500); } // nothing charged yet
     let tried = 0;
+    let problems = 0; // reported with a 200: the workflow must not repeat the run, because other cards were charged already
     for (const c of (due ?? []) as { invoice_no: string; amount_cents: number; email: string; authorization_code: string }[]) {
-      const r = await paystack("/transaction/charge_authorization", {
-        authorization_code: c.authorization_code, email: c.email, amount: c.amount_cents, currency: "ZAR", reference: ref(c.invoice_no), metadata: { invoice_no: c.invoice_no } });
-      // Success and failure both arrive as webhooks too; a refused request is recorded straight away.
-      if (!r.status) await admin.rpc("billing_payment_failed", { p: { event_id: `renew:${c.invoice_no}:${Date.now()}`, invoice_no: c.invoice_no, reason: r.message } });
       tried++;
+      const reference = ref(c.invoice_no);
+      let r: Awaited<ReturnType<typeof paystack>>;
+      try {
+        r = await paystack("/transaction/charge_authorization", {
+          authorization_code: c.authorization_code, email: c.email, amount: c.amount_cents, currency: "ZAR", reference, metadata: { invoice_no: c.invoice_no } });
+      } catch (e) { console.error("billing: no answer for", reference, e); problems++; continue; } // may have gone through: the webhook tells
+      // Success arrives as a webhook. A refused request or a declined card is recorded straight away.
+      if (r.status && r.data?.status !== "failed") continue;
+      const failed = { event_id: `paystack:charge.failed:${reference}`, invoice_no: c.invoice_no, reason: String(r.status ? r.data?.gateway_response ?? "Card declined" : r.message) };
+      let { error } = await admin.rpc("billing_payment_failed", { p: failed });
+      if (error) ({ error } = await admin.rpc("billing_payment_failed", { p: failed })); // the same id counts once
+      if (error) { console.error("billing: decline not recorded", reference, error.message); problems++; }
     }
-    return json(req, { ok: true, tried });
+    return json(req, { ok: problems === 0, tried, problems });
   }
 
   // ── Owner pays an invoice by card ──

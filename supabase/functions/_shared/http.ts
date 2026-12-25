@@ -2,10 +2,11 @@
 const allowed = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
   .split(",")
   .map((o) => o.trim())
-  .filter(Boolean);
+  // The site moved from Cloudflare Pages to a Worker. The old address isn't ours any more, even if the setting still lists it.
+  .filter((o) => o && !o.endsWith(".pages.dev"));
 
 export function isAllowedOrigin(origin: string): boolean {
-  return allowed.includes(origin) || /^https:\/\/(([a-z0-9-]+\.)?kingfisher-cannapos\.pages\.dev|([a-z0-9-]+-)?kingfisher-cannapos\.smitspty\.workers\.dev)$/.test(origin);
+  return allowed.includes(origin) || /^https:\/\/([a-z0-9-]+-)?kingfisher-cannapos\.smitspty\.workers\.dev$/.test(origin);
 }
 
 // Parses a JSON request body and accepts only a plain object.

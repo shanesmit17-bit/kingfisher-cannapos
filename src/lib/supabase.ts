@@ -80,7 +80,7 @@ export interface Shop {
 
 export function friendlyError(e: unknown): string {
   const msg = typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
-  if (/Failed to fetch|NetworkError/i.test(msg)) return "Can't reach the server. Check the internet connection and try again.";
+  if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) return "Can't reach the server. Check the internet connection and try again.";
   if (/Invalid login credentials/i.test(msg)) return "Email or password is wrong.";
   return msg.replace(/^.*?ERROR:\s*/, "");
 }

@@ -119,7 +119,7 @@ Deno.serve(async (req) => {
     });
     if (error) {
       console.error("staff-admin: update failed", error.message);
-      return json(req, { error: /not allowed|only/i.test(error.message) ? "You can't change this staff member" : "Could not save. Try again." }, 400);
+      return json(req, { error: /20 active staff/i.test(error.message) ? "This shop already has 20 active staff, which is the maximum" : /not allowed|only/i.test(error.message) ? "You can't change this staff member" : "Could not save. Try again." }, 400);
     }
     // A deactivated person loses all data access at once: every security rule checks "active".
     return json(req, { ok: true });
@@ -349,18 +349,16 @@ Deno.serve(async (req) => {
     const password = body.password == null ? "" : String(body.password);
     const newRole = role ?? target.role;
     const needsLogin = newRole !== "budtender";
-    if (needsLogin && target.role === "budtender" && (!email || password.length < 8)) {
-      return json(req, { error: "To make a budtender a manager or owner, give them an email and a password of 8+ characters" }, 400);
+    if (needsLogin && target.role === "budtender" && (!email || password.length < 10 || password.length > 72)) {
+      return json(req, { error: "To make a budtender a manager or owner, give them an email and a password of 10 to 72 characters" }, 400);
     }
-    // Change the sign-in email first (it can clash with another account), then the staff record.
+    // The sign-in email first (it can clash with another account), then the staff record, and the password last: it can't be put back.
     const oldEmail = target.user_id ? (await admin.auth.admin.getUserById(target.user_id)).data.user?.email ?? null : null;
     const emailChanged = needsLogin && email && target.user_id && email !== oldEmail;
-    if (target.user_id && (emailChanged || password)) {
-      const { error } = await admin.auth.admin.updateUserById(target.user_id, {
-        ...(emailChanged ? { email, email_confirm: true } : {}),
-        ...(password ? { password } : {}),
-      });
-      if (error) return json(req, { error: /already|registered|exists/i.test(error.message) ? "That email already has an account" : "Could not update the sign-in. Check the email and password." }, 400);
+    if (password && (password.length < 10 || password.length > 72)) return json(req, { error: "Use a password of 10 to 72 characters" }, 400);
+    if (target.user_id && emailChanged) {
+      const { error } = await admin.auth.admin.updateUserById(target.user_id, { email, email_confirm: true });
+      if (error) return json(req, { error: /already|registered|exists/i.test(error.message) ? "That email already has an account" : "Could not update the sign-in. Check the email." }, 400);
     }
     const { data: row, error } = await admin.rpc("admin_super_update_staff", {
       p_actor_staff_id: me.id, p_staff_id: target.id, p_full_name: fullName, p_role: role, p_shop_id: shopId, p_email: email || null, p_active: active,
@@ -368,8 +366,15 @@ Deno.serve(async (req) => {
     if (error) {
       if (emailChanged && oldEmail && target.user_id) await admin.auth.admin.updateUserById(target.user_id, { email: oldEmail, email_confirm: true });
       const msg = error.message ?? "";
-      const known = /own account|at least one active owner|real email|Choose a shop/i.exec(msg);
+      const known = /own account|at least one active owner|real email|Choose a shop|20 active staff/i.exec(msg);
       return json(req, { error: known ? msg : "Could not save. Try again." }, 400);
+    }
+    if (target.user_id && password) {
+      const { error: pwErr } = await admin.auth.admin.updateUserById(target.user_id, { password });
+      if (pwErr) {
+        console.error("staff-admin: password not set", pwErr.message);
+        return json(req, { error: "The details were saved, but the password wasn't. Open this person again, check the role, and set a longer password." }, 400);
+      }
     }
     return json(req, { ok: true, staff: row });
   }

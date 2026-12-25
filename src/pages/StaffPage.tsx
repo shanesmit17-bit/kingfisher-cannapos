@@ -84,7 +84,7 @@ export default function StaffPage() {
     const n = new Uint32Array(1);
     crypto.getRandomValues(n);
     const pin = String(100000 + (n[0]! % 900000));
-    try { await staffAdmin({ action: "reset_pin", staff_id: s.id, pin }); setPinNote(`New PIN for ${s.full_name}: ${pin}. Tell them privately, then close this note.`); }
+    try { await staffAdmin({ action: "reset_pin", staff_id: s.id, pin }); setPinNote(s.id === me?.id ? `Your new PIN: ${pin}. Remember it, then close this note.` : `New PIN for ${s.full_name}: ${pin}. Tell them privately, then close this note.`); }
     catch (err) { setError(friendlyError(err)); }
   }
 
@@ -160,6 +160,7 @@ export default function StaffPage() {
                 )}
                 <td>{s.active ? <span className="badge ok">Active</span> : <span className="badge off">Switched off</span>}</td>
                 <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
+                  {s.id === me?.id && s.role !== "budtender" && <button className="btn small" title="For approving cash-ups on someone else's till" onClick={() => void resetPin(s)}>New PIN for me</button>}
                   {canManage(s) && (<>
                     {s.role === "budtender" && s.active && <button className="btn small" onClick={() => void resetPin(s)}>New PIN</button>}{" "}
                     <button className={`btn small ${s.active ? "danger" : ""}`} onClick={() => void setActive(s, !s.active)}>{s.active ? "Switch off" : "Switch on"}</button>
