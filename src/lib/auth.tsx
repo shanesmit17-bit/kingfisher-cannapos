@@ -264,20 +264,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     let stopped = false;
+    let retry = 0;
     const stillMine = async () => {
+      window.clearTimeout(retry);
       const mine = gen.current;
-      const { data } = await supabase.rpc("session_ok");
+      const { data, error } = await supabase.rpc("session_ok");
+      // No answer: ask again soon, so a till that was replaced doesn't look signed in for a whole minute.
+      if (error && !stopped) { window.clearTimeout(retry); retry = window.setTimeout(() => void stillMine(), 5_000); }
       if (data !== false || stopped || mine !== gen.current) return;
       gen.current++;
       setNotice(SESSION_ENDED);
       await supabase.auth.signOut({ scope: "local" });
     };
-    const beat = () => { if (role === "budtender") void stillMine().catch(() => undefined); void supabase.rpc("staff_heartbeat", { p_till_id: getTill()?.tillId ?? null }).then(() => undefined, () => undefined); }; // .then() is what actually sends it
+    const beat = () => { if (role === "budtender") void stillMine(); void supabase.rpc("staff_heartbeat", { p_till_id: getTill()?.tillId ?? null }).then(() => undefined, () => undefined); }; // .then() is what actually sends it
     beat();
     const t = window.setInterval(beat, 60_000);
     const onVisible = () => { if (document.visibilityState === "visible") beat(); };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { stopped = true; window.clearInterval(t); document.removeEventListener("visibilitychange", onVisible); };
+    return () => { stopped = true; window.clearTimeout(retry); window.clearInterval(t); document.removeEventListener("visibilitychange", onVisible); };
   }, [ready, role]);
 
   const api = useMemo(() => ({ state, locked, refresh, signOut, lock, unlock, notice, clearNotice }), [state, locked, refresh, signOut, lock, unlock, notice, clearNotice]);
