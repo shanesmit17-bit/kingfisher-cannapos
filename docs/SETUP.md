@@ -30,8 +30,8 @@ Then **Actions → Deploy database → Run workflow**. Green tick = the database
 2. Build command `npm run build`. The rest comes from the repository's Wrangler settings.
 3. **Build variables**: `VITE_SUPABASE_URL` = Project URL, `VITE_SUPABASE_ANON_KEY` = anon key. Also add `NODE_VERSION` = `22`.
 4. The address looks like `https://kingfisher-cannapos.<account>.workers.dev`.
-5. Back in Supabase step A4, set that address as the Site URL and add it with `/**` at the end to Redirect URLs.
-6. Moved here from Cloudflare Pages? Remove every `pages.dev` address from Supabase: **Authentication → URL Configuration → Redirect URLs**, and **Edge Functions → Secrets → `ALLOWED_ORIGINS`**.
+5. Back in Supabase step A4, set that address as the Site URL and add it with `/**` at the end to Redirect URLs. Also add the exact address (starting with `https://`, no slash at the end) to **Edge Functions → Secrets → `ALLOWED_ORIGINS`** (several addresses: separate them with commas). Without it, staff changes, sign-up and card payments are refused. Do this for a new setup and after a move.
+6. Moved here from Cloudflare Pages? Remove every `pages.dev` address from Supabase: **Authentication → URL Configuration → Redirect URLs**, and `ALLOWED_ORIGINS`. Keep the Worker address from step 5 in both.
 
 ## D. First sign-in (owner)
 

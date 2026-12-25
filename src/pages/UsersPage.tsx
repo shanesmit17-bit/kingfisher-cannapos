@@ -45,7 +45,8 @@ export default function UsersPage() {
     setError(""); setMsg(""); setBusy(true);
     try { await fn(); setMsg(label); setDialog(null); await load(); }
     // Close the dialog so the message is not hidden behind it, and bring it into view.
-    catch (e) { setError(friendlyError(e)); setDialog(null); }
+    // Part of it may have been saved, so the list is read again before anyone can open it to edit.
+    catch (e) { await load(); setError(friendlyError(e)); setDialog(null); }
     finally { setBusy(false); window.scrollTo({ top: 0, behavior: "smooth" }); }
   }
 
@@ -65,17 +66,19 @@ export default function UsersPage() {
   const supers = staff.filter((s) => s.is_superuser && s.active);
   // The account goes first, so a refused change leaves the Console access alone. Making a super user a manager or budtender
   // takes the Console away in the same step (the database does it). Only "owner" and "super user" need a second step.
+  // A new password goes last, so a refused password can't hold back the access change. (A budtender who gets a sign-in needs
+  // the password in the first step.)
   async function saveEdit(s: Staff, body: Record<string, unknown>, choice: Choice) {
     const wasSuper = !!s.is_superuser;
-    await staffAdmin({ action: "super_update", staff_id: s.id, ...body });
-    if (wasSuper && choice === "owner") {
-      const { error: err } = await supabase.rpc("set_super_user", { p_staff_id: s.id, p_on: false });
-      if (err) throw err;
+    const { password, ...details } = body;
+    const later = !!password && s.role !== "budtender";
+    await staffAdmin({ action: "super_update", staff_id: s.id, ...(later ? details : body) });
+    if (wasSuper ? choice === "owner" : choice === "super") {
+      const { error: err } = await supabase.rpc("set_super_user", { p_staff_id: s.id, p_on: !wasSuper });
+      if (err) throw new Error(`The details were saved, but the licensing portal access${later ? " and the password weren't" : " wasn't"} changed: ${friendlyError(err)}`);
     }
-    if (!wasSuper && choice === "super") {
-      const { error: err } = await supabase.rpc("set_super_user", { p_staff_id: s.id, p_on: true });
-      if (err) throw err;
-    }
+    if (later) try { await staffAdmin({ action: "set_password", staff_id: s.id, password }); }
+    catch (e) { throw new Error(`Everything was saved except the password. ${friendlyError(e)}`); }
   }
   async function removeSuper(s: Staff) {
     if (!confirm(`Take the licensing portal away from ${s.full_name}? They stay an owner of the business.`)) return;

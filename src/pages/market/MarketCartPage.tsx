@@ -1,5 +1,6 @@
 import { rpcOnce } from "../../lib/once";
-import { newRef, qtyCents } from "../../lib/checkout";
+import { qtyCents } from "../../lib/checkout";
+import { useAuth } from "../../lib/auth";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Icon from "../../components/Icon";
@@ -19,7 +20,9 @@ export default function MarketCartPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [placed, setPlaced] = useState<Placed[] | null>(null);
-  const [form] = useState(newRef);
+  const { state } = useAuth();
+  // The cart outlives this page (also a reload), so for one person it is always the same form.
+  const form = `market:${state.status === "ready" ? state.staff.id : ""}`;
 
   useEffect(() => {
     const on = () => setItems(getCart());

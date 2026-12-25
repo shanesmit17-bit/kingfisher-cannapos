@@ -73,6 +73,7 @@ export default function CheckoutPage() {
   // Online, a cart is only paid once its prices, limits and VAT were checked against the server.
   const [cartCheck, setCartCheck] = useState<"checking" | "ok" | "failed">("checking");
   const checkSeq = useRef(0);
+  const fresh = useRef(new Map<string, number>()); // prices the server gave us; a cart line with any other price is checked again
   const cartNow = useRef(lines); // the cart as it is right now, for work that finishes later
   cartNow.current = lines;
   const [member, setMember] = useState<Member | null>(saved?.member ?? null);
@@ -145,7 +146,7 @@ export default function CheckoutPage() {
     if (!till) return;
     const seq = ++checkSeq.current;
     setCartCheck("checking"); // also after being offline: that cart was built from the till's own copy
-    if (!isOnline()) return applySnap(await getSnapshot(till.tillId));
+    if (!isOnline()) { fresh.current.clear(); return applySnap(await getSnapshot(till.tillId)); }
     // Keep the offline copy fresh (at most every 5 minutes from here; the till also refreshes it every 10).
     void getSnapshot(till.tillId).then((s) => {
       setSnap((cur) => cur ?? s);
@@ -176,7 +177,11 @@ export default function CheckoutPage() {
       const m = await supabase.from("products").select("id,price_cents").in("id", missing).is("archived_at", null).eq("active", true);
       if (seq !== checkSeq.current) return;
       if (m.error) return failed(m.error);
-      for (const p of (m.data ?? []) as { id: string; price_cents: number }[]) found.set(p.id, { price_cents: Number(p.price_cents) });
+      for (const p of (m.data ?? []) as { id: string; price_cents: number }[]) {
+        found.set(p.id, { price_cents: Number(p.price_cents) });
+        const k = known.current.get(p.id);
+        if (k) known.current.set(p.id, { ...k, price_cents: Number(p.price_cents) });
+      }
     }
     // Bring a saved cart up to date with today's prices and catalogue before any money is taken.
     const changed: string[] = [];
@@ -186,6 +191,8 @@ export default function CheckoutPage() {
       if (!p || !ex[l.productId]) { if (!l.gone) changed.push(`${l.name} is no longer for sale`); }
       else if (p.price_cents !== l.priceCents) changed.push(`${l.name} is now ${money(p.price_cents)} ${per(l.sellBy)}`);
     }
+    for (const p of list) fresh.current.set(p.id, p.price_cents);
+    for (const [id, p] of found) fresh.current.set(id, p.price_cents);
     const checked = new Set(cart.map((l) => l.productId));
     setLines((cur) => cur.map((l) => {
       if (!checked.has(l.productId)) return l;
@@ -253,7 +260,7 @@ export default function CheckoutPage() {
       if (err && isNetworkError(err)) { reportNetwork(false); return; }
       if (err) return setError(friendlyError(err));
       const list = ((data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) }));
-      list.forEach((p) => known.current.set(p.id, p));
+      list.forEach((p) => { known.current.set(p.id, p); fresh.current.set(p.id, p.price_cents); });
       setResults(list);
     }, 200);
     return () => { live = false; clearTimeout(t); };
@@ -324,6 +331,7 @@ export default function CheckoutPage() {
       const { data, error: err } = await supabase.rpc("find_products", { p_shop_id: till.shopId, p_query: code.trim(), p_category_id: null });
       if (err) return setError(friendlyError(err));
       list = ((data ?? []) as FoundProduct[]).map((p) => ({ ...p, on_hand: Number(p.on_hand) }));
+      list.forEach((p) => { known.current.set(p.id, p); fresh.current.set(p.id, p.price_cents); });
     }
     const hit = list.filter((p) => p.matched_code);
     const pick = hit.length === 1 ? hit[0] : list.length === 1 ? list[0] : null;
@@ -338,7 +346,11 @@ export default function CheckoutPage() {
   const overDaily = dailyLeft !== null && totals.grams > Number(dailyLeft);
   const overMonthly = monthlyLeft !== null && totals.grams > Number(monthlyLeft);
   const goneLines = lines.filter((l) => l.gone);
-  const unchecked = !offline && cartCheck !== "ok";
+  // A line added while a check was running, or from a window opened while offline, can still have an old price.
+  const stale = !offline && cartCheck === "ok" && lines.some((l) => !l.gone && fresh.current.get(l.productId) !== l.priceCents);
+  useEffect(() => { if (stale) void loadProducts(); }, [stale, loadProducts]);
+  const check = offline ? "ok" : stale ? "checking" : cartCheck;
+  const unchecked = check !== "ok";
   const overLimit = overDaily || overMonthly || goneLines.length > 0;
   useEffect(() => { if (overLimit && payNow.current.paying && !payNow.current.busy) setPaying(null); }, [overLimit]); // found by a new check: the cart says why
   const blocked = held || lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || unchecked || busy;
@@ -528,7 +540,7 @@ export default function CheckoutPage() {
 
   function pay(payments: Payment[]) {
     if (!till) return;
-    if (isOnline() && cartCheck !== "ok") return setPayError("The prices in this cart aren't checked yet.");
+    if (isOnline() && (stale || cartCheck !== "ok")) return setPayError("The prices in this cart aren't checked yet.");
     const ps = payments.filter((x) => x.amount_cents > 0);
     lastCash.current = ps.some((x) => x.method === "cash");
     void send({ ref, payments: ps, payload: {
@@ -755,7 +767,7 @@ export default function CheckoutPage() {
 
       {scan && <Scanner barcodes={scan === "product"} title={scan === "member" ? "Scan member card" : "Scan product"} hint={scan === "member" ? undefined : "Hold the barcode or CannaPOS QR label inside the frame."}
         onClose={() => setScan(null)} onResult={(t) => { if (scan === "member") void onMemberScan(t); else { setScan(null); void findByCode(t); } }} />}
-      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && !!account?.active} accountLeft={account?.available_cents ?? 0} accountLimit={account?.limit_cents ?? 0} lastPurchase={account?.last_purchase ?? null} points={points?.on && !offline ? points : null} busy={busy} check={unchecked ? cartCheck : "ok"} onCheck={() => void loadProducts()} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
+      {paying && <PaymentDialog cardLabel={hw.card.label || "Yoco"} initial={paying} total={totals.total} hasMember={!!member && !offline} hasAccount={!offline && !!account?.active} accountLeft={account?.available_cents ?? 0} accountLimit={account?.limit_cents ?? 0} lastPurchase={account?.last_purchase ?? null} points={points?.on && !offline ? points : null} busy={busy} check={check} onCheck={() => void loadProducts()} error={payError} onClose={() => setPaying(null)} onPay={(p) => void pay(p)} />}
       {done && (
         <div className="modal" role="dialog" aria-modal aria-label="Sale complete">
           <div className="modal-card success-card" style={{ textAlign: "center" }}>

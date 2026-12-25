@@ -941,6 +941,8 @@ select set_config('t.inv2', (select id::text from billing_invoices where invoice
 select public.billing_payment_failed(jsonb_build_object('event_id', 'ev-3', 'invoice_no', current_setting('t.inv2no'), 'reason', 'Insufficient funds'));
 select pg_temp.check((select status = 'active' and grace_until is null from subscriptions where licence_id = current_setting('t.lic2')::uuid)
   and (select status = 'failed' and attempts = 1 from billing_invoices where invoice_no = current_setting('t.inv2no')), 'billing: a card declined before the licence ends is recorded, without starting the grace period');
+select public.billing_payment_failed(jsonb_build_object('event_id', 'ev-3-new', 'old_event_id', 'ev-3', 'invoice_no', current_setting('t.inv2no'), 'reason', 'Insufficient funds'));
+select pg_temp.check((select attempts = 1 from billing_invoices where invoice_no = current_setting('t.inv2no')), 'billing: a decline stored under its old number and sent again counts once');
 update licences set ends_at = now() - interval '1 hour' where id = current_setting('t.lic2')::uuid;
 select pg_temp.check((private.run_billing() ->> 'past_due')::int = 1, 'billing: an unpaid licence that ended is past due');
 select pg_temp.check((select status = 'past_due' and grace_until > now() from subscriptions where licence_id = current_setting('t.lic2')::uuid), 'billing: the grace period starts when the licence has ended');
@@ -1482,6 +1484,15 @@ select pg_temp.check((select count(*) from refunds where sale_id = current_setti
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select pg_temp.check(pg_temp.fails_with(format($$select public.refund_sale(%L::uuid, %L::uuid, %L::uuid, '[]'::jsonb, 'card', 'x')$$, current_setting('t.cref'), current_setting('t.cs1'), current_setting('t.till2')), '%already sent%'), 'send once: someone else cannot reuse a reference');
 select pg_temp.check((public.settle_once(current_setting('t.cref')::uuid) -> 'result' ->> 'id') = current_setting('t.cr1'), 'send once: a colleague can ask whether it went through');
+-- Someone who may not see that shop hears that it went through, but not what it was. Same for the sender after a move.
+reset role;
+update private.sent_once set shop_id = gen_random_uuid() where ref = current_setting('t.cref')::uuid;
+set role authenticated;
+select pg_temp.check(public.settle_once(current_setting('t.cref')::uuid) = '{"done": true, "hidden": true}'::jsonb, 'send once: a saved answer from another shop stays hidden from a colleague');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check(public.settle_once(current_setting('t.cref')::uuid) = '{"done": true, "hidden": true}'::jsonb, 'send once: and from the sender without access to that shop');
+select pg_temp.check(pg_temp.fails_with(format($$select public.refund_sale(%L::uuid, %L::uuid, %L::uuid, '[]'::jsonb, 'card', 'x')$$, current_setting('t.cref'), current_setting('t.cs1'), current_setting('t.till2')), '%already sent%'), 'send once: a retry does not show it either');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select set_config('t.cref2', gen_random_uuid()::text, false);
 select pg_temp.check(not (public.settle_once(current_setting('t.cref2')::uuid) ->> 'done')::boolean, 'send once: one that never arrived is not done');
 select pg_temp.check(pg_temp.fails_with(format($$select public.refund_sale(%L::uuid, %L::uuid, %L::uuid, '[]'::jsonb, 'card', 'x')$$, current_setting('t.cref2'), current_setting('t.cs1'), current_setting('t.till2')), '%already sent%'), 'send once: after that answer it cannot turn up late');

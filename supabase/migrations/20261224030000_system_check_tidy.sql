@@ -200,6 +200,8 @@ create or replace function public.billing_payment_failed(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare v public.billing_invoices;
 begin
+  -- Declines recorded before this update were stored under the card company's own number. The same one sent again still counts once.
+  if exists (select 1 from private.billing_events where event_id = p ->> 'old_event_id') then return jsonb_build_object('status', 'duplicate'); end if;
   insert into private.billing_events (event_id, kind, invoice_no, payload) values (p ->> 'event_id', 'failed', p ->> 'invoice_no', p)
   on conflict (event_id) do nothing;
   if not found then return jsonb_build_object('status', 'duplicate'); end if;
@@ -220,6 +222,7 @@ end $$;
 create table private.sent_once (
   ref        uuid primary key,
   staff_id   uuid not null,
+  shop_id    uuid, -- where it happened: only people who may see that shop get the answer back
   kind       text not null,
   result     jsonb not null,
   created_at timestamptz not null default now()
@@ -238,7 +241,7 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('once:' || p_ref::text, 0));
   select * into v from private.sent_once where ref = p_ref;
   if v.ref is null then return null; end if;
-  if v.staff_id <> v_me.id or v.kind <> p_kind then raise exception 'This was already sent. Refresh and check before trying again.'; end if;
+  if v.staff_id <> v_me.id or v.kind <> p_kind or not public.can_access_shop(v.shop_id) then raise exception 'This was already sent. Refresh and check before trying again.'; end if;
   return v.result;
 end $$;
 -- Did this one go through? "No" is final: it waits for one still being saved, and refuses the reference from then on.
@@ -260,18 +263,19 @@ begin
     raise exception 'This was already sent. Refresh and check before trying again.';
   end if;
   if v.kind = 'closed' then return jsonb_build_object('done', false); end if;
+  if not public.can_access_shop(v.shop_id) then return jsonb_build_object('done', true, 'hidden', true); end if; -- moved to another shop since
   return jsonb_build_object('done', true, 'result', v.result);
 end $$;
 revoke all on function public.settle_once(uuid) from public, anon;
 grant execute on function public.settle_once(uuid) to authenticated;
-create or replace function private.once_put(p_kind text, p_ref uuid, p_result jsonb) returns void
+create or replace function private.once_put(p_kind text, p_ref uuid, p_shop_id uuid, p_result jsonb) returns void
 language plpgsql security definer set search_path = public
 as $$
 begin
   delete from private.sent_once where created_at < now() - interval '7 days';
-  insert into private.sent_once (ref, staff_id, kind, result) values (p_ref, (public.current_staff()).id, p_kind, p_result);
+  insert into private.sent_once (ref, staff_id, shop_id, kind, result) values (p_ref, (public.current_staff()).id, p_shop_id, p_kind, p_result);
 end $$;
-revoke all on function private.once_get(text, uuid), private.once_put(text, uuid, jsonb) from public, anon, authenticated;
+revoke all on function private.once_get(text, uuid), private.once_put(text, uuid, uuid, jsonb) from public, anon, authenticated;
 
 create or replace function public.refund_sale(p_ref uuid, p_sale_id uuid, p_till_id uuid, p_lines jsonb, p_method public.pay_method, p_reason text) returns public.refunds
 language plpgsql security definer set search_path = public
@@ -280,7 +284,7 @@ declare v_done jsonb := private.once_get('refund', p_ref); v public.refunds;
 begin
   if v_done is not null then return jsonb_populate_record(null::public.refunds, v_done); end if;
   v := public.refund_sale(p_sale_id, p_till_id, p_lines, p_method, p_reason);
-  perform private.once_put('refund', p_ref, to_jsonb(v));
+  perform private.once_put('refund', p_ref, v.shop_id, to_jsonb(v));
   return v;
 end $$;
 create or replace function public.pay_account(p_ref uuid, p_till_id uuid, p_member_id uuid, p_method public.pay_method, p_amount_cents bigint, p_note text) returns jsonb
@@ -290,7 +294,7 @@ declare v jsonb := private.once_get('pay_account', p_ref);
 begin
   if v is not null then return v; end if;
   v := public.pay_account(p_till_id, p_member_id, p_method, p_amount_cents, p_note);
-  perform private.once_put('pay_account', p_ref, v);
+  perform private.once_put('pay_account', p_ref, (select t.shop_id from public.tills t where t.id = p_till_id), v);
   return v;
 end $$;
 create or replace function public.receive_delivery(p_ref uuid, p_shop_id uuid, p_po_id uuid, p_supplier_id uuid, p_other_text text, p_lines jsonb, p_delivery_note text, p_close boolean, p_keep_open_reason text) returns jsonb
@@ -300,7 +304,7 @@ declare v jsonb := private.once_get('receive', p_ref);
 begin
   if v is not null then return v; end if;
   v := public.receive_delivery(p_shop_id, p_po_id, p_supplier_id, p_other_text, p_lines, p_delivery_note, p_close, p_keep_open_reason);
-  perform private.once_put('receive', p_ref, v);
+  perform private.once_put('receive', p_ref, p_shop_id, v);
   return v;
 end $$;
 create or replace function public.market_place_order(p_ref uuid, p_shop_id uuid, p_items jsonb, p_note text) returns jsonb
@@ -310,7 +314,7 @@ declare v jsonb := private.once_get('market_order', p_ref);
 begin
   if v is not null then return v; end if;
   v := public.market_place_order(p_shop_id, p_items, p_note);
-  perform private.once_put('market_order', p_ref, v);
+  perform private.once_put('market_order', p_ref, p_shop_id, v);
   return v;
 end $$;
 revoke all on function public.refund_sale(uuid, uuid, uuid, jsonb, public.pay_method, text), public.pay_account(uuid, uuid, uuid, public.pay_method, bigint, text),

@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NOT_SENT, onceSender as make, type OnceResult } from "../src/lib/onceRules.ts";
+import { NOT_SENT, onceSender as make, type OnceDeps, type OnceResult, type Waiting } from "../src/lib/onceRules.ts";
 
 let refs = 0;
-const onceSender = (rpc: Parameters<typeof make>[0], ask: (changed: boolean) => boolean) => make(rpc, ask, () => `r${++refs}`);
+/** `device`: what is kept on the device. Giving the same one to a second sender is a reload (or another tab). */
+const newDevice = () => { let list: Waiting[] = []; let last: Promise<unknown> = Promise.resolve();
+  return { load: () => list, save: (l: Waiting[]) => { list = JSON.parse(JSON.stringify(l)); },
+    lock: <T>(w: () => Promise<T>) => { const n = last.then(w, w); last = n.catch(() => undefined); return n; } }; };
+const onceSender = (rpc: OnceDeps["rpc"], ask: (changed: boolean) => boolean, device = newDevice()) =>
+  make({ rpc, sendAnother: ask, newRef: () => `r${++refs}`, store: device, lock: device.lock });
 
 const lost: OnceResult = { data: null, error: { message: "Failed to fetch", code: "" }, status: 0 };
 
@@ -18,6 +23,7 @@ function server() {
     }
     const d = s.drop.shift();
     if (d && !d.reach) return d.as;
+    if (s.closed.has(ref)) return { data: null, error: { message: "This was already sent.", code: "P0001" }, status: 400 };
     if (!s.done.has(ref)) s.done.set(ref, ++s.n);
     return d ? d.as : { data: s.done.get(ref), error: null, status: 200 };
   };
@@ -75,4 +81,30 @@ test("two payments of the same amount, both answered, are two payments", async (
   const { s, rpc } = server(); const send = onceSender(rpc, () => assert.fail("no question"));
   await send("f1", "pay", { a: 20 }); await send("f1", "pay", { a: 20 });
   assert.equal(s.n, 2);
+});
+test("after a reload a lost try is still known, without keeping its details on the device", async () => {
+  const { s, rpc } = server(); const device = newDevice();
+  s.drop = [{ reach: true, as: lost }];
+  await onceSender(rpc, () => assert.fail("nothing to ask yet"), device)("f1", "pay", { member: "m-123" });
+  assert.ok(!JSON.stringify(device.load()).includes("m-123"));
+  let asked = 0; const send = onceSender(rpc, () => { asked++; return false; }, device);
+  assert.equal((await send("f2", "pay", { member: "m-123" })).data, 1);
+  assert.deepEqual([s.n, asked, device.load().length], [1, 1, 0]);
+});
+test("two forms asking about the same lost try at once send one replacement", async () => {
+  const { s, rpc } = server(); const send = onceSender(rpc, () => false);
+  s.drop = [{ reach: false, as: lost }];
+  await send("f1", "order", { a: 1 });
+  await Promise.all([send("f2", "order", { a: 1 }), send("f3", "order", { a: 1 })]);
+  assert.equal(s.n, 1);
+});
+test("a saved try at a shop this person can't open any more: nothing is sent unless they say so", async () => {
+  const { s, rpc } = server(); let again = false;
+  const send = onceSender(async (fn, args) => (fn === "settle_once" ? { data: { done: true, hidden: true }, error: null, status: 200 } : rpc(fn, args)), () => again);
+  s.drop = [{ reach: true, as: lost }];
+  await send("f1", "order", { a: 1 });
+  assert.ok((await send("f2", "order", { a: 1 })).error);
+  assert.equal(s.n, 1);
+  again = true;
+  assert.equal((await send("f2", "order", { a: 1 })).data, 2);
 });

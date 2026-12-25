@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
         card_brand: String(auth.brand ?? ""), card_last4: String(auth.last4 ?? ""), authorization: auth.reusable ? String(auth.authorization_code ?? "") : "" } });
       if (error) { console.error("billing: payment not applied", error.message); return new Response("retry", { status: 500 }); }
     } else if (ev.event === "charge.failed" || ev.event === "invoice.payment_failed") {
-      const { error } = await admin.rpc("billing_payment_failed", { p: { event_id: eventId, invoice_no: invoiceOf(d), reason: String(d.gateway_response ?? d.message ?? ev.event) } });
+      const { error } = await admin.rpc("billing_payment_failed", { p: { event_id: eventId, old_event_id: `paystack:${ev.event}:${String(d.id ?? d.reference)}`, invoice_no: invoiceOf(d), reason: String(d.gateway_response ?? d.message ?? ev.event) } });
       if (error) { console.error("billing: failed payment not recorded", error.message); return new Response("retry", { status: 500 }); }
     }
     return new Response("ok");
