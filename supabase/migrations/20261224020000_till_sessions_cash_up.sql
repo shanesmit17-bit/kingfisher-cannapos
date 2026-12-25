@@ -462,7 +462,8 @@ begin
   update public.staff_till_binding b set session_id = v_session
     from public.staff s
    where s.id = b.staff_id and s.user_id = auth.uid() and s.active
-     and b.entry_id = p_entry and (b.session_id is null or b.session_id = v_session);
+     and b.entry_id = p_entry and (b.session_id is null or b.session_id = v_session)
+     and exists (select 1 from auth.sessions a where a.id = v_session and a.user_id = auth.uid());   -- not signed out already
   return found;
 end $$;
 revoke all on function public.claim_pin_session(uuid) from public, anon;

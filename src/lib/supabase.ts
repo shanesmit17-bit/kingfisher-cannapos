@@ -13,22 +13,34 @@ export const supabase = createClient(url, key || "not-configured", {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "implicit" },
 });
 
-/** Finishes a PIN sign-in. The new session first claims its PIN entry and only then becomes this device's session, so
- *  the app never opens on a session that a later PIN entry on another till has already replaced. */
+const OVERTAKEN = "This staff ID just signed in on another till. Enter the PIN again to use this one.";
+
+/** Finishes a PIN sign-in. The new session claims its PIN entry before it becomes this device's session, and is checked
+ *  once more after, so the till doesn't stay open on a session that a later PIN entry elsewhere has replaced. */
 export async function finishPinSignIn(tokenHash: string, entry: string): Promise<void> {
   const once = createClient(url, key || "not-configured", {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "cannapos-pin-sign-in" },
   });
-  const { data, error } = await once.auth.verifyOtp({ token_hash: tokenHash, type: "magiclink" });
-  if (error) throw error;
-  if (!data.session) throw new Error("Sign-in failed. Try again.");
-  const { data: claimed, error: claimErr } = await once.rpc("claim_pin_session", { p_entry: entry });
-  if (claimErr || claimed !== true) {
-    await once.auth.signOut({ scope: "local" }).catch(() => undefined);
-    throw claimErr ?? new Error("This staff ID just signed in on another till. Enter the PIN again to use this one.");
+  try {
+    const { data, error } = await once.auth.verifyOtp({ token_hash: tokenHash, type: "magiclink" });
+    if (error) throw error;
+    if (!data.session) throw new Error("Sign-in failed. Try again.");
+    const { data: claimed, error: claimErr } = await once.rpc("claim_pin_session", { p_entry: entry });
+    if (claimErr || claimed !== true) {
+      await once.auth.signOut({ scope: "local" }).catch(() => undefined);
+      throw claimErr ?? new Error(OVERTAKEN);
+    }
+    const { error: setErr } = await supabase.auth.setSession(data.session);
+    if (setErr) throw new Error("Sign-in didn't finish. Enter the PIN again.");
+    // Claiming again answers "still mine?". Only a clear no signs out; a dropped connection doesn't.
+    const { data: still } = await supabase.rpc("claim_pin_session", { p_entry: entry });
+    if (still === false) {
+      await supabase.auth.signOut({ scope: "local" });
+      throw new Error(OVERTAKEN);
+    }
+  } finally {
+    await once.auth.stopAutoRefresh(); // also removes the page listener this client added
   }
-  const { error: setErr } = await supabase.auth.setSession(data.session);
-  if (setErr) throw setErr;
 }
 
 export type Role = "owner" | "manager" | "budtender" | "support";
