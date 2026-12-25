@@ -1,3 +1,4 @@
+import { qtyCents } from "../lib/checkout";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Logo } from "../components/Brand";
@@ -345,16 +346,16 @@ function PracticeStep({ st, onDone, onBack }: { st: Status; onDone: () => void; 
     { id: "d2", name: "King-size papers", price_cents: 2500, sell_by: "unit", vat_rate: 15 },
     { id: "d3", name: "Glass pipe", price_cents: 18000, sell_by: "unit", vat_rate: 15 }];
   const add = (p: PracticeItem) => setCart((c) => { const x = c.find((l) => l.p.id === p.id); return x ? c.map((l) => (l.p.id === p.id ? { ...l, qty: l.qty + 1 } : l)) : [...c, { p, qty: 1 }]; });
-  const total = cart.reduce((a, l) => a + Math.round(l.qty * l.p.price_cents), 0);
+  const total = cart.reduce((a, l) => a + qtyCents(l.qty, l.p.price_cents), 0);
   const tendered = Math.ceil(total / 10000) * 10000 || total;
   function pay() {
-    const vat = cart.reduce((a, l) => a + Math.round((Math.round(l.qty * l.p.price_cents) * l.p.vat_rate) / (100 + l.p.vat_rate)), 0);
+    const vat = cart.reduce((a, l) => a + Math.round((qtyCents(l.qty, l.p.price_cents) * l.p.vat_rate) / (100 + l.p.vat_rate)), 0);
     setPaid({
       id: "practice", sale_no: "PRACTICE", status: "completed", created_at: new Date().toISOString(), total_cents: total, vat_cents: vat, change_cents: tendered - total,
       limit_grams: 0, till_id: "", staff_id: "", member_id: null, void_reason: null, voided_at: null, voided_by_name: null,
       business: st.business_name, shop: { name: st.shop?.name ?? "", address: st.shop?.address ?? null, vat_number: st.shop?.vat_number ?? null, timezone: "Africa/Johannesburg" },
       till_name: getTill()?.tillName ?? "Practice", staff_name: "You", member: null,
-      lines: cart.map((l, i) => ({ id: String(i), product_id: l.p.id, name: l.p.name, sell_by: l.p.sell_by, qty: l.qty, unit_price_cents: l.p.price_cents, line_cents: Math.round(l.qty * l.p.price_cents), vat_rate: l.p.vat_rate, refunded_qty: 0, batch_code: "" })),
+      lines: cart.map((l, i) => ({ id: String(i), product_id: l.p.id, name: l.p.name, sell_by: l.p.sell_by, qty: l.qty, unit_price_cents: l.p.price_cents, line_cents: qtyCents(l.qty, l.p.price_cents), vat_rate: l.p.vat_rate, refunded_qty: 0, batch_code: "" })),
       payments: [{ method: "cash", amount_cents: total, tendered_cents: tendered }], refunds: [],
     });
   }
@@ -368,7 +369,7 @@ function PracticeStep({ st, onDone, onBack }: { st: Status; onDone: () => void; 
         </div>
         <div className="wp-cart">
           {cart.length === 0 ? <p className="muted small">The sale is empty.</p> : cart.map((l) => (
-            <div key={l.p.id} className="wp-line"><span>{l.p.sell_by === "gram" ? `${l.qty} g` : `${l.qty} ×`} {l.p.name}</span><b>{money(Math.round(l.qty * l.p.price_cents))}</b></div>
+            <div key={l.p.id} className="wp-line"><span>{l.p.sell_by === "gram" ? `${l.qty} g` : `${l.qty} ×`} {l.p.name}</span><b>{money(qtyCents(l.qty, l.p.price_cents))}</b></div>
           ))}
         </div>
         <div className="wp-total"><span>Total</span><b>{money(total)}</b></div>

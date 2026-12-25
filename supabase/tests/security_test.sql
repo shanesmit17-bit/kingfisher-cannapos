@@ -763,6 +763,75 @@ select pg_temp.check((select total_cents = 2000 and offline_flags = array['price
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'offline_at', now() - interval '20 days', 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%impossible time%'), 'offline time sanity check');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'offline_at', now(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%need the internet%'), 'no on-account sales offline');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1, 'unit_price_cents', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 1))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%must add up%'), 'online sales ignore a price sent by the till');
+reset role; -- the budtender can't read stock moves
+select set_config('t.hs', (select coalesce(sum(m.qty_delta), 0)::text from stock_moves m join shops h on h.id = m.shop_id join tills t on t.shop_id = h.id where t.id = current_setting('t.till2')::uuid and m.product_id = current_setting('t.p2')::uuid), false);
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1), jsonb_build_object('product_id', %L, 'qty', %s)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 1))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2'), current_setting('t.p2'), greatest(current_setting('t.hs')::numeric, 1)::int), '%in stock%'), 'the same product on two lines cannot sell more than there is');
+-- A budtender can't put a sale under someone else's name; a manager can send one that was left behind.
+select set_config('t.os4', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+  'offline_at', now() - interval '30 minutes', 'sold_by', current_setting('t.owner'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))).id::text, false);
+select pg_temp.check((select staff_id::text = current_setting('t.bud') from sales where id = current_setting('t.os4')::uuid), 'a budtender''s offline sale is always their own');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select set_config('t.os5', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+  'offline_at', now() - interval '30 minutes', 'sold_by', current_setting('t.bud'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))).id::text, false);
+select pg_temp.check((select staff_id::text = current_setting('t.bud') from sales where id = current_setting('t.os5')::uuid), 'a manager sends a left-behind offline sale under the seller''s name');
+select pg_temp.check(exists (select 1 from audit_log where action = 'sale.sent_for_staff' and after ->> 'sale_id' = current_setting('t.os5')), 'sending someone else''s offline sale is in the audit log');
+select pg_temp.check((select staff_id::text = current_setting('t.owner') from public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+  'offline_at', now() - interval '30 minutes', 'sold_by', gen_random_uuid(),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))), 'an unknown seller falls back to the manager');
+-- A sale whose connection dropped: found if it was saved, otherwise its reference is closed for good.
+select pg_temp.check((public.settle_sale(current_setting('t.till2')::uuid, (select client_ref from sales where id = current_setting('t.os5')::uuid)) ->> 'id') = current_setting('t.os5'), 'a dropped sale that was saved is found');
+select set_config('t.gone', gen_random_uuid()::text, false);
+select pg_temp.check(public.settle_sale(current_setting('t.till2')::uuid, current_setting('t.gone')::uuid) is null, 'a dropped sale that never arrived is not found');
+select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', %L, 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.gone'), current_setting('t.m1'), current_setting('t.p2')), '%was cancelled%'), 'and can no longer turn up later');
+-- (Closing it on one till never closes it for another.)
+select set_config('t.other_ref', gen_random_uuid()::text, false);
+select public.settle_sale(current_setting('t.till3')::uuid, current_setting('t.other_ref')::uuid);
+select pg_temp.check((public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', current_setting('t.other_ref'), 'member_id', current_setting('t.m1'),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))).id is not null, 'a till cannot close another till''s reference');
+select pg_temp.check(pg_temp.fails('select * from private.cancelled_sales'), 'closed references are not readable');
+-- The sale stays on the till (drawer) that made it, whichever till of the shop sends it.
+begin;
+create function pg_temp.left_behind(p_from uuid) returns public.sales language sql as $f$
+  select public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(),
+    'offline_at', now() - interval '30 minutes', 'sold_till', p_from, 'sold_by', current_setting('t.bud'),
+    'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
+    'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 2500)))) $f$;
+select set_config('t.oldtill', till_id::text, true) from public.register_till(current_setting('t.shop')::uuid, 'Earlier till');
+reset role;
+update public.tills set registered_at = now() - interval '1 day' where id = current_setting('t.oldtill')::uuid;  -- one transaction = one timestamp
+set local role authenticated;
+select set_config('t.os6', (pg_temp.left_behind(current_setting('t.oldtill')::uuid)).id::text, true);
+select pg_temp.check((select till_id::text = current_setting('t.oldtill') from sales where id = current_setting('t.os6')::uuid), 'a left-behind sale stays on the till that took the money');
+select pg_temp.check((public.till_summary(current_setting('t.oldtill')::uuid) ->> 'cash_cents')::bigint = 2500, 'and its cash is expected in that till''s drawer');
+select pg_temp.check((public.sale_receipt(current_setting('t.os6')::uuid) -> 'lines' -> 0 ->> 'refunded_cents')::bigint = 0, 'receipt: nothing paid back yet');
+select public.refund_sale(current_setting('t.os6')::uuid, current_setting('t.till2')::uuid,
+  jsonb_build_array(jsonb_build_object('sale_line_id', (select id from sale_lines where sale_id = current_setting('t.os6')::uuid), 'qty', 1)), 'cash', 'brought back');
+select pg_temp.check((public.sale_receipt(current_setting('t.os6')::uuid) -> 'lines' -> 0 ->> 'refunded_cents')::bigint = 2500, 'receipt: says what was paid back per line');
+select public.delete_till(current_setting('t.oldtill')::uuid);
+select pg_temp.check((pg_temp.left_behind(current_setting('t.oldtill')::uuid)).till_id::text = current_setting('t.till2'), 'a removed till can''t be cashed up, so its sale counts on the till sending it');
+reset role;
+insert into public.shops (organisation_id, code, name) select organisation_id, 'ZZQX', 'Other shop' from public.shops where id = current_setting('t.shop')::uuid;
+insert into public.tills (shop_id, name, registered_by) select id, 'Other', current_setting('t.owner')::uuid from public.shops where code = 'ZZQX';
+select set_config('t.fartill', (select t.id::text from public.tills t join public.shops s on s.id = t.shop_id where s.code = 'ZZQX'), true);
+set local role authenticated;
+reset role;
+update public.staff set shop_id = (select id from public.shops where code = 'ZZQX') where id = current_setting('t.bud')::uuid;
+set local role authenticated;
+select pg_temp.check((pg_temp.left_behind(current_setting('t.till2')::uuid)).staff_id::text = current_setting('t.bud'), 'a seller who has moved shops keeps the sales they made here');
+reset role;
+delete from public.staff_shifts where staff_id = current_setting('t.bud')::uuid;
+set local role authenticated;
+select pg_temp.check((pg_temp.left_behind(current_setting('t.till2')::uuid)).staff_id::text = current_setting('t.owner'), 'someone who never worked at this shop can''t be named as the seller');
+select pg_temp.check(pg_temp.fails_with('select pg_temp.left_behind(current_setting(''t.fartill'')::uuid)', '%made at another shop%'), 'a sale from another shop is never booked here');
+rollback;
 reset role;
 
 -- ───────────── Licences & KingFisher Console ─────────────

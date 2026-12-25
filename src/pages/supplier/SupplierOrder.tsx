@@ -1,3 +1,4 @@
+import { qtyCents } from "../../lib/checkout";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import Icon from "../../components/Icon";
@@ -82,7 +83,7 @@ export default function SupplierOrder() {
             <thead><tr><th>Product</th><th className="r">Qty</th><th className="r">Price</th><th className="r">Amount</th></tr></thead>
             <tbody>{o.lines.map((l) => (
               <tr key={l.id}><td><span className="mk-line">{l.photo && <img src={marketPhoto(l.photo) ?? ""} alt="" />}<span>{l.name}{l.size_label && <small> · {l.size_label}</small>}</span></span></td>
-                <td className="r">{fmtQty(l.qty, l.sell_by)}</td><td className="r">{money(l.cost_cents)}{l.sell_by === "gram" ? "/g" : ""}</td><td className="r">{money(Math.round(l.qty * l.cost_cents))}</td></tr>
+                <td className="r">{fmtQty(l.qty, l.sell_by)}</td><td className="r">{money(l.cost_cents)}{l.sell_by === "gram" ? "/g" : ""}</td><td className="r">{money(qtyCents(l.qty, l.cost_cents))}</td></tr>
             ))}</tbody>
             <tfoot><tr><td colSpan={3} className="r"><b>Total</b></td><td className="r"><b>{money(o.total_cents)}</b></td></tr></tfoot>
           </table></div>

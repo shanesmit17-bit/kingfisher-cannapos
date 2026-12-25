@@ -1,3 +1,4 @@
+import { qtyCents } from "../../lib/checkout";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import Icon from "../../components/Icon";
@@ -98,7 +99,7 @@ export default function MarketListingPage() {
                 <span>{unitLabel(l)}</span>
                 <button onClick={() => bump(1)} aria-label="More" disabled={n + step > avail}>+</button>
               </div>
-              <div className="mk-line-total"><span>Line total</span><b>{valid ? money(Math.round(n * l.price_cents)) : "–"}</b></div>
+              <div className="mk-line-total"><span>Line total</span><b>{valid ? money(qtyCents(n, l.price_cents)) : "–"}</b></div>
               {!valid && n > avail && <p className="small danger-text">Only {fmtQty(avail, l.sell_by)} left.</p>}
               <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <button className="btn primary big" disabled={!valid} onClick={() => { addToCart({ ...l, supplier: s.trading_name }, n); setAdded(true); }}>

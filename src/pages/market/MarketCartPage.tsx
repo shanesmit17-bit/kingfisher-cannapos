@@ -1,3 +1,4 @@
+import { qtyCents } from "../../lib/checkout";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Icon from "../../components/Icon";
@@ -36,7 +37,7 @@ export default function MarketCartPage() {
   const groups = useMemo(() => {
     const m = new Map<string, CartItem[]>();
     for (const i of items) m.set(i.supplier_id, [...(m.get(i.supplier_id) ?? []), i]);
-    return [...m.entries()].map(([id, list]) => ({ id, name: list[0].supplier, list, total: list.reduce((s, i) => s + Math.round(i.qty * i.price_cents), 0), min: mins[id]?.min_order_cents ?? 0 }));
+    return [...m.entries()].map(([id, list]) => ({ id, name: list[0].supplier, list, total: list.reduce((s, i) => s + qtyCents(i.qty, i.price_cents), 0), min: mins[id]?.min_order_cents ?? 0 }));
   }, [items, mins]);
   const total = groups.reduce((s, g) => s + g.total, 0);
   const short = groups.filter((g) => g.total < g.min);
@@ -94,7 +95,7 @@ export default function MarketCartPage() {
                       <span>{fmtQty(i.qty, i.sell_by).replace(/ (g|units?)$/, "")} <small>{unitLabel(i)}</small></span>
                       <button onClick={() => step(i, 1)} aria-label={`More ${i.name}`}>+</button>
                     </div>
-                    <b className="num mk-cart-line">{money(Math.round(i.qty * i.price_cents))}</b>
+                    <b className="num mk-cart-line">{money(qtyCents(i.qty, i.price_cents))}</b>
                     <button className="btn ghost sm" onClick={() => update(i.listing_id, null)} aria-label={`Remove ${i.name}`}>✕</button>
                   </li>
                 ))}</ul>

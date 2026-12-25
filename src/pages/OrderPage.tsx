@@ -1,3 +1,4 @@
+import { qtyCents } from "../lib/checkout";
 import { callFunction } from "../lib/api";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -117,7 +118,7 @@ export default function OrderPage() {
     void supabase.rpc("po_suggestions", { p_shop_id: shopId, p_supplier_id: supplierId }).then(({ data }) => setSugg((data ?? []) as Suggestion[]));
   }, [token, editing, shopId, supplierId]);
 
-  const total = useMemo(() => lines.reduce((s, l) => s + Math.round(Number(l.qty.replace(",", ".") || 0) * toCents(l.cost || "0")), 0), [lines]);
+  const total = useMemo(() => lines.reduce((s, l) => s + qtyCents(Number(l.qty.replace(",", ".") || 0), toCents(l.cost || "0")), 0), [lines]);
   const inOrder = new Set(lines.map((l) => l.product_id));
   const openSugg = sugg.filter((s) => !inOrder.has(s.product_id));
 
@@ -180,7 +181,7 @@ export default function OrderPage() {
     } catch (e) { setReqMsg((e as Error).message); }
     void load();
   };
-  const received = poLines.reduce((s, l) => s + Math.round(Number(l.received_qty) * Number(l.cost_cents)), 0);
+  const received = poLines.reduce((s, l) => s + qtyCents(Number(l.received_qty), Number(l.cost_cents)), 0);
 
   return (
     <>
@@ -225,7 +226,7 @@ export default function OrderPage() {
                     onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} /><i>{l.sell_by === "gram" ? "g" : "units"}</i></span>
                   <span className="r"><i>R</i><input className="input" inputMode="decimal" aria-label={`Cost price of ${l.name}`} value={l.cost} placeholder="0.00"
                     onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, cost: e.target.value } : x)))} /><i>{per(l.sell_by)}</i></span>
-                  <span className="r oh">{money(Math.round(Number(l.qty.replace(",", ".") || 0) * toCents(l.cost || "0")) || 0)}</span>
+                  <span className="r oh">{money(qtyCents(Number(l.qty.replace(",", ".") || 0), toCents(l.cost || "0")) || 0)}</span>
                   <button type="button" className="po-x" aria-label={`Remove ${l.name}`} onClick={() => setLines(lines.filter((_, j) => j !== i))}>×</button>
                 </div>
               ))}

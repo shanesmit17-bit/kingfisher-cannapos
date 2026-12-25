@@ -5,8 +5,10 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, per, qty as fmtQty, STRAIN_LABEL, type FoundProduct } from "../lib/products";
 import { fullName, STATUS_LABEL, type Member } from "../lib/members";
-import { cartTotals, fmtTime, grams, isNetworkError, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt } from "../lib/checkout";
+import { cartTotals, fmtTime, grams, isNetworkError, lineCents, newRef, type Allowance, type CartLine, type Payment, type Receipt, qtyCents } from "../lib/checkout";
 import { useNet, isOnline, reportNetwork } from "../lib/net";
+import { closeLost, forgetUnsure, noteUnsure, settleLeftBehind, settleSale, useUnsure } from "../lib/unsureSales";
+import { unsureMessage } from "../lib/unsureRules";
 import { getSnapshot, queueSale, recordSaleInSnapshot, refreshSnapshot, searchSnapshot, searchSnapshotMembers, snapshotAllowance, useOutbox, type Snapshot } from "../lib/offline";
 import Icon from "../components/Icon";
 import ProductThumb from "../components/ProductThumb";
@@ -21,7 +23,8 @@ import { openDrawer, printReceiptHw, showOnDisplay, useHardware, useScale, useWe
 
 interface Extra { id: string; counts_to_limit: boolean; grams_per_unit: number | null; vat_rate: number }
 // The cart survives a page reload, but only for the same staff member on the same till.
-interface Saved { staffId: string; tillId: string; lines: CartLine[]; member: Member | null; ref: string }
+interface Saved { staffId: string; tillId: string; lines: CartLine[]; member: Member | null; ref: string; unsure?: boolean }
+interface SavedSale { id: string; sale_no: string; total_cents: number; change_cents: number }
 interface SaleDraft { ref: string; payments: Payment[]; payload: Record<string, unknown> }
 interface Done { id: string; sale_no: string; total_cents: number; change_cents: number; receipt: Receipt | null; receiptError: string; offline?: boolean; points?: { earned: number; used: number; balance: number } }
 const CART_KEY = "cannapos.cart";
@@ -36,6 +39,8 @@ function loadSaved(staffId: string, tillId: string): Saved | null {
     return s;
   } catch { return null; }
 }
+const HELD = "First find out if the last sale went through. See the message under the cart.";
+
 // Only what's needed to show and sell to the member again.
 const slimMember = (m: Member) => ({ id: m.id, first_name: m.first_name, last_name: m.last_name, member_no: m.member_no, status: m.status }) as Member;
 
@@ -54,6 +59,16 @@ export default function CheckoutPage() {
   const [lines, setLines] = useState<CartLine[]>(saved?.lines ?? []);
   const [member, setMember] = useState<Member | null>(saved?.member ?? null);
   const [ref, setRef] = useState(saved?.ref ?? newRef());
+  // The connection dropped while an on-account or points sale was being sent, so it may already be on the server.
+  const [unsure, setUnsure] = useState(saved?.unsure ? saved.ref : "");
+  const [busy, setBusy] = useState(false);
+  const refNow = useRef(ref); // the cart on screen now: an answer about an earlier one must not touch it
+  refNow.current = ref;
+  const sending = useRef(""); // the on-account or points sale being sent right now
+  const unsureSales = useUnsure();
+  // (Also when the page was reloaded while it was being sent: the device's own note says so.)
+  const held = unsure === ref || (!busy && unsureSales.some((s) => s.ref === ref)); // until we know, this sale can't be changed or paid another way
+  const [checking, setChecking] = useState(false);
   const [allow, setAllow] = useState<{ memberId: string; data: Allowance } | null>(null);
   const [allowError, setAllowError] = useState("");
   const [allowTry, setAllowTry] = useState(0);
@@ -63,7 +78,6 @@ export default function CheckoutPage() {
   const [weigh, setWeigh] = useState<{ p: FoundProduct; current: number | null } | null>(null);
   const [paying, setPaying] = useState<"cash" | "card" | "account" | null>(null);
   const [usuals, setUsuals] = useState<{ memberId: string; data: Usuals } | null>(null);
-  const [busy, setBusy] = useState(false);
   const [payError, setPayError] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState<Done | null>(null);
@@ -87,13 +101,17 @@ export default function CheckoutPage() {
   const { points } = useMemberPoints(offline ? null : member?.id ?? null);
   const [payingTab, setPayingTab] = useState(false);
   const [snap, setSnap] = useState<Snapshot | null>(null);
+  useEffect(() => { if (held) setPaying(null); }, [held]); // found out late (another tab, a slow read): no money for it now
   const outbox = useOutbox();
   const mSeq = useRef(0);
 
-  useEffect(() => {
+  // While an on-account or points sale is being sent, the saved cart already counts as unsure: if the page closes before the
+  // answer, the restored cart starts out held, whether or not the device's own notes can be read by then.
+  const saveCart = () => {
     if (!staffId || !till) return;
-    sessionStorage.setItem(CART_KEY, JSON.stringify({ staffId, tillId: till.tillId, lines, member: member && slimMember(member), ref } satisfies Saved));
-  }, [lines, member, ref, staffId, till?.tillId]); // eslint-disable-line react-hooks/exhaustive-deps
+    sessionStorage.setItem(CART_KEY, JSON.stringify({ staffId, tillId: till.tillId, lines, member: member && slimMember(member), ref, unsure: unsure === ref || sending.current === ref } satisfies Saved));
+  };
+  useEffect(saveCart, [lines, member, ref, unsure, staffId, till?.tillId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const applySnap = useCallback((s: Snapshot | null) => {
     setSnap(s);
@@ -228,6 +246,7 @@ export default function CheckoutPage() {
     return { productId: p.id, name: p.name + (p.size_label ? ` (${p.size_label})` : ""), sellBy: p.sell_by, priceCents: p.price_cents, vatRate: e?.vat_rate ?? 15, qty: q, onHand: p.on_hand, limitGrams: lim };
   };
   const setQty = (p: FoundProduct, q: number) => {
+    if (held) { setError(HELD); return; }
     setError("");
     if (q > p.on_hand && !offline) { setError(`Only ${fmtQty(p.on_hand, p.sell_by)} of ${p.name} in stock.`); return; }
     if (q > p.on_hand) setNotice(`The till's copy shows ${fmtQty(Math.max(p.on_hand, 0), p.sell_by)} of ${p.name}. The sale still goes through and a manager checks the stock later.`);
@@ -240,6 +259,7 @@ export default function CheckoutPage() {
   };
   const inCart = (id: string) => lines.find((l) => l.productId === id)?.qty ?? 0;
   const tap = (p: FoundProduct) => {
+    if (held) { setError(HELD); return; }
     if (p.on_hand <= 0 && !offline) { setError(`${p.name} is out of stock.`); return; }
     if (p.sell_by === "gram") { setWeigh({ p, current: inCart(p.id) || null }); setQ(""); }
     else setQty(p, inCart(p.id) + 1);
@@ -271,7 +291,7 @@ export default function CheckoutPage() {
   const overDaily = dailyLeft !== null && totals.grams > Number(dailyLeft);
   const overMonthly = monthlyLeft !== null && totals.grams > Number(monthlyLeft);
   const goneLines = lines.filter((l) => l.gone);
-  const blocked = lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
+  const blocked = held || lines.length === 0 || !member || overDaily || overMonthly || !allowanceReady || goneLines.length > 0 || busy;
   const rates = [...new Set(lines.map((l) => l.vatRate))];
   const vatLabel = rates.length === 1 ? `VAT included (${rates[0]}%)` : "VAT included";
   const [checkId, setCheckId] = useState(false);
@@ -318,21 +338,82 @@ export default function CheckoutPage() {
 
   async function send(draft: SaleDraft) {
     setBusy(true); setPayError(""); setError("");
-    if (!isOnline()) return saveOffline(draft);
+    const needsNet = draft.payments.some((x) => x.method === "account" || x.method === "points");
+    const stop = (msg: string) => { setBusy(false); setPayError(msg); };
+    // Lifts only the mark, and only from this sale's cart: by now the saved cart can be a newer one, started after leaving and coming back.
+    const sent = () => {
+      if (!sending.current) return;
+      sending.current = "";
+      try {
+        const kept = JSON.parse(sessionStorage.getItem(CART_KEY) ?? "null") as Saved | null;
+        if (kept?.ref === draft.ref) sessionStorage.setItem(CART_KEY, JSON.stringify({ ...kept, unsure: false } satisfies Saved));
+      } catch { /* storage full: the cart just isn't kept */ }
+    };
+    if (!isOnline()) {
+      if (needsNet) return stop("On-account and points payments need the internet. Take cash or card, or wait for the connection.");
+      return saveOffline(draft);
+    }
+    if (needsNet && till && state.status === "ready") try { sending.current = draft.ref; saveCart(); await noteUnsure({ ref: draft.ref, tillId: till.tillId, orgId: state.staff.organisation_id, who: member ? fullName(member) : "a walk-in", at: new Date().toISOString(), totalCents: totals.total,
+      takenCents: draft.payments.filter((x) => x.method !== "account" && x.method !== "points").reduce((a, x) => a + x.amount_cents, 0) });
+    } catch { sent(); return stop("This tablet couldn't store the sale (storage full or private browsing), so on-account and points payments don't work on it now. Take cash or card."); }
     const { data, error: err } = await supabase.rpc("create_sale", { p: draft.payload });
+    if (needsNet && !(err && isNetworkError(err))) await forgetUnsure(draft.ref);
+    if (err && !isNetworkError(err)) sent(); // refused: the cart can be paid another way
+    else sending.current = ""; // saved: the cart is cleared below. Dropped: it is held below
     if (err) {
       if (isNetworkError(err)) {
         // We can't tell whether the sale reached the server. Keep it on the till and send it again later with the same
         // reference: the server records each reference once, so it can never be sold twice.
         reportNetwork(false);
+        // The server refuses on-account and points sales that arrive late, so those wait here instead of going in the queue.
+        // Payment closes, so nobody takes the money a second time before we know.
+        if (needsNet) { setBusy(false); setPaying(null); setUnsure(draft.ref); return; }
         return saveOffline(draft);
       }
       setBusy(false); setPayError(friendlyError(err));
       return;
     }
     reportNetwork(true);
-    const sale = data as { id: string; sale_no: string; total_cents: number; change_cents: number };
-    if (till) void recordSaleInSnapshot(till.tillId, lines.map((l) => ({ product_id: l.productId, qty: l.qty })), member?.id ?? null, totals.grams);
+    finish(data as SavedSale);
+  }
+
+  // Did the sale that lost its connection reach the server? Runs by itself as soon as the till is online.
+  // "No" is final: the server waits for a sale still being saved and refuses this reference from then on, so the
+  // replacement gets a new one and the first try can't turn up later.
+  async function checkHeld() {
+    if (!held || checking || !till || !isOnline()) return;
+    const asked = ref;
+    setChecking(true); setError("");
+    const { sale: first, error: findErr } = await settleSale(till.tillId, asked);
+    setChecking(false);
+    if (refNow.current !== asked) return void settleLeftBehind(till.tillId, refNow.current); // cleared meanwhile: reported next to the new cart
+    if (findErr) return setError(friendlyError(findErr));
+    if (first === undefined) return;
+    if (first) await forgetUnsure(asked);
+    else try { await closeLost(asked); } // if money was taken, that stays on screen until someone ticks it off
+    catch { return setError("That sale did not go through, but this tablet couldn't store that. Don't take payment yet. Reload the page and tap Check the sale."); }
+    if (refNow.current !== asked) return;
+    setUnsure("");
+    if (first) {
+      lastCash.current = false;
+      finish(first, true);
+      setNotice(`Sale ${first.sale_no} had already gone through the first time, so nothing was charged again.`);
+    } else { setRef(newRef()); setNotice("That sale did not go through and nothing went on the account. Take payment again."); }
+  }
+  // Dropped sales whose cart was cleared, replaced or closed with its tab.
+  useEffect(() => {
+    if (!net || !token || !till) return;
+    const check = () => void settleLeftBehind(till.tillId, refNow.current);
+    check();
+    const t = window.setInterval(check, 30_000);
+    return () => window.clearInterval(t);
+  }, [net, token, till?.tillId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (held && net && token) void checkHeld(); }, [held, net, token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** `found`: the server already had this sale, so its fresh numbers include it and it mustn't be taken off the till's copy again. */
+  function finish(sale: SavedSale, found = false) {
+    if (till && found) void refreshSnapshot(till.tillId).then((s) => { if (s) setSnap(s); });
+    else if (till) void recordSaleInSnapshot(till.tillId, lines.map((l) => ({ product_id: l.productId, qty: l.qty })), member?.id ?? null, totals.grams);
     setBusy(false); setPaying(null);
     window.dispatchEvent(new Event(SALE_EVENT));
     setDone({ id: sale.id, sale_no: sale.sale_no, total_cents: Number(sale.total_cents), change_cents: Number(sale.change_cents), receipt: null, receiptError: "" });
@@ -362,7 +443,7 @@ export default function CheckoutPage() {
     const change = cash.reduce((a, x) => a + (x.tendered_cents ?? x.amount_cents) - x.amount_cents, 0);
     const outLines = lines.map((l) => ({ product_id: l.productId, name: l.name, sell_by: l.sellBy, qty: l.qty, unit_price_cents: l.priceCents, vat_rate: l.vatRate, limit_grams: l.qty * l.limitGrams }));
     try {
-      await queueSale({ ref: draft.ref, tillId: till.tillId, staffId: state.staff.id, staffName: state.staff.full_name, memberId: member?.id ?? null, memberNo: member?.member_no ?? null,
+      await queueSale({ ref: draft.ref, tillId: till.tillId, shopId: till.shopId, orgId: state.staff.organisation_id, staffId: state.staff.id, staffName: state.staff.full_name, memberId: member?.id ?? null, memberNo: member?.member_no ?? null,
         offlineAt: now, totalCents: totals.total, grams: totals.grams, lines: outLines, payments: draft.payments, tries: 0 });
     } catch {
       setBusy(false); setPayError("This tablet couldn't store the sale (storage full or private browsing). Don't take payment.");
@@ -407,7 +488,7 @@ export default function CheckoutPage() {
   }
 
   function clearSale() {
-    if (lines.length && !confirm("Clear this cart?")) return;
+    if (lines.length && !confirm(held ? "This sale may already be on the member's account: the connection dropped while it was being sent. Clear the cart anyway? The till keeps checking and tells you here if it went through." : "Clear this cart?")) return;
     setLines([]); setMember(null); setError(""); setRef(newRef()); setWeigh(null);
   }
 
@@ -497,7 +578,7 @@ export default function CheckoutPage() {
             <p className="small muted">Walk-in? Accessories can be sold without a member.</p>
           </div>
         )}
-        {member && <button className="serve-change" onClick={() => { setMember(null); setUsuals(null); }}><Icon name="user" size={18} />Change member</button>}
+        {member && !held && <button className="serve-change" onClick={() => { setMember(null); setUsuals(null); }}><Icon name="user" size={18} />Change member</button>}
       </aside>
 
       {/* ── Search first: products only appear after a search or scan ── */}
@@ -515,6 +596,9 @@ export default function CheckoutPage() {
           {q ? <kbd>Esc</kbd> : hw.scanner.camera ? <button className="tscan" onClick={() => setScan("product")} aria-label="Scan with camera"><Icon name="scan" size={20} /></button> : null}
         </div>
         {error && <div className="error" role="alert">{error}</div>}
+        {unsureSales.filter((s) => state.status === "ready" && s.orgId === state.staff.organisation_id && s.ref !== ref && (s.outcome || Date.now() - Date.parse(s.at) > 60_000 || !net)).map((s) => (
+          <div key={s.ref} className="notice small" role="status">{unsureMessage(s, money, till.tillId)} {(s.outcome || s.tillId !== till.tillId) && <button className="linkbtn" onClick={() => void forgetUnsure(s.ref)}>Done</button>}</div>
+        ))}
         {notice && <div className="notice-text small" role="status">{notice} <button className="linkbtn" onClick={() => setNotice("")}>OK</button></div>}
 
         {q.trim() && (
@@ -571,12 +655,12 @@ export default function CheckoutPage() {
                     <small>{l.gone ? "No longer for sale" : `${l.sellBy === "gram" ? grams(l.qty) : `${l.qty}`} × ${money(l.priceCents)}`}</small>
                   </span>
                   <span className="sl-amt">{money(lineCents(l))}</span>
-                  <span className="sl-ctl">
+                  {!held && <span className="sl-ctl">
                     {l.sellBy === "gram"
                       ? <button disabled={l.gone || !p} onClick={() => p && setWeigh({ p, current: l.qty })} aria-label={`Change weight, now ${grams(l.qty)}`}>Weigh</button>
                       : <><button aria-label="One less" onClick={() => lessOne(l.productId)}>−</button><button aria-label="One more" disabled={!p} onClick={() => p && setQty(p, l.qty + 1)}>+</button></>}
                     <button aria-label={`Remove ${l.name}`} onClick={() => removeLine(l.productId)}>✕</button>
-                  </span>
+                  </span>}
                 </li>
               );
             })}
@@ -597,12 +681,19 @@ export default function CheckoutPage() {
           {(overDaily || overMonthly) && <div className="error small">Over the member's {overDaily ? "daily" : "monthly"} limit. Take some off.</div>}
           {goneLines.length > 0 && <div className="error small">Remove items that are no longer for sale.</div>}
           <div className="sale-total"><span>Total</span><b>{money(totals.total)}</b></div>
+          {held ? (
+            <div className="notice small" role="alert">
+              <b>Don't take payment yet.</b> The connection dropped while this sale was being sent, so it may already be saved. {net ? "" : "The till checks by itself as soon as it's online."}
+              <button className="btn" style={{ marginTop: 10, width: "100%" }} disabled={!net || checking} onClick={() => void checkHeld()}>{checking ? "Checking…" : net ? "Check the sale" : "Waiting for internet"}</button>
+            </div>
+          ) : <>
           <div className="sale-methods">
             <button disabled={blocked} onClick={() => { setPayError(""); setPaying("cash"); }}><Icon name="cash" size={20} />Cash</button>
             <button disabled={blocked} onClick={() => { setPayError(""); setPaying("card"); }}><Icon name="invoice" size={20} />Card ({hw.card.label || "Yoco"})</button>
             {!offline && !!member && account?.active && <button disabled={blocked} onClick={() => { setPayError(""); setPaying("account"); }}><Icon name="idcard" size={20} />On account</button>}
           </div>
           <button className="sale-pay" disabled={blocked} onClick={() => { setPayError(""); setPaying("cash"); }}>Pay {lines.length ? money(totals.total) : ""}<kbd>Enter</kbd></button>
+          </>}
         </div>
       </aside>
 
@@ -680,7 +771,7 @@ function WeighBar({ hw, p, current, allowOver, onClose, onSet }: { hw: HardwareC
         <span className="row" style={{ gap: 8 }}>
           {current ? <button className="btn ghost small" onClick={() => onSet(0)}>Remove</button> : null}
           <button className="btn ghost small" onClick={onClose}>Cancel</button>
-          <button className="btn green" disabled={!ok} onClick={() => onSet(g)}>{ok ? `${current ? "Update" : "Add"} · ${money(Math.round(g * p.price_cents))}` : current ? "Update" : "Add"}</button>
+          <button className="btn green" disabled={!ok} onClick={() => onSet(g)}>{ok ? `${current ? "Update" : "Add"} · ${money(qtyCents(g, p.price_cents))}` : current ? "Update" : "Add"}</button>
         </span>
       </div>
     </div>

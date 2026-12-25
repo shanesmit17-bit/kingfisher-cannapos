@@ -8,6 +8,8 @@ import { supabase, friendlyError } from "./supabase";
 import { isNetworkError, shopYmd, type Allowance, type PayMethod } from "./checkout";
 import type { Category, FoundProduct, SellBy } from "./products";
 import { isOnline, reportNetwork } from "./net";
+import { ownSale, sendableHere, stampOrigins, type Me } from "./outboxRules";
+import { needsAction } from "./unsureRules";
 
 export interface SnapProduct extends FoundProduct { counts_to_limit: boolean; grams_per_unit: number | null; vat_rate: number }
 export interface SnapMember {
@@ -24,7 +26,8 @@ export interface Snapshot {
 
 export interface OutboxLine { product_id: string; name: string; sell_by: SellBy; qty: number; unit_price_cents: number; vat_rate: number; limit_grams: number }
 export interface OutboxSale {
-  ref: string; tillId: string; staffId: string; staffName: string; memberId: string | null; memberNo: string | null;
+  ref: string; tillId: string; shopId?: string; orgId?: string; // shopId and orgId: missing on sales queued before 24 Dec 2026, see identifyOrigins
+  staffId: string; staffName: string; memberId: string | null; memberNo: string | null;
   offlineAt: string; totalCents: number; grams: number;
   lines: OutboxLine[]; payments: { method: PayMethod; amount_cents: number; tendered_cents?: number }[];
   error?: string; tries: number;
@@ -42,6 +45,7 @@ function db(): Promise<IDBDatabase> {
   });
   return dbp;
 }
+export { kvGet as readKv };
 async function kvGet<T>(key: string): Promise<T | undefined> {
   const d = await db();
   return new Promise((ok, fail) => {
@@ -57,6 +61,21 @@ async function kvSet(key: string, value: unknown): Promise<void> {
     tx.objectStore("kv").put(value, key);
     tx.oncomplete = () => ok();
     tx.onerror = () => fail(tx.error);
+  });
+}
+
+/** Read, change and write in one database transaction, so another tab can never write in between and get lost. */
+export async function changeKv<T>(key: string, fn: (cur: T | undefined) => T): Promise<T> {
+  const d = await db();
+  return new Promise((ok, fail) => {
+    const tx = d.transaction("kv", "readwrite");
+    const store = tx.objectStore("kv");
+    const r = store.get(key);
+    let next: T;
+    let bad: unknown;
+    r.onsuccess = () => { try { next = fn(r.result as T | undefined); store.put(next, key); } catch (e) { bad = e; tx.abort(); } };
+    tx.oncomplete = () => ok(next);
+    tx.onerror = tx.onabort = () => fail(bad ?? tx.error);
   });
 }
 
@@ -165,17 +184,15 @@ export async function getOutbox(): Promise<OutboxSale[]> {
   try { outboxCache = (await kvGet<OutboxSale[]>(OUTBOX)) ?? []; } catch { /* keep last */ }
   return outboxCache;
 }
-// Every change goes through this queue, so two writes can never overwrite each other.
-let chain: Promise<unknown> = Promise.resolve();
-function changeOutbox(fn: (list: OutboxSale[]) => OutboxSale[]): Promise<void> {
-  const run = chain.then(async () => {
-    const next = fn(await getOutbox());
-    await kvSet(OUTBOX, next);
-    outboxCache = next;
-    emit();
-  });
-  chain = run.catch(() => undefined);
-  return run;
+/** The same, but never from memory: throws when storage can't be read. For decisions that a missed sale would make wrong. */
+export async function readOutbox(): Promise<OutboxSale[]> {
+  outboxCache = (await kvGet<OutboxSale[]>(OUTBOX)) ?? [];
+  emit();
+  return outboxCache;
+}
+async function changeOutbox(fn: (list: OutboxSale[]) => OutboxSale[]): Promise<void> {
+  outboxCache = await changeKv<OutboxSale[]>(OUTBOX, (cur) => fn(cur ?? []));
+  emit();
 }
 
 export function queueSale(sale: OutboxSale): Promise<void> {
@@ -190,6 +207,33 @@ export function useOutbox(): OutboxSale[] {
 }
 void getOutbox().then(emit);
 
+/** Sales queued before they carried their business and shop: look those up from the till that made them. Unknown tills stay unknown. */
+export async function identifyOrigins(): Promise<void> {
+  const ids = [...new Set((await getOutbox()).filter((o) => !o.orgId).map((o) => o.tillId))];
+  if (!ids.length || !isOnline()) return;
+  const { data } = await supabase.from("tills").select("id,shop_id,shops!inner(organisation_id)").in("id", ids);
+  const tills = ((data ?? []) as unknown as { id: string; shop_id: string; shops: { organisation_id: string } }[])
+    .map((t) => ({ id: t.id, shopId: t.shop_id, orgId: t.shops.organisation_id }));
+  if (tills.length) await changeOutbox((list) => stampOrigins(list, tills));
+}
+
+export const NO_STORAGE = "This device can't read its own storage right now, so we can't tell if a sale is still waiting on it. Reload the page and try again.";
+
+/** Why this device must not stop being a till, or finish its cash-up, yet: a sale on it still has to be sent or followed up. Null when nothing is waiting. */
+export async function unsentWarning(tillId: string): Promise<string | null> {
+  // Read from storage itself: getOutbox falls back to what this tab last saw, and an empty list there proves nothing.
+  let queued: OutboxSale[], notes: { tillId: string; outcome?: string }[];
+  try { queued = (await kvGet<OutboxSale[]>(OUTBOX)) ?? []; notes = (await kvGet<typeof notes>("unsure")) ?? []; }
+  catch { return NO_STORAGE; }
+  const n = queued.filter((o) => o.tillId === tillId).length;
+  if (!n) {
+    return notes.some((x) => needsAction(x, tillId))
+      ? "A sale on this till lost its connection and still needs a follow-up. Open Checkout while the till is online, do what the message at the top says and tap Done, then try again."
+      : null;
+  }
+  return `${n} offline ${n === 1 ? "sale is" : "sales are"} still waiting on this device. Sign in here as a manager or owner, tap the "${n === 1 ? "sale" : "sales"} waiting" button at the top and send ${n === 1 ? "it" : "them"} first.`;
+}
+
 export const salePayload = (o: OutboxSale) => ({
   till_id: o.tillId, client_ref: o.ref, member_id: o.memberId, offline_at: o.offlineAt,
   lines: o.lines.map((l) => ({ product_id: l.product_id, qty: l.qty, unit_price_cents: l.unit_price_cents })),
@@ -202,14 +246,24 @@ export const getSyncState = () => syncState;
 
 /** Send waiting sales for this staff member on this till, oldest first. Returns how many went through. */
 export function syncOutbox(staffId: string, tillId: string): Promise<number> {
+  return send((o) => o.staffId === staffId && o.tillId === tillId, salePayload);
+}
+
+/** A manager or owner sends everyone's waiting sales on this device. Each stays with the person and the till (drawer) that made it. */
+export async function sendAllWaiting(till: { tillId: string; shopId: string }, me: Me): Promise<number> {
+  if (syncing) await syncing.catch(() => 0);
+  return send((o) => ownSale(o, me) && sendableHere(o, till), (o) => ({ ...salePayload(o), till_id: till.tillId, sold_till: o.tillId, sold_by: o.staffId }));
+}
+
+function send(pick: (o: OutboxSale) => boolean, payload: (o: OutboxSale) => object): Promise<number> {
   syncing ??= (async () => {
     let sent = 0;
     try {
-      const mine = (await getOutbox()).filter((o) => o.staffId === staffId && o.tillId === tillId);
+      const mine = (await getOutbox()).filter(pick);
       if (!mine.length || !isOnline()) return 0;
       syncState = "sending"; emit();
       for (const o of mine) {
-        const { error } = await supabase.rpc("create_sale", { p: salePayload(o) });
+        const { error } = await supabase.rpc("create_sale", { p: payload(o) });
         if (error && isNetworkError(error)) { reportNetwork(false); break; }
         reportNetwork(true);
         if (error) await changeOutbox((list) => list.map((x) => (x.ref === o.ref ? { ...x, error: friendlyError(error), tries: x.tries + 1 } : x)));

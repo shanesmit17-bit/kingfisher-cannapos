@@ -4,7 +4,7 @@ import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, useShopChoice } from "../lib/products";
-import { METHOD_LABEL, SHOP_TZ, addDaysYmd, fmtTime, grams, isYmd, shopDayStart, shopYmd, type PayMethod, type Receipt } from "../lib/checkout";
+import { METHOD_LABEL, SHOP_TZ, addDaysYmd, fmtTime, grams, isYmd, shopDayStart, shopYmd, type PayMethod, type Receipt, refundCents, returnQty } from "../lib/checkout";
 import { PrintableReceipt, ReceiptSlip, printReceipt } from "../components/Receipt";
 
 interface SaleRow { id: string; sale_no: string; created_at: string; total_cents: number; status: "completed" | "voided"; staff_id: string; member_id: string | null; till_id: string; offline_at: string | null; offline_flags: string[] | null; tills: { name: string } | null; members: { member_no: string; first_name: string; last_name: string } | null; sale_payments: { method: PayMethod; amount_cents: number }[]; sale_lines: { id: string }[] }
@@ -176,8 +176,8 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
   const left = (l: Receipt["lines"][number]) => (Math.round(Number(l.qty) * 1000) - Math.round(Number(l.refunded_qty) * 1000)) / 1000;
   const anyLeft = r.lines.some((l) => left(l) > 0);
   const refundTotal = r.lines.reduce((s, l) => {
-    const n = Number((qty[l.id] ?? "").replace(",", "."));
-    return s + (n > 0 && n <= left(l) ? Math.round((Number(l.line_cents) * n) / Number(l.qty)) : 0);
+    const n = returnQty(qty[l.id]);
+    return s + (n > 0 && n <= left(l) ? refundCents(l, n) : 0);
   }, 0);
 
   async function doVoid() {
@@ -189,7 +189,7 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
   }
   async function doRefund() {
     if (!till) return setError("Refunds are done on a till, so the cash drawer balances.");
-    const lines = r.lines.map((l) => ({ sale_line_id: l.id, qty: Number((qty[l.id] ?? "").replace(",", ".")), restock })).filter((l) => l.qty > 0);
+    const lines = r.lines.map((l) => ({ sale_line_id: l.id, qty: returnQty(qty[l.id]), restock })).filter((l) => l.qty > 0);
     setBusy(true); setError("");
     const { data, error: err } = await supabase.rpc("refund_sale", { p_sale_id: r.id, p_till_id: till.tillId, p_lines: lines, p_method: method, p_reason: reason });
     setBusy(false);

@@ -24,7 +24,7 @@ export interface Allowance {
   daily_left_g: number | null; monthly_left_g: number | null;
 }
 
-export interface ReceiptLine { id: string; product_id: string; name: string; sell_by: SellBy; qty: number; unit_price_cents: number; line_cents: number; vat_rate: number; refunded_qty: number; batch_code: string }
+export interface ReceiptLine { id: string; product_id: string; name: string; sell_by: SellBy; qty: number; unit_price_cents: number; line_cents: number; vat_rate: number; refunded_qty: number; refunded_cents?: number; batch_code: string }
 export interface Receipt {
   id: string; sale_no: string; status: "completed" | "voided"; created_at: string; total_cents: number; vat_cents: number; change_cents: number;
   limit_grams: number; till_id: string; staff_id: string; member_id: string | null; void_reason: string | null; voided_at: string | null; voided_by_name: string | null;
@@ -38,7 +38,20 @@ export interface Receipt {
   offline_at?: string | null; offline_flags?: string[] | null;
 }
 
-export const lineCents = (l: Pick<CartLine, "qty" | "priceCents">) => Math.round(l.qty * l.priceCents);
+/**
+ * Quantity × price in whole cents, rounded exactly like the server (half a cent goes up). Quantities have at most
+ * 3 decimals, so this works in whole thousandths: 0.29 × R7.50 is 217.5 cents, but plain decimals make it 217.49999….
+ */
+export const qtyCents = (qty: number, cents: number) => Math.round((Math.round(qty * 1000) * cents) / 1000);
+export const lineCents = (l: Pick<CartLine, "qty" | "priceCents">) => qtyCents(l.qty, l.priceCents);
+/** A typed quantity to return, in the 3 decimals the database keeps, so the amount shown is the amount paid back. */
+export const returnQty = (text: string | undefined) => Math.round(Number((text ?? "").replace(",", ".")) * 1000) / 1000;
+/** What refunding `n` more of a sold line gives back: the same sum as the server (private.refund_amount). */
+export function refundCents(l: { qty: number; refunded_qty: number; refunded_cents?: number; line_cents: number }, n: number): number {
+  const m = (x: number) => Math.round(Number(x) * 1000);
+  const upTo = (q: number) => (q >= m(l.qty) ? Number(l.line_cents) : Math.round((Number(l.line_cents) * q) / m(l.qty)));
+  return Math.max(0, upTo(m(l.refunded_qty) + m(n)) - Number(l.refunded_cents ?? upTo(m(l.refunded_qty))));
+}
 export const vatOf = (cents: number, rate: number) => Math.round((cents * rate) / (100 + rate));
 
 export function cartTotals(lines: CartLine[]) {

@@ -1,3 +1,4 @@
+import { qtyCents } from "./checkout";
 import type { SellBy } from "./products";
 
 // Phase E: purchase orders. Statuses and the share text used for WhatsApp / email.
@@ -16,7 +17,7 @@ export interface PurchaseOrder {
   purchase_order_lines?: PoLine[];
 }
 
-export const lineTotal = (l: { qty: number; cost_cents: number }) => Math.round(Number(l.qty) * Number(l.cost_cents));
+export const lineTotal = (l: { qty: number; cost_cents: number }) => qtyCents(Number(l.qty), Number(l.cost_cents));
 export const poTotal = (lines: { qty: number; cost_cents: number }[] = []) => lines.reduce((s, l) => s + lineTotal(l), 0);
 export const fmtDay = (s: string | null) => (s ? new Date(s).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" }) : "–");
 
