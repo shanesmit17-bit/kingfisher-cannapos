@@ -3,13 +3,18 @@
 create or replace function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
 begin if not coalesce(ok, false) then raise exception 'FAILED: %', what; end if; end $$;
 create or replace function pg_temp.as_user(uid text, aal text) returns void language sql as $$
-  select set_config('request.jwt.claim.sub', uid, false), set_config('request.jwt.claims', json_build_object('aal', aal)::text, false), null::void
+  select set_config('request.jwt.claim.sub', uid, false), set_config('request.jwt.claims', json_build_object('aal', aal, 'session_id', uid)::text, false), null::void
 $$;
 create or replace function pg_temp.fails(stmt text) returns boolean language plpgsql as $$
 begin execute stmt; return false; exception when others then return true; end $$;
 create or replace function pg_temp.fails_with(stmt text, pat text) returns boolean language plpgsql as $$
 begin execute stmt; return false; exception when others then return sqlerrm ilike pat; end $$;
 grant execute on function pg_temp.check(boolean, text), pg_temp.as_user(text, text), pg_temp.fails(text), pg_temp.fails_with(text, text) to public;
+
+-- Every test user has one sign-in (session id = user id). Budtenders claim their PIN entry with it, like the till does.
+create function pg_temp.sign_in() returns trigger language plpgsql as $$
+begin insert into auth.sessions values (new.id, new.id); return null; end $$;
+create trigger test_sign_in after insert on auth.users for each row execute function pg_temp.sign_in();
 
 insert into auth.users values
   ('00000000-0000-0000-0000-0000000000a1','owner@example.com'),
@@ -54,7 +59,11 @@ select pg_temp.check(pg_temp.fails($$insert into staff (organisation_id, staff_c
 reset role;
 
 set role service_role;
-select pg_temp.check((select ok from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, current_setting('t.secret'))), 'right PIN on registered till works');
+select pg_temp.check(ok, 'the right PIN is accepted'), set_config('t.entry', coalesce(entry::text, ''), false) from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, current_setting('t.secret'));
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(public.claim_pin_session(current_setting('t.entry')::uuid), 'right PIN on registered till works');
+set role service_role;
 select pg_temp.check(not (select ok from public.pin_login_check(current_setting('t.bud_code'), '000000', current_setting('t.till')::uuid, current_setting('t.secret'))), 'wrong PIN fails');
 select pg_temp.check(not (select ok from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, repeat('0', 64))), 'unregistered device fails');
 reset role;
@@ -211,7 +220,11 @@ reset role;
 update staff_pins set locked_until = now() - interval '1 minute';
 set role service_role;
 select public.pin_login_check(current_setting('t.bud_code'), '111111', current_setting('t.till')::uuid, current_setting('t.secret'));
-select pg_temp.check((select ok from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, current_setting('t.secret'))), 'one slip after a lock does not lock again');
+select pg_temp.check(ok, 'the right PIN is accepted'), set_config('t.entry', coalesce(entry::text, ''), false) from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, current_setting('t.secret'));
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(public.claim_pin_session(current_setting('t.entry')::uuid), 'one slip after a lock does not lock again');
+set role service_role;
 reset role;
 -- Removing a till ends sessions on it.
 set role authenticated;
@@ -233,7 +246,11 @@ select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select set_config('t.b2', (public.receive_stock(current_setting('t.shop')::uuid, current_setting('t.p1')::uuid, current_setting('t.sup')::uuid, 'dp-002', 3, 4500, current_date + 30, null)).id::text, false);
 reset role;
 set role service_role;
-select pg_temp.check((select ok from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till2')::uuid, current_setting('t.secret2'))), 'budtender signs in on new till');
+select pg_temp.check(ok, 'the right PIN is accepted'), set_config('t.entry', coalesce(entry::text, ''), false) from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till2')::uuid, current_setting('t.secret2'));
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(public.claim_pin_session(current_setting('t.entry')::uuid), 'budtender signs in on new till');
+set role service_role;
 reset role;
 
 set role authenticated;
@@ -278,7 +295,7 @@ select pg_temp.check(pg_temp.fails_with(format($$select public.refund_sale(%L, %
 select pg_temp.check((public.member_allowance(current_setting('t.m1')::uuid) ->> 'today_g')::numeric = 3, 'refund gives grams back to the allowance');
 select pg_temp.check(pg_temp.fails_with(format($$select public.void_sale(%L, 'try void')$$, current_setting('t.s1')), '%refunded already%'), 'no void after a partial refund');
 select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'cash_cents')::bigint = 48000, 'till summary counts cash of completed sales');
-select pg_temp.check((public.cash_up_till(current_setting('t.till2')::uuid, 0, 36000, null)).variance_cents = 0, 'cash-up balances (cash less cash refunds)');
+select pg_temp.check((public.cash_up_till(current_setting('t.till2')::uuid, 0, 36000, null, null, null, (public.till_summary(current_setting('t.till2')::uuid) ->> 'since')::timestamptz)).variance_cents = 0, 'cash-up balances (cash less cash refunds)');
 select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'sales_count')::int = 0, 'new period starts after cash-up');
 select pg_temp.check(pg_temp.fails(format($$select public.sales_report(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'budtender cannot see reports');
 select pg_temp.check(pg_temp.fails(format($$select public.sales_report_insights(%L, now() - interval '1 day', now() + interval '1 day')$$, current_setting('t.shop'))), 'budtender cannot see report insights');
@@ -582,8 +599,10 @@ select pg_temp.check((public.member_points(current_setting('t.m1')::uuid) ->> 'b
 select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'cash_cents')::bigint >= 3000, 'rewards: points never count as cash in the cash-up');
 select public.void_sale(current_setting('t.rs2')::uuid, 'Member changed mind');
 select pg_temp.check((public.member_points(current_setting('t.m1')::uuid) ->> 'balance')::int = current_setting('t.r0')::int + 210, 'rewards: a void hands the points back');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select public.refund_sale(current_setting('t.rs1')::uuid, current_setting('t.till2')::uuid,
   (select jsonb_build_array(jsonb_build_object('sale_line_id', id, 'qty', 2)) from sale_lines where sale_id = current_setting('t.rs1')::uuid limit 1), 'points', 'Wrong papers');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
 select pg_temp.check((public.member_points(current_setting('t.m1')::uuid) ->> 'balance')::int = current_setting('t.r0')::int + 210 - 5 + 500, 'rewards: refund takes back half the earned points and pays R50 as points');
 select pg_temp.check((select count(*) from loyalty_points) = 0, 'rewards: budtender cannot read the points table');
 select set_config('t.stmt', public.member_statement(current_setting('t.m1')::uuid, current_date - 1, current_date + 1)::text, false);
@@ -759,7 +778,7 @@ select set_config('t.os2', (public.create_sale(jsonb_build_object('till_id', cur
   'offline_at', now() - interval '1 hour',
   'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2000)),
   'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2000))))).id::text, false);
-select pg_temp.check((select total_cents = 2000 and offline_flags = array['price_changed'] from sales where id = current_setting('t.os2')::uuid), 'offline sale keeps the cached price and flags it');
+select pg_temp.check((select total_cents = 2000 and offline_flags = array['after_cash_up', 'price_changed'] from sales where id = current_setting('t.os2')::uuid), 'offline sale keeps the cached price, and is flagged for that and for the cash-up it missed');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'offline_at', now() - interval '20 days', 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.p2')), '%impossible time%'), 'offline time sanity check');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'offline_at', now(), 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'account', 'amount_cents', 2500))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%need the internet%'), 'no on-account sales offline');
 select pg_temp.check(pg_temp.fails_with(format($$select public.create_sale(jsonb_build_object('till_id', %L, 'client_ref', gen_random_uuid(), 'member_id', %L, 'lines', jsonb_build_array(jsonb_build_object('product_id', %L, 'qty', 1, 'unit_price_cents', 1)), 'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 1))))$$, current_setting('t.till2'), current_setting('t.m1'), current_setting('t.p2')), '%must add up%'), 'online sales ignore a price sent by the till');
@@ -1201,7 +1220,7 @@ reset role;
 select pg_temp.check(not exists (select 1 from organisations where not mfa_required), 'testmode: switching it off again covers every business');
 
 -- ───────────── Retention ─────────────
-update members set last_visit_at = now() - interval '25 months' where id = current_setting('t.m1')::uuid;
+update members set last_visit_at = now() - interval '25 months', status_changed_at = now() - interval '26 months' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'archived')::int = 1, 'inactive members archived after 24 months');
 update members set status_changed_at = now() - interval '6 years' where id = current_setting('t.m1')::uuid;
 select pg_temp.check((private.run_member_retention() ->> 'files_queued')::int >= 3, 'ID files queued for deletion after 5 years');
@@ -1275,7 +1294,7 @@ select set_config('t.mgr_code', (select staff_code from staff where role = 'mana
 set role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
 select set_config('t.cu', (public.cash_up_till(current_setting('t.till2')::uuid, 0,
-  (s ->> 'cash_cents')::bigint - (s ->> 'cash_refunds_cents')::bigint, (s ->> 'card_cents')::bigint + 100, (s ->> 'account_cents')::bigint, 'Yoco batch was R1 over')).id::text,
+  (s ->> 'cash_cents')::bigint - (s ->> 'cash_refunds_cents')::bigint, (s ->> 'card_cents')::bigint + 100, (s ->> 'account_cents')::bigint, 'Yoco batch was R1 over', (s ->> 'since')::timestamptz)).id::text,
   false) from (select public.till_summary(current_setting('t.till2')::uuid) as s) x;
 select pg_temp.check((select (e ->> 'status') = 'pending' and (e ->> 'card_variance_cents')::bigint = 100 and (e ->> 'variance_cents')::bigint = 0
   from jsonb_array_elements(public.cash_up_list(current_setting('t.till2')::uuid)) e where e ->> 'id' = current_setting('t.cu')), 'cash-up: a card difference goes to pending approval');
@@ -1291,9 +1310,9 @@ select pg_temp.check((public.approve_cash_up(current_setting('t.cu')::uuid, curr
 select pg_temp.check((select (e ->> 'status') = 'approved' and (e ->> 'approved_by_name') = 'Mia' and (e ->> 'approved_method') = 'pin'
   from jsonb_array_elements(public.cash_up_list(current_setting('t.till2')::uuid)) e where e ->> 'id' = current_setting('t.cu')), 'cash-up: the list shows who approved it');
 select pg_temp.check(pg_temp.fails_with(format($$select public.approve_cash_up(%L, %L, '654321')$$, current_setting('t.cu'), current_setting('t.mgr_code')), '%does not need approval%'), 'cash-up: approved only once');
-select public.cash_up_till(current_setting('t.till3')::uuid, 0, 0, null, null, null);
+select public.cash_up_till(current_setting('t.till3')::uuid, 0, 0, null, null, null, (public.till_summary(current_setting('t.till3')::uuid) ->> 'since')::timestamptz);
 select pg_temp.check((select (e ->> 'status') = 'balanced' from jsonb_array_elements(public.cash_up_list(current_setting('t.till3')::uuid)) e limit 1), 'cash-up: a balanced one needs no approval');
-select set_config('t.cu2', (public.cash_up_till(current_setting('t.till3')::uuid, 0, 500, null, null, 'Found R5 extra')).id::text, false);
+select set_config('t.cu2', (public.cash_up_till(current_setting('t.till3')::uuid, 0, 500, null, null, 'Found R5 extra', (public.till_summary(current_setting('t.till3')::uuid) ->> 'since')::timestamptz)).id::text, false);
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
 select pg_temp.check((select count(*) from jsonb_array_elements(public.cash_up_list(null, true)) e) = 1, 'cash-up: the owner sees one cash-up waiting');
 select pg_temp.check((public.approve_cash_up(current_setting('t.cu2')::uuid) ->> 'method') = 'signin', 'cash-up: a signed-in owner approves with one tap');
@@ -1310,5 +1329,114 @@ select pg_temp.check((public.member_account_state(current_setting('t.m1')::uuid)
   and (public.member_account_state(current_setting('t.m1')::uuid) -> 'last_purchase' ->> 'item') is not null
   and (public.member_account_state(current_setting('t.m1')::uuid) -> 'last_purchase' ->> 'amount_cents')::bigint = 5000, 'account: the till can show the last purchase on account');
 reset role;
+
+-- ───────────── System check, batch B ─────────────
+-- Only the session that claimed the latest PIN entry works.
+create function pg_temp.pin(till text) returns uuid language sql as $$
+  select entry from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.' || till)::uuid, current_setting('t.' || replace(till, 'till', 'secret'))) $$;
+create function pg_temp.as_session(s text) returns void language sql as $$
+  select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', false), set_config('request.jwt.claims', json_build_object('aal', 'aal1', 'session_id', s)::text, false), null::void $$;
+grant execute on function pg_temp.as_session(text) to public;
+-- b1 is the working session on Till 02. The PIN is entered again (entry A), and then once more (entry B).
+select set_config('t.ea', pg_temp.pin('till2')::text, false);
+set role authenticated;
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b1');
+select pg_temp.check(not public.session_ok(), 'sign-in: a new PIN entry ends the older session at once');
+select pg_temp.check((select count(*) from sales) = 0, 'sign-in: an older session sees no sales');
+reset role;
+select set_config('t.eb', pg_temp.pin('till2')::text, false);
+insert into auth.sessions (id, user_id) values ('00000000-0000-0000-0000-0000000000b8', '00000000-0000-0000-0000-0000000000b1'), ('00000000-0000-0000-0000-0000000000b9', '00000000-0000-0000-0000-0000000000b1');
+set role authenticated;
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b7');
+select pg_temp.check(not public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: a session that is already signed out cannot claim');
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b9');
+select pg_temp.check(not public.session_ok(), 'sign-in: a session that claimed nothing is refused');
+select pg_temp.check(public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: the latest PIN entry can be claimed');
+select pg_temp.check(public.session_ok(), 'sign-in: the session of the latest PIN entry works');
+select pg_temp.check(public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: claiming again after a dropped answer is fine');
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b8');
+select pg_temp.check(not public.claim_pin_session(current_setting('t.ea')::uuid) and not public.session_ok(), 'sign-in: a slow sign-in from an earlier PIN entry is refused');
+select pg_temp.check(not public.claim_pin_session(current_setting('t.eb')::uuid) and not public.session_ok(), 'sign-in: a PIN entry can be claimed by one session only');
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b9');
+select pg_temp.check(public.session_ok(), 'sign-in: the slow sign-in did not disturb the working one');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(not public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: someone else cannot claim a PIN entry');
+reset role;
+delete from auth.sessions where id = '00000000-0000-0000-0000-0000000000b9';
+set role authenticated;
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b9');
+select pg_temp.check(not public.session_ok(), 'sign-in: a signed-out session is refused');
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b8');
+select pg_temp.check(not public.session_ok(), 'sign-in: an older session does not come back when the newer one signs out');
+select set_config('request.jwt.claims', '{"aal":"aal1"}', false);
+select pg_temp.check(not public.session_ok() and not public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: a budtender token without a session is refused');
+select pg_temp.check(pg_temp.fails($$select public.pin_login_check('X', '123456', gen_random_uuid(), 'x')$$), 'sign-in: the PIN check is not open to signed-in users');
+set role anon;
+select pg_temp.check(pg_temp.fails($$select public.claim_pin_session(gen_random_uuid())$$) and pg_temp.fails($$select public.pin_login_check('X', '123456', gen_random_uuid(), 'x')$$), 'sign-in: neither is open to visitors');
+reset role;
+delete from auth.sessions where id = '00000000-0000-0000-0000-0000000000b8';
+select set_config('t.eb', pg_temp.pin('till2')::text, false);
+set role authenticated;
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b1');
+select pg_temp.check(public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: back to normal');
+reset role;
+
+-- Refunds go back the way the member paid; only a manager or owner can choose otherwise.
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select set_config('t.bs1', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'offline_at', now(),
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 2, 'unit_price_cents', 2500)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'card', 'amount_cents', 5000))))).id::text, false);
+select set_config('t.bl1', (select id::text from sale_lines where sale_id = current_setting('t.bs1')::uuid limit 1), false);
+select pg_temp.check(pg_temp.fails_with(format($$select public.refund_sale(%L, %L, jsonb_build_array(jsonb_build_object('sale_line_id', %L, 'qty', 1)), 'cash', 'changed mind')$$, current_setting('t.bs1'), current_setting('t.till2'), current_setting('t.bl1')), '%way it was paid%'), 'refund: a budtender cannot turn a card sale into cash');
+select pg_temp.check((public.refund_sale(current_setting('t.bs1')::uuid, current_setting('t.till2')::uuid, jsonb_build_array(jsonb_build_object('sale_line_id', current_setting('t.bl1'), 'qty', 1)), 'card', 'changed mind')).amount_cents = 2500, 'refund: a budtender refunds a card sale to card');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check((public.refund_sale(current_setting('t.bs1')::uuid, current_setting('t.till2')::uuid, jsonb_build_array(jsonb_build_object('sale_line_id', current_setting('t.bl1'), 'qty', 1)), 'cash', 'card machine down')).method = 'cash', 'refund: the owner can choose cash');
+
+-- Cash-up: figures from before someone else's cash-up are refused, and a late offline sale is flagged.
+select set_config('t.since', public.till_summary(current_setting('t.till2')::uuid) ->> 'since', false);
+select set_config('t.sum', public.till_summary(current_setting('t.till2')::uuid)::text, false);
+select public.cash_up_till(current_setting('t.till2')::uuid, 0, 0, (current_setting('t.sum')::jsonb ->> 'card_cents')::bigint, (current_setting('t.sum')::jsonb ->> 'account_cents')::bigint, 'count', current_setting('t.since')::timestamptz);
+select pg_temp.check(pg_temp.fails_with(format($$select public.cash_up_till(%L, 0, 0, 0, 0, 'again', %L::timestamptz)$$, current_setting('t.till2'), current_setting('t.since')), '%while you were counting%'), 'cash-up: a stale form is refused');
+select pg_temp.check(pg_temp.fails_with(format($$select public.cash_up_till(%L, 0, 0, 0, 0, 'no start', null::timestamptz)$$, current_setting('t.till2')), '%out of date%')
+  and pg_temp.fails_with(format($$select public.cash_up_till(%L, 0, 0, 0, 0, 'old page')$$, current_setting('t.till2')), '%out of date%')
+  and pg_temp.fails_with(format($$select public.cash_up_till(%L, 0, 0, 'older page')$$, current_setting('t.till2')), '%out of date%'), 'cash-up: a page that does not say what it counted is asked to reload');
+select set_config('t.late', (public.create_sale(jsonb_build_object('till_id', current_setting('t.till2'), 'client_ref', gen_random_uuid(), 'offline_at', now() - interval '1 hour',
+  'lines', jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 1, 'unit_price_cents', 2500)),
+  'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount_cents', 2500))))).id::text, false);
+select pg_temp.check((select 'after_cash_up' = any(offline_flags) from sales where id = current_setting('t.late')::uuid), 'cash-up: an offline sale from before the last count is flagged');
+select pg_temp.check((public.till_summary(current_setting('t.till2')::uuid) ->> 'late_cash_cents')::bigint = 2500, 'cash-up: the next count shows that cash separately');
+reset role;
+
+-- Imported members: the age rule also counts when their ID is checked.
+select set_config('t.kid', (select id::text from members where id = current_setting('t.m1')::uuid), false);
+begin;
+set local session_replication_role = replica;
+update members set id_check_due = true, date_of_birth = (current_date - interval '17 years')::date where id = current_setting('t.kid')::uuid;
+delete from member_identity where member_id = current_setting('t.kid')::uuid;
+set local session_replication_role = origin;
+set local role authenticated;
+select pg_temp.check(pg_temp.fails_with(format($$select public.confirm_member_id(%L, 'passport', 'AB1234567', 'ZW', 'v1', false)$$, current_setting('t.kid')), '%or older%'), 'ID check: someone under the minimum age is refused');
+rollback;
+
+-- A member who was brought back isn't archived again the same night.
+begin;
+set local session_replication_role = replica;
+update members set status = 'archived', archived_at = now(), status_changed_at = now() - interval '1 year', last_visit_at = now() - interval '5 years', approved_at = now() - interval '6 years' where id = current_setting('t.m1')::uuid;
+set local session_replication_role = origin;
+set local role authenticated;
+select public.set_member_status(current_setting('t.m1')::uuid, 'active', 'came back');
+reset role;
+select private.run_member_retention();
+select pg_temp.check((select status = 'active' from members where id = current_setting('t.m1')::uuid), 'retention: a reactivated member stays active');
+rollback;
+
+-- A till can't come back in a closed shop.
+begin;
+update tills set revoked_at = now() where id = current_setting('t.till3')::uuid;
+update shops set archived_at = now() where id = (select shop_id from tills where id = current_setting('t.till3')::uuid);
+set local role authenticated;
+select pg_temp.check(pg_temp.fails_with(format($$select public.restore_till(%L)$$, current_setting('t.till3')), '%shop is closed%'), 'tills: no restore into a closed shop');
+rollback;
 
 select 'ALL SECURITY TESTS PASSED' as result;
