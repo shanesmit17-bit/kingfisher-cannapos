@@ -9,12 +9,15 @@
 export interface OnceError { message: string; code?: string }
 export interface OnceResult { data: unknown; error: OnceError | null; status?: number }
 type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<OnceResult>;
-/** A try without an answer yet. `sum` is a fingerprint of the details: they can hold member ids, which aren't kept on the device. */
-export interface Waiting { form: string; fn: string; sum: string; ref: string; at: number }
+/** A try without an answer yet, or answered (`doneAt`) a moment ago: someone who pressed before that answer didn't know it. `sum` is a fingerprint of the details: they can hold member ids, which aren't kept on the device. */
+export interface Waiting { form: string; fn: string; sum: string; ref: string; at: number; doneAt?: number }
+/** `save` throws when the device can't store it. */
 export interface OnceStore { load: () => Waiting[]; save: (list: Waiting[]) => void }
 
 export const NOT_SENT = "Your earlier try is saved as it was then. The changes you made since are not sent.";
 export const NOT_SENT_HIDDEN = "Your earlier try is saved, at a shop you can't open now. Nothing new was sent.";
+export const NO_STORAGE = "This device couldn't store the request (storage full or private browsing), so nothing was sent. Free up some space or use another device.";
+const DONE_MS = 3600_000;
 const KEEP_MS = 6 * 24 * 3600_000; // the server knows a reference for 7 days
 
 const fingerprint = async (ref: string, key: string) =>
@@ -30,13 +33,15 @@ export interface OnceDeps {
 }
 
 export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) {
-  const waiting = () => store.load().filter((w) => w.at > Date.now() - KEEP_MS);
-  const drop = (ref: string) => store.save(waiting().filter((w) => w.ref !== ref));
+  const waiting = () => store.load().filter((w) => w.at > Date.now() - KEEP_MS && !(w.doneAt && w.doneAt < Date.now() - DONE_MS));
+  const change = (list: Waiting[]) => { try { store.save(list); } catch { /* it stays listed: the server is asked about it again */ } };
+  const drop = (ref: string) => change(waiting().filter((w) => w.ref !== ref));
+  const answered = (ref: string) => change(waiting().map((w) => (w.ref === ref ? { ...w, doneAt: Date.now() } : w)));
 
   /** The reference to send with, or the answer when nothing should be sent. */
-  async function prepare(form: string, fn: string, key: string): Promise<{ ref: string } | { answer: OnceResult }> {
+  async function prepare(form: string, fn: string, key: string, pressedAt: number): Promise<{ ref: string } | { answer: OnceResult }> {
     const mine: { w: Waiting; same: boolean }[] = [];
-    for (const w of waiting()) if (w.fn === fn) {
+    for (const w of waiting()) if (w.fn === fn && !(w.doneAt && w.doneAt <= pressedAt)) {
       const same = w.sum === await fingerprint(w.ref, key);
       if (same || w.form === form) mine.push({ w, same });
     }
@@ -49,23 +54,27 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
       if (first.done && !sendAnother(!same)) {
         // Still waiting: the next press asks again.
         if (!same || first.hidden) return { answer: { data: null, error: { message: first.hidden ? NOT_SENT_HIDDEN : NOT_SENT, code: "P0001" } } };
-        drop(w.ref);
+        answered(w.ref);
         return { answer: { data: first.result, error: null } };
       }
-      drop(w.ref);
+      if (first.done) answered(w.ref); else drop(w.ref);
     }
     const ref = newRef();
     const sum = await fingerprint(ref, key);
-    store.save([...waiting(), { form, fn, sum, ref, at: Date.now() }]); // kept before sending: the page can close at any moment
+    // Kept before sending: the page can close at any moment. Without that a lost answer could turn into a second one.
+    try { store.save([...waiting(), { form, fn, sum, ref, at: Date.now() }]); }
+    catch { return { answer: { data: null, error: { message: NO_STORAGE, code: "P0001" } } }; }
     return { ref };
   }
 
   return async (form: string, fn: string, args: Record<string, unknown>): Promise<OnceResult> => {
-    const go = await lock(() => prepare(form, fn, JSON.stringify(args)));
+    const pressedAt = Date.now(); // before waiting for our turn
+    const go = await lock(() => prepare(form, fn, JSON.stringify(args), pressedAt));
     if ("answer" in go) return go.answer;
     const res = await rpc(fn, { p_ref: go.ref, ...args });
     // Only the database itself answers with a code. Anything else (no connection, a gateway page) leaves it open.
-    if (!res.error || (res.error.code && res.status !== 0)) drop(go.ref);
+    if (!res.error) answered(go.ref);
+    else if (res.error.code && res.status !== 0) drop(go.ref);
     return res;
   };
 }

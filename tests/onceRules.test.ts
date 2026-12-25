@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NOT_SENT, onceSender as make, type OnceDeps, type OnceResult, type Waiting } from "../src/lib/onceRules.ts";
+import { NO_STORAGE, NOT_SENT, onceSender as make, type OnceDeps, type OnceResult, type Waiting } from "../src/lib/onceRules.ts";
 
 let refs = 0;
 /** `device`: what is kept on the device. Giving the same one to a second sender is a reload (or another tab). */
@@ -89,7 +89,7 @@ test("after a reload a lost try is still known, without keeping its details on t
   assert.ok(!JSON.stringify(device.load()).includes("m-123"));
   let asked = 0; const send = onceSender(rpc, () => { asked++; return false; }, device);
   assert.equal((await send("f2", "pay", { member: "m-123" })).data, 1);
-  assert.deepEqual([s.n, asked, device.load().length], [1, 1, 0]);
+  assert.deepEqual([s.n, asked, device.load().filter((w) => !w.doneAt).length], [1, 1, 0]);
 });
 test("two forms asking about the same lost try at once send one replacement", async () => {
   const { s, rpc } = server(); const send = onceSender(rpc, () => false);
@@ -107,4 +107,25 @@ test("a saved try at a shop this person can't open any more: nothing is sent unl
   assert.equal(s.n, 1);
   again = true;
   assert.equal((await send("f2", "order", { a: 1 })).data, 2);
+});
+test("someone who pressed before another form's answer came in is asked, even when their turn comes after it", async () => {
+  for (const again of [false, true]) {
+    const { s, rpc } = server(); const device = newDevice(); let asked = 0;
+    await onceSender(rpc, () => assert.fail("nothing to ask"), device)("f1", "order", { a: 1 }); // an older, answered order is no reason to ask
+    await new Promise((r) => setTimeout(r, 5));
+    let turn = () => {}; const held = new Promise<void>((r) => { turn = r; });
+    const late = make({ rpc, sendAnother: () => { asked++; return again; }, newRef: () => `r${++refs}`, store: device, lock: async (w) => { await held; return w(); } });
+    const c = late("f3", "order", { a: 1 });
+    await new Promise((r) => setTimeout(r, 5));
+    await onceSender(rpc, () => assert.fail("nothing to ask"), device)("f2", "order", { a: 1 });
+    turn();
+    assert.equal((await c).data, again ? 3 : 2);
+    assert.deepEqual([s.n, asked], [again ? 3 : 2, 1]);
+  }
+});
+test("nothing is sent when the device can't remember the try", async () => {
+  const { s, rpc } = server();
+  const send = onceSender(rpc, () => true, { ...newDevice(), save: () => { throw new Error("QuotaExceededError"); } });
+  assert.equal((await send("f1", "order", { a: 1 })).error?.message, NO_STORAGE);
+  assert.equal(s.n, 0);
 });

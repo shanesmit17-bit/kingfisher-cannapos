@@ -3,17 +3,9 @@ import { onceSender, type OnceStore, type Waiting } from "./onceRules";
 import { supabase } from "./supabase";
 
 const KEY = "cannapos.unanswered";
-// Without storage (full, private browsing) the list lasts until the page is reloaded.
-let memory: Waiting[] | null = null;
 const store: OnceStore = {
-  load: () => {
-    if (memory) return memory;
-    try { return JSON.parse(localStorage.getItem(KEY) ?? "[]") as Waiting[]; } catch { return []; }
-  },
-  save: (list) => {
-    if (!memory) try { localStorage.setItem(KEY, JSON.stringify(list)); return; } catch { /* keep it in memory from here */ }
-    memory = list;
-  },
+  load: () => { try { return JSON.parse(localStorage.getItem(KEY) ?? "[]") as Waiting[]; } catch { return []; } },
+  save: (list) => localStorage.setItem(KEY, JSON.stringify(list)), // throws when storage is full or switched off
 };
 
 let last: Promise<unknown> = Promise.resolve();
