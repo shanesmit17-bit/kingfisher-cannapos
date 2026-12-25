@@ -11,12 +11,28 @@ export interface OnceResult { data: unknown; error: OnceError | null; status?: n
 type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<OnceResult>;
 /** A try without an answer yet, or answered (`doneAt`) a moment ago: someone who pressed before that answer didn't know it. `sum` is a fingerprint of the details: they can hold member ids, which aren't kept on the device. */
 export interface Waiting { form: string; fn: string; sum: string; ref: string; at: number; doneAt?: number }
-/** `save` throws when the device can't store it. */
-export interface OnceStore { load: () => Waiting[]; save: (list: Waiting[]) => void }
+/** `put` throws when the device can't store it. */
+export interface OnceStore { load: () => Waiting[]; put: (w: Waiting) => void; remove: (ref: string) => void }
+
+const PREFIX = "cannapos.unanswered.";
+/** Every try has its own key. In one shared list, two tabs writing at the same moment could wipe out each other's try. */
+export function deviceStore(storage: () => Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">): OnceStore {
+  return {
+    load: () => {
+      const s = storage();
+      const keys = Array.from({ length: s.length }, (_, i) => s.key(i)).filter((k): k is string => !!k?.startsWith(PREFIX));
+      return keys.flatMap((k) => { try { const w = JSON.parse(s.getItem(k) ?? "null") as Waiting | null; return w ? [w] : []; } catch { return []; } })
+        .sort((a, b) => a.at - b.at);
+    },
+    put: (w) => storage().setItem(PREFIX + w.ref, JSON.stringify(w)), // throws when storage is full or switched off
+    remove: (ref) => storage().removeItem(PREFIX + ref),
+  };
+}
 
 export const NOT_SENT = "Your earlier try is saved as it was then. The changes you made since are not sent.";
 export const NOT_SENT_HIDDEN = "Your earlier try is saved, at a shop you can't open now. Nothing new was sent.";
 export const NO_STORAGE = "This device couldn't store the request (storage full or private browsing), so nothing was sent. Free up some space or use another device.";
+export const NO_LOCK = "This browser couldn't check for earlier tries, so nothing was sent. Reload the page or update the browser, then try again.";
 const DONE_MS = 3600_000;
 const KEEP_MS = 6 * 24 * 3600_000; // the server knows a reference for 7 days
 
@@ -28,25 +44,26 @@ export interface OnceDeps {
   sendAnother: (changed: boolean) => boolean;
   newRef: () => string;
   store: OnceStore;
-  /** One at a time, also across tabs: two forms asking about the same try must not each send a replacement. */
+  /** One at a time, also across tabs: two forms asking about the same try must not each send a replacement. Rejects when the browser can't do that. */
   lock: <T>(work: () => Promise<T>) => Promise<T>;
 }
 
 export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) {
-  const waiting = () => store.load().filter((w) => w.at > Date.now() - KEEP_MS && !(w.doneAt && w.doneAt < Date.now() - DONE_MS));
-  const change = (list: Waiting[]) => { try { store.save(list); } catch { /* it stays listed: the server is asked about it again */ } };
-  const drop = (ref: string) => change(waiting().filter((w) => w.ref !== ref));
-  const answered = (ref: string) => change(waiting().map((w) => (w.ref === ref ? { ...w, doneAt: Date.now() } : w)));
+  const old = (w: Waiting) => w.at <= Date.now() - KEEP_MS || (!!w.doneAt && w.doneAt < Date.now() - DONE_MS);
+  const waiting = () => store.load().filter((w) => { if (old(w)) store.remove(w.ref); return !old(w); });
+  // Both only touch their own try, so they are safe outside the lock.
+  const drop = (w: Waiting) => store.remove(w.ref);
+  const answered = (w: Waiting) => { try { store.put({ ...w, doneAt: Date.now() }); } catch { /* it stays listed: the server is asked about it again */ } };
 
-  /** The reference to send with, or the answer when nothing should be sent. */
-  async function prepare(form: string, fn: string, key: string, known: Set<string>): Promise<{ ref: string } | { answer: OnceResult }> {
+  /** The try to send, or the answer when nothing should be sent. */
+  async function prepare(form: string, fn: string, key: string, known: Set<string>): Promise<{ w: Waiting } | { answer: OnceResult }> {
     const mine: { w: Waiting; same: boolean }[] = [];
     for (const w of waiting()) if (w.fn === fn && !known.has(w.ref)) {
       const same = w.sum === await fingerprint(w.ref, key);
       if (same || w.form === form) mine.push({ w, same });
     }
     const retry = mine.find((x) => x.same && x.w.form === form);
-    if (retry) return { ref: retry.w.ref };
+    if (retry) return { w: retry.w };
     for (const { w, same } of mine) {
       const { data, error } = await rpc("settle_once", { p_ref: w.ref });
       if (error) return { answer: { data: null, error } };
@@ -54,28 +71,31 @@ export function onceSender({ rpc, sendAnother, newRef, store, lock }: OnceDeps) 
       if (first.done && !sendAnother(!same)) {
         // Still waiting: the next press asks again.
         if (!same || first.hidden) return { answer: { data: null, error: { message: first.hidden ? NOT_SENT_HIDDEN : NOT_SENT, code: "P0001" } } };
-        answered(w.ref);
+        answered(w);
         return { answer: { data: first.result, error: null } };
       }
-      if (first.done) answered(w.ref); else drop(w.ref);
+      if (first.done) answered(w); else drop(w);
     }
     const ref = newRef();
-    const sum = await fingerprint(ref, key);
+    const w: Waiting = { form, fn, sum: await fingerprint(ref, key), ref, at: Date.now() };
     // Kept before sending: the page can close at any moment. Without that a lost answer could turn into a second one.
-    try { store.save([...waiting(), { form, fn, sum, ref, at: Date.now() }]); }
+    try { store.put(w); }
     catch { return { answer: { data: null, error: { message: NO_STORAGE, code: "P0001" } } }; }
-    return { ref };
+    return { w };
   }
 
   return async (form: string, fn: string, args: Record<string, unknown>): Promise<OnceResult> => {
     // Before waiting for our turn: what was answered already when this was pressed. Anything answered later is an overlap.
-    const known = new Set(waiting().filter((w) => w.doneAt).map((w) => w.ref));
-    const go = await lock(() => prepare(form, fn, JSON.stringify(args), known));
+    let go: Awaited<ReturnType<typeof prepare>>;
+    try {
+      const known = new Set(waiting().filter((w) => w.doneAt).map((w) => w.ref));
+      go = await lock(() => prepare(form, fn, JSON.stringify(args), known));
+    } catch { return { data: null, error: { message: NO_LOCK, code: "P0001" } }; }
     if ("answer" in go) return go.answer;
-    const res = await rpc(fn, { p_ref: go.ref, ...args });
+    const res = await rpc(fn, { p_ref: go.w.ref, ...args });
     // Only the database itself answers with a code. Anything else (no connection, a gateway page) leaves it open.
-    if (!res.error) answered(go.ref);
-    else if (res.error.code && res.status !== 0) drop(go.ref);
+    if (!res.error) answered(go.w);
+    else if (res.error.code && res.status !== 0) drop(go.w);
     return res;
   };
 }

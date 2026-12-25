@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NO_STORAGE, NOT_SENT, onceSender as make, type OnceDeps, type OnceResult, type Waiting } from "../src/lib/onceRules.ts";
+import { deviceStore, NO_LOCK, NO_STORAGE, NOT_SENT, onceSender as make, type OnceDeps, type OnceResult } from "../src/lib/onceRules.ts";
 
 let refs = 0;
 /** `device`: what is kept on the device. Giving the same one to a second sender is a reload (or another tab). */
-const newDevice = () => { let list: Waiting[] = []; let last: Promise<unknown> = Promise.resolve();
-  return { load: () => list, save: (l: Waiting[]) => { list = JSON.parse(JSON.stringify(l)); },
+const newDevice = () => { const kept = new Map<string, string>(); let last: Promise<unknown> = Promise.resolve();
+  return { ...deviceStore(() => ({ get length() { return kept.size; }, key: (i) => [...kept.keys()][i] ?? null, getItem: (k) => kept.get(k) ?? null,
+    setItem: (k, v) => { kept.set(k, v); }, removeItem: (k) => { kept.delete(k); } })),
     lock: <T>(w: () => Promise<T>) => { const n = last.then(w, w); last = n.catch(() => undefined); return n; } }; };
 const onceSender = (rpc: OnceDeps["rpc"], ask: (changed: boolean) => boolean, device = newDevice()) =>
   make({ rpc, sendAnother: ask, newRef: () => `r${++refs}`, store: device, lock: device.lock });
@@ -124,7 +125,24 @@ test("someone who pressed before another form's answer came in is asked, even wh
 });
 test("nothing is sent when the device can't remember the try", async () => {
   const { s, rpc } = server();
-  const send = onceSender(rpc, () => true, { ...newDevice(), save: () => { throw new Error("QuotaExceededError"); } });
+  const send = onceSender(rpc, () => true, { ...newDevice(), put: () => { throw new Error("QuotaExceededError"); } });
   assert.equal((await send("f1", "order", { a: 1 })).error?.message, NO_STORAGE);
   assert.equal(s.n, 0);
+});
+test("nothing is sent when the browser can't keep tabs apart", async () => {
+  const { s, rpc } = server();
+  const send = onceSender(rpc, () => true, { ...newDevice(), lock: () => Promise.reject(new Error("No Web Locks")) });
+  assert.equal((await send("f1", "order", { a: 1 })).error?.message, NO_LOCK);
+  assert.equal(s.n, 0);
+});
+test("a try another tab saves while this one is writing its answer is not wiped out", async () => {
+  for (const as of [undefined, { data: null, error: { message: "Not allowed", code: "P0001" }, status: 400 }]) {
+    const { s, rpc } = server(); const device = newDevice();
+    const other = { form: "f9", fn: "order", sum: "x", ref: "other", at: Date.now() };
+    // The other tab's try lands right after every read, so this tab never knows about it when it writes.
+    const racing = { ...device, load: () => { const seen = device.load().filter((w) => w.ref !== "other"); device.put(other); return seen; } };
+    if (as) s.drop = [{ reach: false, as }];
+    await onceSender(rpc, () => assert.fail("no question"), racing)("f1", "order", { a: 1 });
+    assert.ok(device.load().some((w) => w.ref === "other" && !w.doneAt));
+  }
 });
