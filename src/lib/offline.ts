@@ -184,6 +184,12 @@ export async function getOutbox(): Promise<OutboxSale[]> {
   try { outboxCache = (await kvGet<OutboxSale[]>(OUTBOX)) ?? []; } catch { /* keep last */ }
   return outboxCache;
 }
+/** The same, but never from memory: throws when storage can't be read. For decisions that a missed sale would make wrong. */
+export async function readOutbox(): Promise<OutboxSale[]> {
+  outboxCache = (await kvGet<OutboxSale[]>(OUTBOX)) ?? [];
+  emit();
+  return outboxCache;
+}
 async function changeOutbox(fn: (list: OutboxSale[]) => OutboxSale[]): Promise<void> {
   outboxCache = await changeKv<OutboxSale[]>(OUTBOX, (cur) => fn(cur ?? []));
   emit();
@@ -211,12 +217,14 @@ export async function identifyOrigins(): Promise<void> {
   if (tills.length) await changeOutbox((list) => stampOrigins(list, tills));
 }
 
+export const NO_STORAGE = "This device can't read its own storage right now, so we can't tell if a sale is still waiting on it. Reload the page and try again.";
+
 /** Why this device must not stop being a till, or finish its cash-up, yet: a sale on it still has to be sent or followed up. Null when nothing is waiting. */
 export async function unsentWarning(tillId: string): Promise<string | null> {
   // Read from storage itself: getOutbox falls back to what this tab last saw, and an empty list there proves nothing.
   let queued: OutboxSale[], notes: { tillId: string; outcome?: string }[];
   try { queued = (await kvGet<OutboxSale[]>(OUTBOX)) ?? []; notes = (await kvGet<typeof notes>("unsure")) ?? []; }
-  catch { return "This device can't read its own storage right now, so we can't tell if a sale is still waiting on it. Reload the page and try again."; }
+  catch { return NO_STORAGE; }
   const n = queued.filter((o) => o.tillId === tillId).length;
   if (!n) {
     return notes.some((x) => needsAction(x, tillId))

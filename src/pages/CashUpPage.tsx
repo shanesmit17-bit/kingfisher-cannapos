@@ -5,7 +5,7 @@ import { supabase, friendlyError } from "../lib/supabase";
 import { getTill } from "../lib/device";
 import { money, toCents } from "../lib/products";
 import { fmtTime } from "../lib/checkout";
-import { getOutbox, unsentWarning, useOutbox } from "../lib/offline";
+import { NO_STORAGE, readOutbox, unsentWarning, useOutbox } from "../lib/offline";
 import { useUnsure } from "../lib/unsureSales";
 import { needsAction } from "../lib/unsureRules";
 import { sendableHere } from "../lib/outboxRules";
@@ -98,8 +98,10 @@ export default function CashUpPage() {
   async function submit() {
     if (variance === null || !sumOk || !cardOk || !acctOk) return;
     setBusy(true); setError("");
-    if (countWaiting(await getOutbox(), await readActive()) > 0) { setBusy(false); return; } // the notice above says why
-    const why = await unsentWarning(tillId); // straight from storage, and it also blocks when storage can't be read
+    // Everything here comes straight from storage, and a failed read blocks too: a missed sale would make the count wrong.
+    try { if (countWaiting(await readOutbox(), await readActive()) > 0) { setBusy(false); return; } } // the notice above says why
+    catch { setBusy(false); return setError(NO_STORAGE); }
+    const why = await unsentWarning(tillId);
     if (why) { setBusy(false); return setError(why); }
     const { data, error: err } = await supabase.rpc("cash_up_till", { p_till_id: sum!.till_id, p_float_cents: floatC, p_counted_cash_cents: countedC, p_card_counted_cents: Number.isFinite(cardC) ? cardC : null, p_account_counted_cents: Number.isFinite(acctC) ? acctC : null, p_notes: notes });
     setBusy(false);

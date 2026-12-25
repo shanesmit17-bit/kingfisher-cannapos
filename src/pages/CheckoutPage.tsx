@@ -340,7 +340,15 @@ export default function CheckoutPage() {
     setBusy(true); setPayError(""); setError("");
     const needsNet = draft.payments.some((x) => x.method === "account" || x.method === "points");
     const stop = (msg: string) => { setBusy(false); setPayError(msg); };
-    const sent = () => { if (!sending.current) return; sending.current = ""; try { saveCart(); } catch { /* storage full: the cart just isn't kept */ } };
+    // Lifts only the mark, and only from this sale's cart: by now the saved cart can be a newer one, started after leaving and coming back.
+    const sent = () => {
+      if (!sending.current) return;
+      sending.current = "";
+      try {
+        const kept = JSON.parse(sessionStorage.getItem(CART_KEY) ?? "null") as Saved | null;
+        if (kept?.ref === draft.ref) sessionStorage.setItem(CART_KEY, JSON.stringify({ ...kept, unsure: false } satisfies Saved));
+      } catch { /* storage full: the cart just isn't kept */ }
+    };
     if (!isOnline()) {
       if (needsNet) return stop("On-account and points payments need the internet. Take cash or card, or wait for the connection.");
       return saveOffline(draft);

@@ -53,8 +53,12 @@ export function useUnsure(): UnsureSale[] {
   useEffect(() => {
     const l = () => setList(cache);
     listeners.add(l);
-    void getUnsure();
-    return () => { listeners.delete(l); };
+    // Storage is shared between tabs but this list isn't: look again whenever someone comes back to this one.
+    const look = () => { if (document.visibilityState === "visible") void getUnsure(); };
+    look();
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => { listeners.delete(l); window.removeEventListener("focus", look); document.removeEventListener("visibilitychange", look); };
   }, []);
   return list;
 }
