@@ -13,6 +13,24 @@ export const supabase = createClient(url, key || "not-configured", {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "implicit" },
 });
 
+/** Finishes a PIN sign-in. The new session first claims its PIN entry and only then becomes this device's session, so
+ *  the app never opens on a session that a later PIN entry on another till has already replaced. */
+export async function finishPinSignIn(tokenHash: string, entry: string): Promise<void> {
+  const once = createClient(url, key || "not-configured", {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "cannapos-pin-sign-in" },
+  });
+  const { data, error } = await once.auth.verifyOtp({ token_hash: tokenHash, type: "magiclink" });
+  if (error) throw error;
+  if (!data.session) throw new Error("Sign-in failed. Try again.");
+  const { data: claimed, error: claimErr } = await once.rpc("claim_pin_session", { p_entry: entry });
+  if (claimErr || claimed !== true) {
+    await once.auth.signOut({ scope: "local" }).catch(() => undefined);
+    throw claimErr ?? new Error("This staff ID just signed in on another till. Enter the PIN again to use this one.");
+  }
+  const { error: setErr } = await supabase.auth.setSession(data.session);
+  if (setErr) throw setErr;
+}
+
 export type Role = "owner" | "manager" | "budtender" | "support";
 
 export interface Staff {

@@ -448,9 +448,26 @@ as $$ select * from public.cash_up_till(p_till_id, p_float_cents, p_counted_cash
 revoke all on function public.cash_up_till(uuid, bigint, bigint, bigint, bigint, text, timestamptz) from public, anon;
 grant execute on function public.cash_up_till(uuid, bigint, bigint, bigint, bigint, text, timestamptz) to authenticated;
 
--- Every budtender sign-in belongs to one PIN entry on one paired till. A sign-in from before the latest PIN entry
--- (an old tablet that is still open, or the device a till was paired to before) no longer counts. The session is always
--- made after the PIN check, and only the newest one works, so two sign-ins at the same moment can't both stay open.
+-- Every budtender sign-in belongs to one PIN entry on one paired till. Each right PIN gets its own entry number; the
+-- sign-in that follows claims it, once, and only that session works. A later PIN entry anywhere replaces it, so an old
+-- tablet that is still open, a slow sign-in that was overtaken, or the device a till was paired to before all stop.
+alter table public.staff_till_binding add column if not exists entry_id uuid, add column if not exists session_id uuid;
+
+create or replace function public.claim_pin_session(p_entry uuid) returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare v_session uuid := nullif(auth.jwt() ->> 'session_id', '')::uuid;
+begin
+  if v_session is null or p_entry is null then return false; end if;
+  update public.staff_till_binding b set session_id = v_session
+    from public.staff s
+   where s.id = b.staff_id and s.user_id = auth.uid() and s.active
+     and b.entry_id = p_entry and (b.session_id is null or b.session_id = v_session);
+  return found;
+end $$;
+revoke all on function public.claim_pin_session(uuid) from public, anon;
+grant execute on function public.claim_pin_session(uuid) to authenticated;
+
 CREATE OR REPLACE FUNCTION public.session_ok()
  RETURNS boolean
  LANGUAGE sql
@@ -463,52 +480,52 @@ AS $function$
       and (
         (s.role = 'budtender' and exists (
            select 1 from public.staff_till_binding b join public.tills t on t.id = b.till_id
-              join auth.sessions a on a.user_id = s.user_id and a.id::text = auth.jwt() ->> 'session_id'
-            where b.staff_id = s.id and t.revoked_at is null and t.shop_id = s.shop_id
-              and a.created_at >= b.bound_at
-              and not exists (select 1 from auth.sessions n where n.user_id = a.user_id and (n.created_at, n.id) > (a.created_at, a.id))))
+              join auth.sessions a on a.id = b.session_id and a.user_id = s.user_id   -- signed out: gone at once
+            where b.staff_id = s.id and b.session_id::text = auth.jwt() ->> 'session_id'
+              and t.revoked_at is null and t.shop_id = s.shop_id))
         or (s.role <> 'budtender' and (coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2' or not o.mfa_required))
       )
   )
 $function$;
 
 -- A PIN sign-in waits for an unpair, move or removal of the same till, then checks what is true after it.
-CREATE OR REPLACE FUNCTION public.pin_login_check(p_staff_code text, p_pin text, p_till_id uuid, p_till_secret text)
- RETURNS TABLE(ok boolean, login_email text, message text)
+drop function public.pin_login_check(text, text, uuid, text);
+CREATE FUNCTION public.pin_login_check(p_staff_code text, p_pin text, p_till_id uuid, p_till_secret text)
+ RETURNS TABLE(ok boolean, login_email text, message text, entry uuid)
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'public', 'extensions'
 AS $function$
-declare v_till public.tills; v_staff public.staff; v_pin public.staff_pins;
+declare v_entry uuid := gen_random_uuid(); v_till public.tills; v_staff public.staff; v_pin public.staff_pins;
 begin
   perform 1 from public.tills where id = p_till_id for update;
   select t.* into v_till from public.tills t join public.till_secrets ts on ts.till_id = t.id
   where t.id = p_till_id and t.revoked_at is null
     and ts.secret_hash = encode(extensions.digest(coalesce(p_till_secret, ''), 'sha256'), 'hex');
   if v_till.id is null then
-    return query select false, null::text, 'This device is not a registered till';
+    return query select false, null::text, 'This device is not a registered till', null::uuid;
     return;
   end if;
 
   -- A suspended licence closes the tills (owners and managers can still sign in to view and export).
   if not private.licence_ok((select organisation_id from public.shops where id = v_till.shop_id)) then
-    return query select false, null::text, 'This shop''s CannaPOS licence is suspended. Ask your manager.';
+    return query select false, null::text, 'This shop''s CannaPOS licence is suspended. Ask your manager.', null::uuid;
     return;
   end if;
 
   select * into v_staff from public.staff where staff_code = upper(trim(p_staff_code)) and active;
   if v_staff.id is null or v_staff.role <> 'budtender' or v_staff.shop_id <> v_till.shop_id then
-    return query select false, null::text, 'Staff ID or PIN is wrong';
+    return query select false, null::text, 'Staff ID or PIN is wrong', null::uuid;
     return;
   end if;
 
   select * into v_pin from public.staff_pins where staff_id = v_staff.id for update;
   if v_pin.staff_id is null then
-    return query select false, null::text, 'No PIN set. Ask a manager';
+    return query select false, null::text, 'No PIN set. Ask a manager', null::uuid;
     return;
   end if;
   if v_pin.locked_until is not null and v_pin.locked_until > now() then
-    return query select false, null::text, 'Too many wrong PINs. Try again in 15 minutes or ask a manager';
+    return query select false, null::text, 'Too many wrong PINs. Try again in 15 minutes or ask a manager', null::uuid;
     return;
   end if;
   -- A finished lock starts a fresh window of 5 tries.
@@ -520,11 +537,12 @@ begin
   if v_pin.pin_hash = extensions.crypt(p_pin, v_pin.pin_hash) then
     update public.staff_pins set failed_attempts = 0, locked_until = null where staff_id = v_staff.id;
     update public.tills set last_seen_at = now() where id = v_till.id;
-    insert into public.staff_till_binding (staff_id, till_id) values (v_staff.id, v_till.id)
-      on conflict (staff_id) do update set till_id = excluded.till_id, bound_at = clock_timestamp();
+    insert into public.staff_till_binding (staff_id, till_id, entry_id) values (v_staff.id, v_till.id, v_entry)
+      on conflict (staff_id) do update set till_id = excluded.till_id, bound_at = clock_timestamp(),
+        entry_id = excluded.entry_id, session_id = null;
     insert into public.audit_log (organisation_id, shop_id, actor_staff_id, action, after)
     values (v_staff.organisation_id, v_till.shop_id, v_staff.id, 'PIN_ACCEPTED', jsonb_build_object('till_id', v_till.id));
-    return query select true, (select email from auth.users where id = v_staff.user_id)::text, 'ok';
+    return query select true, (select email from auth.users where id = v_staff.user_id)::text, 'ok', v_entry;
   else
     update public.staff_pins
       set failed_attempts = v_pin.failed_attempts + 1,
@@ -532,9 +550,11 @@ begin
       where staff_id = v_staff.id;
     insert into public.audit_log (organisation_id, shop_id, actor_staff_id, action, after)
     values (v_staff.organisation_id, v_till.shop_id, v_staff.id, 'PIN_FAILED', jsonb_build_object('till_id', v_till.id));
-    return query select false, null::text, 'Staff ID or PIN is wrong';
+    return query select false, null::text, 'Staff ID or PIN is wrong', null::uuid;
   end if;
 end $function$;
+revoke all on function public.pin_login_check(text, text, uuid, text) from public, anon, authenticated;
+grant execute on function public.pin_login_check(text, text, uuid, text) to service_role;
 
 -- Hardware settings wait for a move of the same till.
 CREATE OR REPLACE FUNCTION public.set_till_hardware(p_till_id uuid, p_config jsonb)

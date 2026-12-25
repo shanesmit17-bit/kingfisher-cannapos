@@ -6,7 +6,7 @@ import { PinInput } from "../components/PinInput";
 import { OnlineStatus } from "../components/Online";
 import { forgetTill, getTill } from "../lib/device";
 import { unsentWarning } from "../lib/offline";
-import { supabase, friendlyError, SUPABASE_KEY, SUPABASE_URL } from "../lib/supabase";
+import { supabase, finishPinSignIn, friendlyError, SUPABASE_KEY, SUPABASE_URL } from "../lib/supabase";
 import { useClock } from "../lib/useOnline";
 import { rememberPin } from "../lib/offline";
 
@@ -147,14 +147,13 @@ function TillForm({ onOwner }: { onOwner: () => void }) {
       const res = await fetch(PIN_LOGIN, {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY },
-        body: JSON.stringify({ staff_code: code, pin, till_id: till.tillId, till_secret: till.tillSecret }),
+        body: JSON.stringify({ staff_code: code, pin, till_id: till.tillId, till_secret: till.tillSecret, claims: true }),
       });
-      const body = (await res.json().catch(() => ({}))) as { token_hash?: string; error?: string };
-      if (!res.ok || !body.token_hash) throw new Error(body.error ?? "Sign-in failed. Try again.");
+      const body = (await res.json().catch(() => ({}))) as { token_hash?: string; entry?: string; error?: string };
+      if (!res.ok || !body.token_hash || !body.entry) throw new Error(body.error ?? "Sign-in failed. Try again.");
       // The PIN was right: keep a slow salted hash so the till can be unlocked during load-shedding.
       await rememberPin(code, pin);
-      const { error: otpErr } = await supabase.auth.verifyOtp({ token_hash: body.token_hash, type: "magiclink" });
-      if (otpErr) throw otpErr;
+      await finishPinSignIn(body.token_hash, body.entry);
     } catch (err) {
       setError(friendlyError(err));
       setPin("");

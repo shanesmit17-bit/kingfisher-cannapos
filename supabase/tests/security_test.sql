@@ -11,9 +11,9 @@ create or replace function pg_temp.fails_with(stmt text, pat text) returns boole
 begin execute stmt; return false; exception when others then return sqlerrm ilike pat; end $$;
 grant execute on function pg_temp.check(boolean, text), pg_temp.as_user(text, text), pg_temp.fails(text), pg_temp.fails_with(text, text) to public;
 
--- Every test user has one sign-in (session id = user id) that is newer than any PIN entry.
+-- Every test user has one sign-in (session id = user id). Budtenders claim their PIN entry with it, like the till does.
 create function pg_temp.sign_in() returns trigger language plpgsql as $$
-begin insert into auth.sessions values (new.id, new.id, 'infinity'); return null; end $$;
+begin insert into auth.sessions values (new.id, new.id); return null; end $$;
 create trigger test_sign_in after insert on auth.users for each row execute function pg_temp.sign_in();
 
 insert into auth.users values
@@ -59,7 +59,11 @@ select pg_temp.check(pg_temp.fails($$insert into staff (organisation_id, staff_c
 reset role;
 
 set role service_role;
-select pg_temp.check((select ok from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, current_setting('t.secret'))), 'right PIN on registered till works');
+select set_config('t.entry', entry::text, false) from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, current_setting('t.secret')) where ok;
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(public.claim_pin_session(current_setting('t.entry')::uuid), 'right PIN on registered till works');
+set role service_role;
 select pg_temp.check(not (select ok from public.pin_login_check(current_setting('t.bud_code'), '000000', current_setting('t.till')::uuid, current_setting('t.secret'))), 'wrong PIN fails');
 select pg_temp.check(not (select ok from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, repeat('0', 64))), 'unregistered device fails');
 reset role;
@@ -216,7 +220,11 @@ reset role;
 update staff_pins set locked_until = now() - interval '1 minute';
 set role service_role;
 select public.pin_login_check(current_setting('t.bud_code'), '111111', current_setting('t.till')::uuid, current_setting('t.secret'));
-select pg_temp.check((select ok from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, current_setting('t.secret'))), 'one slip after a lock does not lock again');
+select set_config('t.entry', entry::text, false) from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till')::uuid, current_setting('t.secret')) where ok;
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(public.claim_pin_session(current_setting('t.entry')::uuid), 'one slip after a lock does not lock again');
+set role service_role;
 reset role;
 -- Removing a till ends sessions on it.
 set role authenticated;
@@ -238,7 +246,11 @@ select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
 select set_config('t.b2', (public.receive_stock(current_setting('t.shop')::uuid, current_setting('t.p1')::uuid, current_setting('t.sup')::uuid, 'dp-002', 3, 4500, current_date + 30, null)).id::text, false);
 reset role;
 set role service_role;
-select pg_temp.check((select ok from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till2')::uuid, current_setting('t.secret2'))), 'budtender signs in on new till');
+select set_config('t.entry', entry::text, false) from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.till2')::uuid, current_setting('t.secret2')) where ok;
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(public.claim_pin_session(current_setting('t.entry')::uuid), 'budtender signs in on new till');
+set role service_role;
 reset role;
 
 set role authenticated;
@@ -1319,42 +1331,53 @@ select pg_temp.check((public.member_account_state(current_setting('t.m1')::uuid)
 reset role;
 
 -- ───────────── System check, batch B ─────────────
--- A sign-in from before the latest PIN entry stops working (an old tablet that is still open).
-select set_config('t.bound', (select bound_at::text from staff_till_binding where staff_id = current_setting('t.bud')::uuid), false);
-update auth.sessions set created_at = current_setting('t.bound')::timestamptz + interval '1 second' where id = '00000000-0000-0000-0000-0000000000b1';
+-- Only the session that claimed the latest PIN entry works.
+create function pg_temp.pin(till text) returns uuid language sql as $$
+  select entry from public.pin_login_check(current_setting('t.bud_code'), '123456', current_setting('t.' || till)::uuid, current_setting('t.' || replace(till, 'till', 'secret'))) $$;
+create function pg_temp.as_session(s text) returns void language sql as $$
+  select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', false), set_config('request.jwt.claims', json_build_object('aal', 'aal1', 'session_id', s)::text, false), null::void $$;
+grant execute on function pg_temp.as_session(text) to public;
+-- b1 is the working session on Till 02. The PIN is entered again (entry A), and then once more (entry B).
+select set_config('t.ea', pg_temp.pin('till2')::text, false);
 set role authenticated;
-select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
-select pg_temp.check(public.session_ok(), 'sign-in: the session made by the latest PIN entry works');
-reset role;
-update auth.sessions set created_at = current_setting('t.bound')::timestamptz - interval '1 hour' where id = '00000000-0000-0000-0000-0000000000b1';
-set role authenticated;
-select pg_temp.check(not public.session_ok(), 'sign-in: an older session on another device is refused');
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b1');
+select pg_temp.check(not public.session_ok(), 'sign-in: a new PIN entry ends the older session at once');
 select pg_temp.check((select count(*) from sales) = 0, 'sign-in: an older session sees no sales');
 reset role;
--- Another PIN sign-in a few seconds after this session was made ends it, before and after the new session exists.
-update auth.sessions set created_at = current_setting('t.bound')::timestamptz - interval '4 seconds' where id = '00000000-0000-0000-0000-0000000000b1';
+select set_config('t.eb', pg_temp.pin('till2')::text, false);
+insert into auth.sessions (id, user_id) values ('00000000-0000-0000-0000-0000000000b8', '00000000-0000-0000-0000-0000000000b1'), ('00000000-0000-0000-0000-0000000000b9', '00000000-0000-0000-0000-0000000000b1');
 set role authenticated;
-select pg_temp.check(not public.session_ok(), 'sign-in: a session from seconds before the latest PIN entry is refused');
-reset role;
-update auth.sessions set created_at = current_setting('t.bound')::timestamptz + interval '1 second' where id = '00000000-0000-0000-0000-0000000000b1';
-insert into auth.sessions values ('00000000-0000-0000-0000-0000000000b9', '00000000-0000-0000-0000-0000000000b1', current_setting('t.bound')::timestamptz + interval '2 seconds');
-set role authenticated;
-select pg_temp.check(not public.session_ok(), 'sign-in: two sign-ins at the same moment: the older session is refused');
-select set_config('request.jwt.claims', '{"aal":"aal1","session_id":"00000000-0000-0000-0000-0000000000b9"}', false);
-select pg_temp.check(public.session_ok(), 'sign-in: two sign-ins at the same moment: the newest session works');
-reset role;
-update auth.sessions set created_at = current_setting('t.bound')::timestamptz + interval '2 seconds' where user_id = '00000000-0000-0000-0000-0000000000b1';
-set role authenticated;
-select set_config('t.tie', public.session_ok()::text, false);
-select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
-select pg_temp.check(current_setting('t.tie')::boolean <> public.session_ok(), 'sign-in: two sessions with the very same time: exactly one works');
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b9');
+select pg_temp.check(not public.session_ok(), 'sign-in: a session that claimed nothing is refused');
+select pg_temp.check(public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: the latest PIN entry can be claimed');
+select pg_temp.check(public.session_ok(), 'sign-in: the session of the latest PIN entry works');
+select pg_temp.check(public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: claiming again after a dropped answer is fine');
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b8');
+select pg_temp.check(not public.claim_pin_session(current_setting('t.ea')::uuid) and not public.session_ok(), 'sign-in: a slow sign-in from an earlier PIN entry is refused');
+select pg_temp.check(not public.claim_pin_session(current_setting('t.eb')::uuid) and not public.session_ok(), 'sign-in: a PIN entry can be claimed by one session only');
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b9');
+select pg_temp.check(public.session_ok(), 'sign-in: the slow sign-in did not disturb the working one');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1', 'aal2');
+select pg_temp.check(not public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: someone else cannot claim a PIN entry');
 reset role;
 delete from auth.sessions where id = '00000000-0000-0000-0000-0000000000b9';
 set role authenticated;
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b9');
+select pg_temp.check(not public.session_ok(), 'sign-in: a signed-out session is refused');
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b8');
+select pg_temp.check(not public.session_ok(), 'sign-in: an older session does not come back when the newer one signs out');
 select set_config('request.jwt.claims', '{"aal":"aal1"}', false);
-select pg_temp.check(not public.session_ok(), 'sign-in: a budtender token without a session is refused');
+select pg_temp.check(not public.session_ok() and not public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: a budtender token without a session is refused');
+select pg_temp.check(pg_temp.fails($$select public.pin_login_check('X', '123456', gen_random_uuid(), 'x')$$), 'sign-in: the PIN check is not open to signed-in users');
+set role anon;
+select pg_temp.check(pg_temp.fails($$select public.claim_pin_session(gen_random_uuid())$$) and pg_temp.fails($$select public.pin_login_check('X', '123456', gen_random_uuid(), 'x')$$), 'sign-in: neither is open to visitors');
 reset role;
-update auth.sessions set created_at = 'infinity' where id = '00000000-0000-0000-0000-0000000000b1';
+delete from auth.sessions where id = '00000000-0000-0000-0000-0000000000b8';
+select set_config('t.eb', pg_temp.pin('till2')::text, false);
+set role authenticated;
+select pg_temp.as_session('00000000-0000-0000-0000-0000000000b1');
+select pg_temp.check(public.claim_pin_session(current_setting('t.eb')::uuid), 'sign-in: back to normal');
+reset role;
 
 -- Refunds go back the way the member paid; only a manager or owner can choose otherwise.
 set role authenticated;
