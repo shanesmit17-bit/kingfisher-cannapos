@@ -1,42 +1,115 @@
-# KingFisher CannaPOS
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/brand/kingfisher-logo-dark.webp">
+    <img src="public/brand/kingfisher-logo-on-light.webp" alt="KingFisher CannaPOS Retail Solutions" width="420">
+  </picture>
+</p>
 
-**One Platform. Total Control.** The point-of-sale system for cannabis retail, by KingFisher Retail Solutions.
+<h3 align="center">One Platform. Total Control.</h3>
 
-## What's in here
+<p align="center">
+  The point-of-sale and shop management system for cannabis retail and members' clubs in South Africa.<br>
+  Tills, stock, members, suppliers and every branch, in one place.
+</p>
+
+---
+
+![Owner dashboard comparing four branches, with sales, trends and what needs attention](docs/images/owner-hq.webp)
+
+<sub>All screenshots show made-up demo data.</sub>
+
+## What it does
+
+CannaPOS runs in the browser on a tablet, phone or PC. A shop needs no special hardware to start, and keeps selling when the internet goes down.
+
+| Area | What's built |
+| --- | --- |
+| **Till** | Search or scan, sell by weight or unit, split payments, member tabs and points. Shows each member's daily and monthly allowance before the sale. Voids, refunds and cash-up. |
+| **Offline selling** | Cash and card sales carry on without internet. They are kept on the till and sent when the connection returns. |
+| **Members** | Sign-up with ID and photo, approval by a manager, member QR cards, limits per member, statements, tabs with credit limits, and rewards points. |
+| **Stock** | Batches with cost and expiry, a ledger of every movement, low-stock alerts, days of cover, blind stock takes and label printing. |
+| **Buying** | Suppliers, purchase orders and part deliveries, received straight into stock. |
+| **KingFisher Market** | A private wholesale marketplace. Suppliers get their own portal for listings and orders; shops order from several suppliers in one cart. |
+| **Owner HQ** | All branches side by side: sales, best sellers, busiest hours, staff performance, member loyalty and what needs attention. |
+| **Staff** | Owner, manager and budtender roles, staff codes with PINs, shifts, and an audit log. |
+| **Running the platform** | Business sign-up, licences, plans and invoices, a help centre in the app, support requests, and import from CSV or Excel. |
+
+Card sales at the till are taken on the shop's own card machine and recorded in CannaPOS.
+
+### The till
+
+![The till with a member selected, their allowance, search results and a sale ready to pay](docs/images/checkout.webp)
+
+### Inventory
+
+![Inventory grouped by category with stock levels, days of cover and prices](docs/images/inventory.webp)
+
+## How it's built
+
+```mermaid
+flowchart LR
+  A["CannaPOS app<br>React + TypeScript"] -->|signed-in requests| B["Supabase<br>sign-in, API, file storage"]
+  A -->|staff, PIN and billing actions| C["Edge Functions"]
+  B --> D[("PostgreSQL<br>row-level security + business rules")]
+  C --> D
+  A <-->|offline sales| E["Storage on the till"]
+  F["Cloudflare Workers"] -->|serves| A
+```
+
+- **The database makes the decisions.** Prices, stock, limits and permissions are checked in PostgreSQL, so changing the app in a browser doesn't get around them.
+- **A lost connection doesn't sell twice.** Each sale carries its own reference, so sending it again returns the first result. Refunds, tab payments, deliveries and market orders work the same way.
+- **Stock is locked while a sale is saved**, so two tills can't sell the same last item online. Offline sales that go over stock are flagged for a manager.
+- **Money is stored in whole cents**, never as decimals.
 
 | Folder | What it is |
 | --- | --- |
-| `src/` | The CannaPOS app that runs in the browser on the till tablet and on managers' devices (React + TypeScript). |
-| `supabase/migrations/` | The database design and its security rules, one file per change. |
-| `supabase/functions/` | Small server functions: PIN sign-in for tills, and staff management. |
-| `supabase/tests/` | Security tests that run on every change. |
-| `.github/workflows/` | Automatic checks, and automatic database updates when code reaches `main`. |
-| `docs/` | Set-up guide and build notes. |
+| [`src/`](src) | The app: till, back office, Owner HQ, marketplace and supplier portal |
+| [`supabase/migrations/`](supabase/migrations) | The database design, business rules and security rules, one file per change |
+| [`supabase/functions/`](supabase/functions) | Server functions: PIN sign-in, staff, sign-up, billing, licences, member files and order emails |
+| [`supabase/tests/`](supabase/tests) | Database and security tests |
+| [`tests/`](tests) | Unit tests for checkout, offline selling, retries and exports |
+| [`docs/`](docs) | Set-up, supported devices and hardware |
 
-## Build stages (Phase 1)
+## Security and privacy
 
-1. **Foundations** — logins and roles, two-step verification for managers and owners, registered tills, PIN sign-in, staff rights, audit log. ✅ in this version
-2. Members and ID verification
-3. Products and stock (every product type)
-4. Checkout with name, barcode and QR search
-5. Offline mode
+- **Every table has row-level security**, so each business sees only its own data and staff see only what their role allows.
+- **PINs are hashed** and lock for 15 minutes after 5 wrong tries. Budtenders can only sign in with a PIN on a registered till.
+- **ID numbers are encrypted**, and ID photos are kept in private storage.
+- **The audit log is append-only.** Nobody can edit or delete an entry through the app, the owner included.
+- **Two-step sign-in** with an authenticator app is built for owners and managers. It must be switched on before a business starts using real customer data.
 
-## Security in one paragraph
+## Quality checks
 
-Every table has row-level security, enforced by the database itself. Shop operations (staff, tills, stock, cost prices,
-audit) are limited to the staff member's own shop; the owner sees all shops. Members belong to the business, so staff at
-any of its shops can look a member up (they can shop at every branch); ID documents are only viewable by approvers, and
-full ID numbers are never shown. Managers and owners need a code from an authenticator app every time they sign in;
-budtenders can only sign in with their PIN on a registered till (removing the till ends their session), and a PIN locks
-for 15 minutes after 5 wrong tries. PIN and till secrets are stored as one-way hashes
-that no app user can read. Every change is written to an audit log that nobody, the owner included, can edit or delete.
+Every pull request runs a type check, the unit tests and a production build. It also builds the whole database from scratch and runs the security tests against it. Database changes only ever move forward, through numbered migrations.
 
-See [docs/SETUP.md](docs/SETUP.md) to connect Supabase and Cloudflare.
+See [supported devices and browsers](docs/DEVICES.md) for what was tested.
 
-## For developers
+## Status
+
+CannaPOS is in **pre-launch testing**. The features above are built and running on a test system. Still to come before the first live shop: trials with real shop hardware, live subscription payments and the launch security settings.
+
+## Run it yourself
+
+You need Node.js 22 and a Supabase project. The [set-up guide](docs/SETUP.md) covers Supabase and Cloudflare step by step.
 
 ```bash
 npm install
 cp .env.example .env.local   # fill in the Supabase URL and anon key
 npm run dev
 ```
+
+| Command | What it does |
+| --- | --- |
+| `npm run typecheck` | Checks the TypeScript |
+| `npm test` | Runs the unit tests |
+| `npm run build` | Makes the production build |
+
+Recommended printers, scanners and scales are in [HARDWARE.md](docs/HARDWARE.md).
+
+## Copyright
+
+Copyright © 2026 KingFisher Retail Solutions. **All rights reserved.**
+
+This code is public so that it can be viewed and evaluated. No licence is given to use, copy, change, share or sell it, or any part of it, without written permission. The KingFisher name, logo and artwork are covered too. Open-source packages used by the project keep their own licences.
+
+To ask about licensing or buying CannaPOS, contact the owner of this repository.
