@@ -30,13 +30,20 @@ async function removeFiles(paths: string[], why: string, bucket = BUCKET) {
   return !error;
 }
 
-// Privacy clean-up: deletes files the nightly retention job queued (5 years after a membership ended),
-// and files left behind by a data reset (those can be in any bucket).
+// Privacy clean-up: deletes files the nightly retention job queued (5 years after a membership ended).
 // Runs a small batch on each call, so it keeps up without its own schedule or secrets.
 async function processRetentionQueue() {
-  const { data } = await admin.from("retention_queue").select("path,bucket").order("queued_at").limit(25);
+  const { data } = await admin.from("retention_queue").select("path").order("queued_at").limit(25);
   for (const row of data ?? []) {
-    if (await removeFiles([row.path], "retention", row.bucket ?? BUCKET)) await admin.rpc("admin_retention_done", { p_path: row.path });
+    if (await removeFiles([row.path], "retention")) await admin.rpc("admin_retention_done", { p_path: row.path });
+  }
+}
+
+// Files a data reset left behind, in any bucket. Only the nightly sweep handles these.
+async function processFileCleanup() {
+  const { data } = await admin.from("file_cleanup").select("bucket,path").order("queued_at").limit(100);
+  for (const row of data ?? []) {
+    if (await removeFiles([row.path], "reset", row.bucket)) await admin.from("file_cleanup").delete().eq("bucket", row.bucket).eq("path", row.path);
   }
 }
 
@@ -60,8 +67,10 @@ Deno.serve(async (req) => {
     let rounds = 0, left = 1;
     while (left > 0 && rounds < 40) {
       await processRetentionQueue();
+      await processFileCleanup();
       const { count } = await admin.from("retention_queue").select("path", { count: "exact", head: true });
-      left = count ?? 0; rounds++;
+      const { count: files } = await admin.from("file_cleanup").select("path", { count: "exact", head: true });
+      left = (count ?? 0) + (files ?? 0); rounds++;
     }
     return json(req, { ok: true, rounds, left });
   }

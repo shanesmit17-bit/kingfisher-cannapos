@@ -7,12 +7,17 @@
 -- A copy of every cleared table is kept in the locked schema backup_20261227 (files are not copied).
 -- It runs once, and only while the test data is still the only data: new trading data stops it, and so does a late run.
 
--- 1. The file clean-up queue can now name files in any bucket, also when their member is already gone.
-alter table public.retention_queue add column if not exists bucket text not null default 'member-ids';
-alter table public.retention_queue alter column member_id drop not null;
-alter table public.retention_queue drop constraint if exists retention_queue_kind_check;
-alter table public.retention_queue add constraint retention_queue_kind_check
-  check (kind in ('id_photo', 'selfie', 'signature', 'reset'));
+-- 1. Files a reset leaves behind, in any bucket. The member-files function deletes them and then clears the row.
+--    Its own table, so the function version that is live while this deploys can't tick a file off without deleting it.
+create table public.file_cleanup (
+  bucket     text not null,
+  path       text not null,
+  queued_at  timestamptz not null default now(),
+  primary key (bucket, path)
+);
+alter table public.file_cleanup enable row level security;   -- no policies: service only
+revoke all on public.file_cleanup from public, anon, authenticated;
+grant all on public.file_cleanup to service_role;
 
 -- 2. The reset.
 do $$
@@ -36,7 +41,7 @@ begin
   -- Nobody may trade while this runs, and nothing entered after the reset was asked for may be lost.
   foreach t in array tables loop execute format('lock table public.%I in access exclusive mode', t); end loop;
   select count(*) into v_new from public.audit_log
-   where created_at > '2026-12-27 13:28:45+00' and table_name in ('members', 'products', 'stock_batches', 'stock_moves', 'sales', 'refunds', 'suppliers', 'purchase_orders');
+   where created_at > '2026-12-27 13:28:45+00' and table_name = any(tables);
   if v_new > 0 or exists (select 1 from public.sales where created_at > '2026-12-27 13:28:45+00') then
     raise exception 'Trial reset stopped: new data was entered since it was asked for. Nothing was deleted.';
   end if;
@@ -54,6 +59,9 @@ begin
     if v_left > 0 and t <> 'audit_log' then v_counts := v_counts || jsonb_build_object(t, v_left); end if;
   end loop;
 
+  create table backup_20261227.sent_once as table private.sent_once;
+  create table backup_20261227.cancelled_sales as table private.cancelled_sales;
+
   perform set_config('kingfisher.wipe', 'on', true);
   foreach t in array tables loop execute format('delete from public.%I', t); end loop;
   delete from private.sent_once;
@@ -70,10 +78,9 @@ begin
 
   -- Files are removed through the storage service, never by SQL: queue them for the member-files clean-up.
   if to_regclass('storage.objects') is not null then
-    insert into public.retention_queue (path, bucket, kind)
-    select name, bucket_id, 'reset' from storage.objects
-     where bucket_id in ('member-ids', 'product-images', 'support-shots')
-    on conflict (path) do nothing;
+    insert into public.file_cleanup (bucket, path)
+    select bucket_id, name from storage.objects
+     where bucket_id in ('member-ids', 'product-images', 'support-shots');
   end if;
 
   insert into public.audit_log (organisation_id, actor_staff_id, action, record_id, after)
