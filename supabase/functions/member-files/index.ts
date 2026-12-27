@@ -23,19 +23,20 @@ async function ensureBucket() {
   });
 }
 
-async function removeFiles(paths: string[], why: string) {
+async function removeFiles(paths: string[], why: string, bucket = BUCKET) {
   if (paths.length === 0) return true;
-  const { error } = await admin.storage.from(BUCKET).remove(paths);
+  const { error } = await admin.storage.from(bucket).remove(paths);
   if (error) console.error(`member-files: could not delete (${why})`, paths, error.message);
   return !error;
 }
 
-// Privacy clean-up: deletes files the nightly retention job queued (5 years after a membership ended).
+// Privacy clean-up: deletes files the nightly retention job queued (5 years after a membership ended),
+// and files left behind by a data reset (those can be in any bucket).
 // Runs a small batch on each call, so it keeps up without its own schedule or secrets.
 async function processRetentionQueue() {
-  const { data } = await admin.from("retention_queue").select("path").order("queued_at").limit(25);
+  const { data } = await admin.from("retention_queue").select("path,bucket").order("queued_at").limit(25);
   for (const row of data ?? []) {
-    if (await removeFiles([row.path], "retention")) await admin.rpc("admin_retention_done", { p_path: row.path });
+    if (await removeFiles([row.path], "retention", row.bucket ?? BUCKET)) await admin.rpc("admin_retention_done", { p_path: row.path });
   }
 }
 
