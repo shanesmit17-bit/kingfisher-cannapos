@@ -42,7 +42,9 @@ begin
   foreach t in array tables loop execute format('lock table public.%I in access exclusive mode', t); end loop;
   select count(*) into v_new from public.audit_log
    where created_at > '2026-12-27 13:28:45+00' and table_name = any(tables);
-  if v_new > 0 or exists (select 1 from public.sales where created_at > '2026-12-27 13:28:45+00') then
+  if v_new > 0 or exists (select 1 from public.sales where created_at > '2026-12-27 13:28:45+00')
+     -- counts added to a stock take that was already open leave no change-log entry
+     or exists (select 1 from public.stock_take_lines where counted_at > '2026-12-27 13:28:45+00') then
     raise exception 'Trial reset stopped: new data was entered since it was asked for. Nothing was deleted.';
   end if;
   -- The reset clears whole tables, so it must be the only business here.
