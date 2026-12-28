@@ -27,7 +27,7 @@ CannaPOS runs in the browser on a tablet, phone or PC. A shop needs no special h
 | **Till** | Search or scan, sell by weight or unit, split payments, member tabs and points. Shows each member's daily and monthly allowance before the sale. Voids, refunds and cash-up. |
 | **Offline selling** | Cash and card sales carry on without internet. They are kept on the till and sent when the connection returns. |
 | **Members** | Sign-up with ID and photo, approval by a manager, member QR cards, limits per member, statements, tabs with credit limits, and rewards points. |
-| **Stock** | Batches with cost and expiry, a ledger of every movement, low-stock alerts, days of cover, blind stock takes and label printing. |
+| **Stock** | Deliveries with cost and expiry, a ledger of every movement, low-stock alerts, days of cover, blind stock takes and label printing. |
 | **Buying** | Suppliers, purchase orders and part deliveries, received straight into stock. |
 | **KingFisher Market** | A private wholesale marketplace. Suppliers get their own portal for listings and orders; shops order from several suppliers in one cart. |
 | **Owner HQ** | All branches side by side: sales, best sellers, busiest hours, staff performance, member loyalty and what needs attention. |

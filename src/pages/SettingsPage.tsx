@@ -105,7 +105,6 @@ export default function SettingsPage() {
                 <Field label="Bottom line (optional)"><textarea className="input" rows={2} maxLength={200} placeholder="Thank you for visiting. Keep this slip for returns." value={d.receipt_footer ?? ""} onChange={(e) => set("receipt_footer", e.target.value || null)} /></Field>
                 <Toggle label="KingFisher logo" value={d.receipt_logo} onChange={(v) => set("receipt_logo", v)} />
                 <Toggle label="Member number" value={d.receipt_show_member} onChange={(v) => set("receipt_show_member", v)} />
-                <Toggle label="Batch numbers" hint="Useful for recalls and lab results" value={d.receipt_show_batch} onChange={(v) => set("receipt_show_batch", v)} />
               </Card>
             </div>
             <SlipPreview d={d} />
@@ -159,7 +158,7 @@ function SlipPreview({ d }: { d: Draft }) {
         <div className="slip-row"><span>Sale</span><span>MR-261212-00031</span></div>
         {d.receipt_show_member && <div className="slip-row"><span>Member</span><span>{d.member_prefix || "MR"}-M00412</span></div>}
         <hr />
-        <div className="slip-line"><div className="slip-row"><b>Durban Poison</b><span>420.00</span></div><div className="slip-sub">3.5 g @ 120.00/g{d.receipt_show_batch ? " · Batch DP-1204" : ""}</div></div>
+        <div className="slip-line"><div className="slip-row"><b>Durban Poison</b><span>420.00</span></div><div className="slip-sub">3.5 g @ 120.00/g</div></div>
         <div className="slip-line"><div className="slip-row"><b>RAW King Size</b><span>40.00</span></div><div className="slip-sub">1 × @ 40.00</div></div>
         <hr />
         <div className="slip-row slip-total"><span>TOTAL</span><span>R {r(total)}</span></div>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
-import { isLow, money, per, qty, STRAIN_LABEL, useShopChoice, type Batch, type Category, type FoundProduct, type SellBy } from "../lib/products";
+import { deliveryName, isLow, money, per, qty, STRAIN_LABEL, useShopChoice, type Batch, type Category, type FoundProduct, type SellBy } from "../lib/products";
 import Icon from "../components/Icon";
 import ProductThumb from "../components/ProductThumb";
 import Scanner from "../components/Scanner";
@@ -10,7 +10,7 @@ import { AdjustStock, type PickedProduct } from "../components/StockDialogs";
 import ReceiveDelivery from "../components/ReceiveDelivery";
 
 // Inventory: what the shop holds, what it's worth and how long it will last. Replaces the old Products list.
-interface BatchInfo { product_id: string; batches_in_stock: number; latest_batch: string | null; suppliers: string | null }
+interface BatchInfo { product_id: string; suppliers: string | null }
 interface Insight { product_id: string; on_hand: number; value_cents: number; sold_30d: number; next_expiry: string | null; days_cover: number | null }
 interface Archived { id: string; name: string; category_id: string; sell_by: SellBy; price_cents: number; size_label: string | null; strain_type: string | null; image_path: string | null; brand: string | null }
 type Tab = "all" | "low" | "out" | "off" | "archived";
@@ -202,7 +202,7 @@ export default function ProductsPage() {
                         <button key={p.id} className={`inv-row inv-grid ${lead ? "" : "bud"} ${sel === p.id ? "sel" : ""}`} aria-pressed={sel === p.id} onClick={() => setSel(sel === p.id ? null : p.id)}>
                           <ProductThumb path={p.image_path} icon={c.icon} size="sm" />
                           <span className="nm"><b>{p.name}{isOff(p) && <span className="pill warn" style={{ marginLeft: 8 }}>Not on sale yet</span>}</b>
-                            <small>{[p.size_label, p.brand].filter(Boolean).join(" · ") || c.name}{lead && bi[p.id]?.latest_batch && <span className="muted"> · batch {bi[p.id]!.latest_batch}{bi[p.id]!.batches_in_stock > 1 ? ` (+${bi[p.id]!.batches_in_stock - 1} more)` : ""}{bi[p.id]!.suppliers ? ` · ${bi[p.id]!.suppliers}` : ""}</span>}{p.strain_type && <span className={`stag ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span>}</small></span>
+                            <small>{[p.size_label, p.brand].filter(Boolean).join(" · ") || c.name}{lead && bi[p.id]?.suppliers && <span className="muted"> · {bi[p.id]!.suppliers}</span>}{p.strain_type && <span className={`stag ${p.strain_type}`}>{STRAIN_LABEL[p.strain_type]}</span>}</small></span>
                           <span className="oh">{qty(p.on_hand, p.sell_by)}{p.sell_by === "unit" ? " units" : ""}</span>
                           <span className="lv"><span className="lvl"><i style={{ width: `${Math.round(lv * 100)}%`, background: isOut(p) ? "transparent" : warn ? "#f08a24" : "#0a8fb8" }} /></span></span>
                           {lead && <span className={`cv ${isOut(p) || (cover !== null && cover !== undefined && cover < 5) ? "bad" : ""}`}>{isOut(p) ? "0 d" : cover === null || cover === undefined ? "—" : `${fmt0(cover)} d`}</span>}
@@ -237,7 +237,7 @@ export default function ProductsPage() {
   );
 }
 
-// Right-hand panel: the essentials of one product, its 30-day stock line and batches (oldest sells first).
+// Right-hand panel: the essentials of one product, its 30-day stock line and deliveries (oldest sells first).
 function ProductPanel({ p, shopId, lead, insight, cat, onClose, onReceive, onChanged }: {
   p: FoundProduct; shopId: string; lead: boolean; insight?: Insight; cat?: Category;
   onClose: () => void; onReceive: () => void; onChanged: (msg: string) => void;
@@ -303,15 +303,15 @@ function ProductPanel({ p, shopId, lead, insight, cat, onClose, onReceive, onCha
       )}
       {lead && (
         <div>
-          <h4>Batches (first in, first out)</h4>
-          {open.length === 0 ? <p className="small muted" style={{ marginTop: 6 }}>No stock in any batch.</p> : (
+          <h4>Deliveries (first in, first out)</h4>
+          {open.length === 0 ? <p className="small muted" style={{ marginTop: 6 }}>No stock left.</p> : (
             <ul className="batches">
               {open.map((b, i) => (
                 <li key={b.id}>
-                  <span><b>{b.batch_code}</b> · {b.supplier_name}</span>
+                  <span>{deliveryName(b)}</span>
                   <b>{qty(b.on_hand, p.sell_by)}</b>
                   <span className={`pill ${i === 0 ? "ok" : "grey"}`}>{i === 0 ? "Selling" : "Next"}</span>
-                  <button className="btn small ghost" onClick={() => setAdjust(b)} aria-label={`Adjust batch ${b.batch_code}`}><Icon name="transfer" size={16} /></button>
+                  <button className="btn small ghost" onClick={() => setAdjust(b)} aria-label={`Adjust the delivery of ${deliveryName(b)}`}><Icon name="transfer" size={16} /></button>
                 </li>
               ))}
             </ul>

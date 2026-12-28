@@ -114,11 +114,11 @@ export const ARTICLES: Article[] = [
       { tip: "Products arriving from KingFisher Market are added for you, hidden until you set a selling price." },
     ], keywords: "product price barcode category inventory photo" },
   { slug: "receive-stock", topic: "Stock", who: LEAD, title: "Receive stock and track movements",
-    summary: "Book stock in by batch and see every change in the ledger.",
+    summary: "Book stock in and see every change in the ledger.",
     body: [
-      { steps: ["Tap **Receive stock** (on Today, Inventory or a product).", "Enter the batch number, amount, cost price and expiry.", "For corrections, use **Adjust stock** with a reason code."] },
+      { steps: ["Tap **Receive stock** (on Today, Inventory or a product).", "Enter the amount, cost price and expiry. A new product can get its first stock on the **Add product** screen.", "For corrections, use **Adjust stock** with a reason code."] },
       { p: "**Stock movements** shows every change with before and after amounts, who did it and why." },
-    ], keywords: "receive stock batch adjust ledger movements" },
+    ], keywords: "receive stock delivery adjust ledger movements" },
   { slug: "stock-take", topic: "Stock", who: ALL, title: "Do a stock take",
     summary: "Count your stock and fix the differences.",
     body: [
@@ -179,7 +179,7 @@ export const ARTICLES: Article[] = [
   { slug: "supplier-great-listings", topic: "KingFisher Market", who: SUP, title: "Create a great listing",
     summary: "Photos and honest details sell. Here's what shops look for.",
     body: [
-      { steps: ["Open **My listings** and tap **Add a listing**.", "Add up to 8 clear photos. The first is the cover; use the arrows to reorder.", "Fill in the product: category, name, strain, THC/CBD %, grow method, harvest date and batch.", "Write a description: look, smell, effect and what makes it special.", "Add details like terpenes, cure and packaging.", "Set your price, how much you have, the smallest order and the steps after that."] },
+      { steps: ["Open **My listings** and tap **Add a listing**.", "Add up to 8 clear photos. The first is the cover; use the arrows to reorder.", "Fill in the product: category, name, strain, THC/CBD %, grow method and harvest date.", "Write a description: look, smell, effect and what makes it special.", "Add details like terpenes, cure and packaging.", "Set your price, how much you have, the smallest order and the steps after that."] },
       { tip: "Keep stock up to date from **My listings**. At 0 a listing shows sold out by itself." },
     ], keywords: "listing photos description price stock supplier" },
   { slug: "supplier-orders", topic: "KingFisher Market", who: SUP, title: "Handle an order",

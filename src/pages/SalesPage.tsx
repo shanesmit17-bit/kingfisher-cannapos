@@ -242,7 +242,7 @@ function SaleDialog({ r, onClose, onChanged }: { r: Receipt; onClose: () => void
             <ul className="cart">
               {r.lines.map((l) => (
                 <li key={l.id}>
-                  <div className="cart-top"><b>{l.name}</b><span className="small muted mono">Batch {l.batch_code}</span></div>
+                  <div className="cart-top"><b>{l.name}</b></div>
                   <div className="cart-bottom">
                     <span className="small muted">{left(l) > 0 ? `Can return ${l.sell_by === "gram" ? grams(left(l)) : left(l)}` : "Already returned"}</span>
                     {left(l) > 0 && (

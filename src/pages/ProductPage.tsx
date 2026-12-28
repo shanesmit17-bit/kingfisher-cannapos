@@ -12,6 +12,9 @@ import Scanner from "../components/Scanner";
 import { printLabelHw, useHardware } from "../lib/hardware";
 import { AdjustStock } from "../components/StockDialogs";
 import ReceiveDelivery from "../components/ReceiveDelivery";
+import FirstStock, { NO_STOCK, readFirstStock, type FirstStockForm } from "../components/FirstStock";
+import { newRef } from "../lib/checkout";
+import { rpcOnce } from "../lib/once";
 
 interface Code { id: string; code: string; kind: "barcode" | "qr" | "label" }
 const EMPTY = { category_id: "", name: "", brand: "", strain: "", strain_type: "", thc_pct: "", cbd_pct: "", size_label: "", sell_by: "unit" as SellBy,
@@ -24,13 +27,15 @@ export default function ProductPage() {
   const token = state.status === "ready" ? state.session.access_token : "";
   const lead = state.status === "ready" && state.staff.role !== "budtender";
   const nav = useNavigate();
-  const { shopId, shops } = useShopChoice();
+  const { shopId, shops, setShopId, canSwitch } = useShopChoice();
   const [cats, setCats] = useState<Category[]>([]);
   const [product, setProduct] = useState<Product | null>(null);
   const [codes, setCodes] = useState<Code[]>([]);
   const [newCodes, setNewCodes] = useState<string[]>([]);
   const [codeInput, setCodeInput] = useState("");
   const [f, setF] = useState(EMPTY);
+  const [stock, setStock] = useState<FirstStockForm>(NO_STOCK);
+  const [ref] = useState(newRef);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [onHand, setOnHand] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -77,7 +82,7 @@ export default function ProductPage() {
     setOnHand(row ? Number(row.on_hand) : 0);
     if (lead) {
       const b = await supabase.rpc("shop_batches", { p_shop_id: shopId, p_product_id: id });
-      if (b.error) { setError(`Batches are unavailable right now: ${friendlyError(b.error)}`); return; }
+      if (b.error) { setError(`Deliveries are unavailable right now: ${friendlyError(b.error)}`); return; }
       setBatches(((b.data ?? []) as Batch[]).map((x) => ({ ...x, on_hand: Number(x.on_hand), received_qty: Number(x.received_qty) })));
     }
   }, [id, isNew, shopId, lead]);
@@ -101,7 +106,10 @@ export default function ProductPage() {
 
   async function save(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setError("");
+    const first = isNew ? readFirstStock(stock, f.sell_by, toCents(f.price || "0")) : { stock: null };
+    if (first.error) return setError(first.error);
     setBusy(true);
     const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
     const payload = {
@@ -109,7 +117,10 @@ export default function ProductPage() {
       size_label: f.size_label, sell_by: f.sell_by, price_cents: toCents(f.price || "0"), counts_to_limit: f.counts_to_limit,
       grams_per_unit: f.sell_by === "unit" ? num(f.grams_per_unit) : null, low_stock_at: num(f.low_stock_at), description: f.description,
     };
-    const { data, error: err } = await supabase.rpc("save_product", { p_id: isNew ? null : id, p: payload, p_codes: newCodes });
+    // With stock, the product and its delivery are saved together or not at all.
+    const { data, error: err } = first.stock
+      ? await rpcOnce(ref, "add_product_with_stock", { p_shop_id: shopId, p: payload, p_codes: newCodes, p_stock: first.stock })
+      : await supabase.rpc("save_product", { p_id: isNew ? null : id, p: payload, p_codes: newCodes });
     setBusy(false);
     if (err) return setError(friendlyError(err));
     const saved = data as Product;
@@ -123,8 +134,8 @@ export default function ProductPage() {
       } catch (e2) { photoError = `Product saved, but the photo didn't upload: ${friendlyError(e2)}`; }
       setBusy(false);
     }
-    if (isNew && new URLSearchParams(window.location.search).get("receive")) { nav(`/stock?receive=${saved.id}`, { replace: true }); return; }
-    if (isNew) { nav(`/products/${saved.id}`, { replace: true }); if (photoError) setError(photoError); else flash("Product added"); return; }
+    if (isNew && !first.stock && new URLSearchParams(window.location.search).get("receive")) { nav(`/stock?receive=${saved.id}`, { replace: true }); return; }
+    if (isNew) { setEditing(false); nav(`/products/${saved.id}`, { replace: true }); if (photoError) setError(photoError); else flash(first.stock ? "Product added and in stock" : "Product added"); return; }
     if (photoError) setError(photoError); else flash("Saved");
     setEditing(false);
     await load();
@@ -183,7 +194,7 @@ export default function ProductPage() {
           </div>
           <div className="card tile"><div className="small muted">In stock · {shopName}</div><div className="figure" style={{ color: onHand !== null && onHand <= 0 ? "var(--danger)" : undefined }}>{onHand === null ? "–" : qty(onHand, product.sell_by)}</div></div>
           {lead && <div className="card tile"><div className="small muted">Stock value at cost</div><div className="figure">{money(Math.round(stockValue))}</div></div>}
-          {lead && margin !== null && <div className="card tile"><div className="small muted">Margin on latest batch (ex VAT)</div><div className="figure" style={{ color: margin < 20 ? "var(--warning)" : undefined }}>{margin.toFixed(0)}%</div></div>}
+          {lead && margin !== null && <div className="card tile"><div className="small muted">Margin on latest delivery (ex VAT)</div><div className="figure" style={{ color: margin < 20 ? "var(--warning)" : undefined }}>{margin.toFixed(0)}%</div></div>}
         </div>
       )}
 
@@ -242,6 +253,7 @@ export default function ProductPage() {
             </div>
           </div>
           <div className="field"><label htmlFor="ds">Description (optional)</label><textarea id="ds" className="input" rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></div>
+          {isNew && <FirstStock value={stock} onChange={(patch) => setStock((x) => ({ ...x, ...patch }))} sellBy={f.sell_by} shops={shops} shopId={shopId} onShop={canSwitch ? setShopId : undefined} />}
           {error && <div className="error" role="alert">{error}</div>}
           <div className="row">
             <button className="btn primary" disabled={busy}>{busy ? "Saving…" : isNew ? "Add product" : "Save changes"}</button>
@@ -283,16 +295,16 @@ export default function ProductPage() {
       {lead && !isNew && product && !editing && (
         <div className="card table-wrap">
           <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-            <h3>Batches at {shopName}</h3>
+            <h3>Deliveries at {shopName}</h3>
             <span className="small muted">Newest first · cost prices are only visible to managers and owners</span>
           </div>
           {batches.length === 0 ? <div className="empty">No stock received yet. Tap “Receive stock” when a delivery arrives.</div> : (
             <table>
-              <thead><tr><th>Batch</th><th>Supplier</th><th>Received</th><th>Left</th><th>Cost {per(product.sell_by)}</th><th>Expiry</th><th /></tr></thead>
+              <thead><tr><th>Date</th><th>Supplier</th><th>Received</th><th>Left</th><th>Cost {per(product.sell_by)}</th><th>Expiry</th><th /></tr></thead>
               <tbody>
                 {batches.map((b) => (
                   <tr key={b.id} style={{ opacity: b.on_hand <= 0 ? 0.55 : 1 }}>
-                    <td className="mono"><b>{b.batch_code}</b><div className="small muted">{fmtDate(b.received_at)}{b.received_by_name ? ` · ${b.received_by_name}` : ""}</div></td>
+                    <td><b>{fmtDate(b.received_at)}</b>{b.received_by_name && <div className="small muted">{b.received_by_name}</div>}</td>
                     <td>{b.supplier_name}</td>
                     <td className="mono">{qty(b.received_qty, product.sell_by)}</td>
                     <td className="mono"><b>{qty(b.on_hand, product.sell_by)}</b></td>

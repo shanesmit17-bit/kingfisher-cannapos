@@ -1297,6 +1297,30 @@ select pg_temp.check((select count(*) from stock_receipts) + (select count(*) fr
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check((select count(*) from stock_receipts) = 0 and pg_temp.fails(format($$select public.po_history(%L)$$, current_setting('t.po3'))), 'receive: a stranger sees nothing');
 
+-- Add product with its first stock, and no batch numbers (28 Dec).
+reset role;
+select set_config('t.cat', (select category_id::text from products where id = current_setting('t.p1')::uuid), false);
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1', 'aal2');
+select pg_temp.check((public.receive_delivery(current_setting('t.shop')::uuid, null, current_setting('t.sup')::uuid, null,
+  jsonb_build_array(jsonb_build_object('product_id', current_setting('t.p2'), 'qty', 2, 'cost_cents', 500)), 'No number') ->> 'lines')::int = 1, 'receive: works without a batch number');
+select pg_temp.check((select batch_code like 'AUTO-%' from stock_batches where notes = 'No number'), 'receive: a hidden number is made up');
+select set_config('t.np', public.add_product_with_stock('00000000-0000-0000-0000-00000000aa01', current_setting('t.shop')::uuid,
+  jsonb_build_object('category_id', current_setting('t.cat'), 'name', 'Fresh Kush', 'sell_by', 'gram', 'price_cents', 9000), array['6009999000011'],
+  jsonb_build_object('new_supplier', 'Fresh Farms', 'qty', 100.5, 'cost_cents', 4000, 'expiry', '2027-06-30', 'delivery_note', 'Inv 9'))::text, false);
+select pg_temp.check((select on_hand from public.find_products(current_setting('t.shop')::uuid, 'fresh kush', null)) = 100.5, 'add product: its stock is in and it sells at the till');
+select pg_temp.check((select b.cost_cents = 4000 and b.expiry_date = '2027-06-30' and b.notes = 'Inv 9' and s.name = 'Fresh Farms' and b.receipt_id is not null
+  from stock_batches b join suppliers s on s.id = b.supplier_id where b.product_id = (current_setting('t.np')::jsonb ->> 'id')::uuid), 'add product: supplier, cost, expiry and note are kept');
+select pg_temp.check(public.add_product_with_stock('00000000-0000-0000-0000-00000000aa01', current_setting('t.shop')::uuid, '{}', null, '{}') ->> 'id' = current_setting('t.np')::jsonb ->> 'id'
+  and (select count(*) from products where name = 'Fresh Kush') = 1, 'add product: sent twice, saved once');
+select pg_temp.check(pg_temp.fails_with(format($$select public.add_product_with_stock(gen_random_uuid(), %L, jsonb_build_object('category_id', %L, 'name', 'Half Saved', 'sell_by', 'unit', 'price_cents', 100, 'counts_to_limit', false), null, '{"new_supplier":"Half Farms","qty":1.5,"cost_cents":1}')$$,
+  current_setting('t.shop'), current_setting('t.cat')), '%whole%')
+  and (select count(*) from products where name = 'Half Saved') + (select count(*) from suppliers where name = 'Half Farms') = 0, 'add product: wrong stock saves nothing at all');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.check(pg_temp.fails(format($$select public.add_product_with_stock(gen_random_uuid(), %L, jsonb_build_object('category_id', %L, 'name', 'Sneaky', 'price_cents', 100), null, '{"other_text":"x1","qty":1,"cost_cents":1}')$$, current_setting('t.shop'), current_setting('t.cat'))), 'add product: a budtender cannot');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
+select pg_temp.check(pg_temp.fails(format($$select public.add_product_with_stock(gen_random_uuid(), %L, jsonb_build_object('category_id', %L, 'name', 'Stranger', 'price_cents', 100), null, '{"other_text":"x1","qty":1,"cost_cents":1}')$$, current_setting('t.shop'), current_setting('t.cat'))), 'add product: another business cannot');
+
 -- C1: card and on-account totals are counted too; a difference waits for a manager.
 reset role;
 select set_config('t.mgr_code', (select staff_code from staff where role = 'manager'), false);

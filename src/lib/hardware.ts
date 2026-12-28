@@ -189,7 +189,7 @@ export function receiptBytes(r: Receipt, width: 58 | 80, opts: { kick?: 0 | 1 | 
   e.rule();
   for (const l of r.lines) {
     e.pair(l.name, r2(l.line_cents));
-    e.line(`  ${l.sell_by === "gram" ? `${Number(l.qty)} g` : `${Number(l.qty)} x`} @ ${r2(l.unit_price_cents)}${l.sell_by === "gram" ? "/g" : ""}${l.batch_code && st.receipt_show_batch ? ` Batch ${l.batch_code}` : ""}`);
+    e.line(`  ${l.sell_by === "gram" ? `${Number(l.qty)} g` : `${Number(l.qty)} x`} @ ${r2(l.unit_price_cents)}${l.sell_by === "gram" ? "/g" : ""}`);
   }
   e.rule().bold(true).pair("TOTAL", `R ${r2(r.total_cents)}`).bold(false).bold(false);
   if (r.vat_cents > 0 || st.vat_registered) e.pair("Incl. VAT", r2(r.vat_cents)).pair("Excl. VAT", r2(r.total_cents - r.vat_cents));

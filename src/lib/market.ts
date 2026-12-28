@@ -35,7 +35,7 @@ export interface Rating { avg: number | null; count: number }
 export interface Listing {
   id: string; supplier_id: string; category: string; sell_by: SellBy; name: string; brand: string | null; strain: string | null; strain_type: string | null;
   thc_pct: number | null; cbd_pct: number | null; size_label: string | null; grams_per_unit: number | null; grow_method: string | null;
-  lab_tested: boolean; harvest_date: string | null; batch_no: string | null; description: string | null; details: { label: string; value: string }[];
+  lab_tested: boolean; harvest_date: string | null; description: string | null; details: { label: string; value: string }[];
   photos: string[]; price_cents: number; min_qty: number; step_qty: number; qty_available: number; lead_days: number | null;
   status: "live" | "paused" | "archived"; sold_out: boolean; updated_at: string; created_at: string;
   // market_browse adds:

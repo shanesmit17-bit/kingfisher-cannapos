@@ -24,7 +24,7 @@ export interface Allowance {
   daily_left_g: number | null; monthly_left_g: number | null;
 }
 
-export interface ReceiptLine { id: string; product_id: string; name: string; sell_by: SellBy; qty: number; unit_price_cents: number; line_cents: number; vat_rate: number; refunded_qty: number; refunded_cents?: number; batch_code: string }
+export interface ReceiptLine { id: string; product_id: string; name: string; sell_by: SellBy; qty: number; unit_price_cents: number; line_cents: number; vat_rate: number; refunded_qty: number; refunded_cents?: number }
 export interface Receipt {
   id: string; sale_no: string; status: "completed" | "voided"; created_at: string; total_cents: number; vat_cents: number; change_cents: number;
   limit_grams: number; till_id: string; staff_id: string; member_id: string | null; void_reason: string | null; voided_at: string | null; voided_by_name: string | null;

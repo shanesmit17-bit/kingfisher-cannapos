@@ -12,7 +12,7 @@ interface Overview {
   supplier: Supplier;
   totals: { spent_cents: number; spent_90d_cents: number; deliveries: number; last_delivery: string | null; open_orders: number; lead_days: number | null };
   products: { id: string; name: string; sell_by: SellBy; deliveries: number; qty: number; spent_cents: number; last_cost_cents: number; last_at: string }[];
-  deliveries: { id: string; received_at: string; batch_code: string; received_qty: number; cost_cents: number; value_cents: number; product_name: string; sell_by: SellBy; shop_name: string; po_no: string | null }[];
+  deliveries: { id: string; received_at: string; received_qty: number; cost_cents: number; value_cents: number; product_name: string; sell_by: SellBy; shop_name: string; po_no: string | null }[];
   orders: { id: string; po_no: string; status: PoStatus; created_at: string; sent_at: string | null; total_cents: number }[];
 }
 
@@ -76,13 +76,12 @@ export default function SupplierPage() {
           </div>
           <div className="inv-card" id="sup-deliveries">
             <div className="inv-top"><h3 style={{ margin: 0, fontSize: 17 }}>Recent deliveries</h3></div>
-            <div className="inv-head sd-grid" aria-hidden><span>Date</span><span>Product</span><span>Batch</span><span className="r">Qty</span><span className="r">Value</span></div>
+            <div className="inv-head sd-grid" aria-hidden><span>Date</span><span>Product</span><span className="r">Qty</span><span className="r">Value</span></div>
             {d && d.deliveries.length === 0 && <div className="inv-foot">No deliveries yet.</div>}
             {d?.deliveries.map((x) => (
               <div key={x.id} className="inv-row sd-grid po-edit" style={{ cursor: "default" }}>
                 <span className="dt">{fmtDay(x.received_at)}</span>
                 <span className="nm"><b>{x.product_name}</b><small>{x.shop_name}{x.po_no ? ` · ${x.po_no}` : " · walk-in delivery"}</small></span>
-                <span className="cv mono-ish">{x.batch_code}</span>
                 <span className="r">{qty(Number(x.received_qty), x.sell_by)}{x.sell_by === "unit" ? " units" : ""}</span>
                 <span className="r oh">{money(x.value_cents)}</span>
               </div>

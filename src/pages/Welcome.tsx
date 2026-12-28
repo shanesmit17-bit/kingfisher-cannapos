@@ -355,7 +355,7 @@ function PracticeStep({ st, onDone, onBack }: { st: Status; onDone: () => void; 
       limit_grams: 0, till_id: "", staff_id: "", member_id: null, void_reason: null, voided_at: null, voided_by_name: null,
       business: st.business_name, shop: { name: st.shop?.name ?? "", address: st.shop?.address ?? null, vat_number: st.shop?.vat_number ?? null, timezone: "Africa/Johannesburg" },
       till_name: getTill()?.tillName ?? "Practice", staff_name: "You", member: null,
-      lines: cart.map((l, i) => ({ id: String(i), product_id: l.p.id, name: l.p.name, sell_by: l.p.sell_by, qty: l.qty, unit_price_cents: l.p.price_cents, line_cents: qtyCents(l.qty, l.p.price_cents), vat_rate: l.p.vat_rate, refunded_qty: 0, batch_code: "" })),
+      lines: cart.map((l, i) => ({ id: String(i), product_id: l.p.id, name: l.p.name, sell_by: l.p.sell_by, qty: l.qty, unit_price_cents: l.p.price_cents, line_cents: qtyCents(l.qty, l.p.price_cents), vat_rate: l.p.vat_rate, refunded_qty: 0 })),
       payments: [{ method: "cash", amount_cents: total, tendered_cents: tendered }], refunds: [],
     });
   }

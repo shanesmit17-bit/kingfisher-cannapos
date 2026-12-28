@@ -17,10 +17,10 @@ export const TABLE_LABEL: Record<string, string> = {
 const FIELD_LABEL: Record<string, string> = {
   price_cents: "price", cost_cents: "cost", low_stock_at: "reorder level", active: "active", status: "status", role: "role", full_name: "name",
   name: "name", phone: "phone", email: "email", shop_id: "shop", archived_at: "archived", vat_rate: "VAT rate", sell_by: "sold by", expected_date: "expected date",
-  note: "note", batch_code: "batch", received_qty: "quantity", expiry_date: "expiry", total_cents: "total", credit_limit_cents: "credit limit",
+  note: "note", received_qty: "quantity", expiry_date: "expiry", total_cents: "total", credit_limit_cents: "credit limit",
 };
 // Fields that change all the time or carry no meaning for a person reading the log.
-const NOISE = new Set(["updated_at", "last_seen_at", "status_changed_at", "id", "organisation_id", "created_at", "created_by", "image_path"]);
+const NOISE = new Set(["updated_at", "last_seen_at", "status_changed_at", "id", "organisation_id", "created_at", "created_by", "image_path", "batch_code"]);
 const MONEY = new Set(["price_cents", "cost_cents", "total_cents", "credit_limit_cents", "vat_cents", "amount_cents"]);
 
 const rand = (c: unknown) => `R ${(Number(c) / 100).toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -47,7 +47,7 @@ export function productIdsOf(entries: AuditEntry[]): string[] {
 export function describeEntry(e: AuditEntry, products: Record<string, string> = {}): { text: string; changes: string[] } {
   const row = e.after ?? e.before ?? {};
   const pname = (typeof row.product_id === "string" ? products[row.product_id] : undefined) ?? "";
-  const name = String(row.full_name ?? row.name ?? row.po_no ?? row.sale_no ?? row.batch_code ?? "");
+  const name = String(row.full_name ?? row.name ?? row.po_no ?? row.sale_no ?? "");
   const what = TABLE_LABEL[e.table_name ?? ""] ?? e.table_name ?? "record";
   const changes: string[] = [];
   const qtyText = (v: unknown) => `${Number(v) > 0 ? "+" : ""}${Number(v)}`;
@@ -59,7 +59,7 @@ export function describeEntry(e: AuditEntry, products: Record<string, string> = 
     case "INSERT":
       if (e.table_name === "staff_rights") return { text: "Granted the right to approve members", changes };
       if (e.table_name === "stock_moves") return { text: `${REASON[String(row.reason)] ?? "Stock movement"}: ${pname || "product"} ${qtyText(row.qty_delta)}${row.note ? ` (${row.note})` : ""}`, changes };
-      if (e.table_name === "stock_batches") return { text: `Stock received: ${pname || "product"}, batch ${row.batch_code ?? ""}, ${Number(row.received_qty)}`, changes };
+      if (e.table_name === "stock_batches") return { text: `Stock received: ${pname || "product"}, ${Number(row.received_qty)}`, changes };
       if (e.table_name === "products") return { text: `Product added: ${name}${row.price_cents != null ? ` at ${rand(row.price_cents)}` : ""}`, changes };
       if (e.table_name === "stock_takes") return { text: "Stock take started", changes };
       if (e.table_name === "sales") return { text: `Sale ${name} for ${rand(row.total_cents)}`, changes };
