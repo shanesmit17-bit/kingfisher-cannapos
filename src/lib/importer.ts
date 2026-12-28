@@ -109,6 +109,9 @@ export function parseCsv(text: string): string[][] {
 // ── Guessing columns ──
 const norm = (s: string) => s.toLowerCase().replace(/[_\-./()]+/g, " ").replace(/\s+/g, " ").trim();
 
+// Batch and lot numbers aren't used. Without this, "Batch code" would be taken for the barcode ("code").
+const isBatchNo = (h: string) => /\b(batch|lot)/.test(h) && !/bar ?code/.test(h);
+
 export function guessMapping(kind: ImportKind, headers: string[]): Record<string, number | null> {
   const map: Record<string, number | null> = {};
   const used = new Set<number>();
@@ -117,7 +120,7 @@ export function guessMapping(kind: ImportKind, headers: string[]): Record<string
   for (const pass of [0, 1] as const) {
     for (const f of FIELDS[kind]) {
       if (map[f.key] != null) continue;
-      const idx = hs.findIndex((h, i) => !used.has(i) && f.synonyms.some((s) => (pass === 0 ? h === s : h.includes(s) && s.length >= 3)));
+      const idx = hs.findIndex((h, i) => !used.has(i) && !(f.key === "barcode" && isBatchNo(h)) && f.synonyms.some((s) => (pass === 0 ? h === s : h.includes(s) && s.length >= 3)));
       if (idx >= 0) { map[f.key] = idx; used.add(idx); }
     }
   }

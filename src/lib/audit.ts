@@ -75,7 +75,7 @@ export function describeEntry(e: AuditEntry, products: Record<string, string> = 
         if (NOISE.has(k) || JSON.stringify(a[k]) === JSON.stringify(b[k])) continue;
         changes.push(`${FIELD_LABEL[k] ?? k.replace(/_/g, " ")}: ${show(k, b[k])} → ${show(k, a[k])}`);
       }
-      return { text: `Changed ${what}${name ? ` ${name}` : ""}${changes.length ? "" : ": no visible fields"}`, changes };
+      return { text: `Changed ${what}${name ? ` ${name}` : pname ? ` of ${pname}` : ""}${changes.length ? "" : ": no visible fields"}`, changes };
     }
     case "DELETE": return { text: `Deleted ${what}${name ? `: ${name}` : ""}`, changes };
     default: return { text: e.action.replace(/[._]/g, " "), changes };

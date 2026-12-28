@@ -29,6 +29,9 @@ export const qty = (n: number, sellBy: SellBy) =>
 export const per = (sellBy: SellBy) => (sellBy === "gram" ? "/g" : "each");
 
 export const deliveryName = (b: Batch) => `${new Date(b.received_at).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: new Date(b.received_at).getFullYear() === new Date().getFullYear() ? undefined : "numeric" })} · ${b.supplier_name}`;
+/** Tells apart two deliveries from the same supplier on the same day. For owners and managers: it shows the cost. */
+export const deliveryDetail = (b: Batch, sellBy: SellBy) =>
+  `${money(b.cost_cents)} ${per(sellBy)}${b.expiry_date ? ` · expires ${new Date(`${b.expiry_date}T12:00:00`).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" })}` : ""}`;
 
 export function isLow(onHand: number, lowAt: number | null) { return lowAt !== null && onHand <= lowAt; }
 

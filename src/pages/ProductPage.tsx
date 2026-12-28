@@ -117,10 +117,10 @@ export default function ProductPage() {
       size_label: f.size_label, sell_by: f.sell_by, price_cents: toCents(f.price || "0"), counts_to_limit: f.counts_to_limit,
       grams_per_unit: f.sell_by === "unit" ? num(f.grams_per_unit) : null, low_stock_at: num(f.low_stock_at), description: f.description,
     };
-    // With stock, the product and its delivery are saved together or not at all.
-    const { data, error: err } = first.stock
-      ? await rpcOnce(ref, "add_product_with_stock", { p_shop_id: shopId, p: payload, p_codes: newCodes, p_stock: first.stock })
-      : await supabase.rpc("save_product", { p_id: isNew ? null : id, p: payload, p_codes: newCodes });
+    // A new product and its first stock (if any) are saved together or not at all, and only once when the connection drops.
+    const { data, error: err } = isNew
+      ? await rpcOnce(ref, "add_product_with_stock", { p_shop_id: shopId || null, p: payload, p_codes: newCodes, p_stock: first.stock })
+      : await supabase.rpc("save_product", { p_id: id, p: payload, p_codes: newCodes });
     setBusy(false);
     if (err) return setError(friendlyError(err));
     const saved = data as Product;

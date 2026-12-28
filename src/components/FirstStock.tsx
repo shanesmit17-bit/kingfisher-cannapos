@@ -61,7 +61,7 @@ export default function FirstStock({ value, onChange, sellBy, shops, shopId, onS
         <div className="field"><label>Where did it come from?</label>
           <div className="segmented" role="radiogroup" aria-label="Source">
             {([["supplier", "A supplier"], ["other", "Other"]] as const).map(([k, t]) => (
-              <button type="button" key={k} role="radio" aria-checked={value.source === k} onClick={() => onChange({ source: k, other: "", newSupplier: "" })}>{t}</button>
+              <button type="button" key={k} role="radio" aria-checked={value.source === k} onClick={() => { if (k !== value.source) onChange({ source: k, other: "", newSupplier: "" }); }}>{t}</button>
             ))}
           </div></div>
         {value.source === "supplier" ? (
