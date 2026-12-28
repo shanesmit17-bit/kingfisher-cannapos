@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
-import { deliveryName, isLow, money, per, qty, STRAIN_LABEL, useShopChoice, type Batch, type Category, type FoundProduct, type SellBy } from "../lib/products";
+import { deliveryDetail, deliveryName, isLow, money, per, qty, STRAIN_LABEL, useShopChoice, type Batch, type Category, type FoundProduct, type SellBy } from "../lib/products";
 import Icon from "../components/Icon";
 import ProductThumb from "../components/ProductThumb";
 import Scanner from "../components/Scanner";
@@ -308,7 +308,7 @@ function ProductPanel({ p, shopId, lead, insight, cat, onClose, onReceive, onCha
             <ul className="batches">
               {open.map((b, i) => (
                 <li key={b.id}>
-                  <span>{deliveryName(b)}</span>
+                  <span>{deliveryName(b)}<small className="muted" style={{ display: "block", whiteSpace: "normal" }}>{deliveryDetail(b, p.sell_by)}</small></span>
                   <b>{qty(b.on_hand, p.sell_by)}</b>
                   <span className={`pill ${i === 0 ? "ok" : "grey"}`}>{i === 0 ? "Selling" : "Next"}</span>
                   <button className="btn small ghost" onClick={() => setAdjust(b)} aria-label={`Adjust the delivery of ${deliveryName(b)}`}><Icon name="transfer" size={16} /></button>

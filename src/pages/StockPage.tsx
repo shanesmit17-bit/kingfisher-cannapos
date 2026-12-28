@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
-import { deliveryName, money, qty, useShopChoice, type Batch, type SellBy } from "../lib/products";
+import { deliveryDetail, deliveryName, money, qty, useShopChoice, type Batch, type SellBy } from "../lib/products";
 import Icon from "../components/Icon";
 import { AdjustStock, PickProduct, REASON_CODE, type PickedProduct } from "../components/StockDialogs";
 import ReceiveDelivery from "../components/ReceiveDelivery";
@@ -218,7 +218,7 @@ export default function StockPage() {
             <div className="grid" style={{ gap: 8 }}>
               {adjustFor.batches.map((b) => (
                 <button key={b.id} className="btn" style={{ justifyContent: "space-between" }} onClick={() => { setAdjust({ b, sellBy: adjustFor.p.sell_by }); setAdjustFor(null); }}>
-                  <span>{deliveryName(b)}</span><span className="mono">{qty(b.on_hand, adjustFor.p.sell_by)}</span>
+                  <span style={{ textAlign: "left" }}>{deliveryName(b)}<small className="muted" style={{ display: "block" }}>{deliveryDetail(b, adjustFor.p.sell_by)}</small></span><span className="mono">{qty(b.on_hand, adjustFor.p.sell_by)}</span>
                 </button>
               ))}
             </div>

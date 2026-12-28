@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { useEffect, useState, type FormEvent } from "react";
 import { supabase, friendlyError } from "../lib/supabase";
-import { deliveryName, qty, type Batch, type SellBy } from "../lib/products";
+import { deliveryDetail, deliveryName, qty, type Batch, type SellBy } from "../lib/products";
 
 interface AdjustProps { batch: Batch; sellBy: SellBy; onDone: (msg: string) => void; onClose: () => void }
 
@@ -44,7 +44,7 @@ export function AdjustStock({ batch, sellBy, onDone, onClose }: AdjustProps) {
     <div className="modal" role="dialog" aria-modal="true" aria-label="Adjust stock">
       <form className="modal-card form" onSubmit={submit}>
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <div><div className="eyebrow">Adjust stock · {deliveryName(batch)}</div><h3 style={{ marginTop: 6 }}>System says {qty(batch.on_hand, sellBy)}{sellBy === "unit" ? " units" : ""}</h3></div>
+          <div><div className="eyebrow">Adjust stock · {deliveryName(batch)} · {deliveryDetail(batch, sellBy)}</div><h3 style={{ marginTop: 6 }}>System says {qty(batch.on_hand, sellBy)}{sellBy === "unit" ? " units" : ""}</h3></div>
           <button type="button" className="btn small ghost" onClick={onClose}>Close</button>
         </div>
         <div className="segmented" role="radiogroup" aria-label="Type">

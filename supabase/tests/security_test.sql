@@ -1316,10 +1316,26 @@ select pg_temp.check(public.add_product_with_stock('00000000-0000-0000-0000-0000
 select pg_temp.check(pg_temp.fails_with(format($$select public.add_product_with_stock(gen_random_uuid(), %L, jsonb_build_object('category_id', %L, 'name', 'Half Saved', 'sell_by', 'unit', 'price_cents', 100, 'counts_to_limit', false), null, '{"new_supplier":"Half Farms","qty":1.5,"cost_cents":1}')$$,
   current_setting('t.shop'), current_setting('t.cat')), '%whole%')
   and (select count(*) from products where name = 'Half Saved') + (select count(*) from suppliers where name = 'Half Farms') = 0, 'add product: wrong stock saves nothing at all');
+select set_config('t.np2', public.add_product_with_stock('00000000-0000-0000-0000-00000000aa02', current_setting('t.shop')::uuid,
+  jsonb_build_object('category_id', current_setting('t.cat'), 'name', 'Later Haze', 'sell_by', 'gram', 'price_cents', 9000), null, null) ->> 'id', false);
+select pg_temp.check((select count(*) from products where id = current_setting('t.np2')::uuid) = 1
+  and (select count(*) from stock_batches where product_id = current_setting('t.np2')::uuid) = 0, 'add product: without stock only the product is saved');
+select pg_temp.check(public.add_product_with_stock('00000000-0000-0000-0000-00000000aa02', current_setting('t.shop')::uuid, '{}', null, null) ->> 'id' = current_setting('t.np2')
+  and (select count(*) from products where name = 'Later Haze') = 1, 'add product: without stock, sent twice, saved once');
+select set_config('t.np3', public.add_product_with_stock('00000000-0000-0000-0000-00000000aa03', null,
+  jsonb_build_object('category_id', current_setting('t.cat'), 'name', 'Shopless Haze', 'sell_by', 'gram', 'price_cents', 9000), null, null) ->> 'id', false);
+select pg_temp.check(public.add_product_with_stock('00000000-0000-0000-0000-00000000aa03', null, '{}', null, null) ->> 'id' = current_setting('t.np3')
+  and public.settle_once('00000000-0000-0000-0000-00000000aa03') -> 'result' ->> 'id' = current_setting('t.np3'), 'add product: without a shop, a retry gets the first answer');
+select set_config('t.rc', public.receive_delivery(current_setting('t.shop')::uuid, null, null, repeat('x', 120),
+  jsonb_build_array(jsonb_build_object('product_id', current_setting('t.np2'), 'qty', 1, 'cost_cents', 5)), repeat('n', 500)) ->> 'receipt_id', false);
+select pg_temp.check((select length(delivery_note) from stock_receipts where id = current_setting('t.rc')::uuid) = 500
+  and (select length(notes) from stock_batches where receipt_id = current_setting('t.rc')::uuid) = 500
+  and (select length(m.note) from stock_moves m join stock_batches b on b.id = m.batch_id where b.receipt_id = current_setting('t.rc')::uuid) = 300, 'receive: a long note is kept on the receipt and does not stop the delivery');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1', 'aal1');
 select pg_temp.check(pg_temp.fails(format($$select public.add_product_with_stock(gen_random_uuid(), %L, jsonb_build_object('category_id', %L, 'name', 'Sneaky', 'price_cents', 100), null, '{"other_text":"x1","qty":1,"cost_cents":1}')$$, current_setting('t.shop'), current_setting('t.cat'))), 'add product: a budtender cannot');
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1', 'aal2');
 select pg_temp.check(pg_temp.fails(format($$select public.add_product_with_stock(gen_random_uuid(), %L, jsonb_build_object('category_id', %L, 'name', 'Stranger', 'price_cents', 100), null, '{"other_text":"x1","qty":1,"cost_cents":1}')$$, current_setting('t.shop'), current_setting('t.cat'))), 'add product: another business cannot');
+select pg_temp.check(pg_temp.fails($$select public.settle_once('00000000-0000-0000-0000-00000000aa03')$$), 'add product: another business cannot see the answer');
 
 -- C1: card and on-account totals are counted too; a difference waits for a manager.
 reset role;
