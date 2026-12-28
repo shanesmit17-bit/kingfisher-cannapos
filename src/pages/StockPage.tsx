@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
-import { money, qty, useShopChoice, type Batch, type SellBy } from "../lib/products";
+import { deliveryName, money, qty, useShopChoice, type Batch, type SellBy } from "../lib/products";
 import Icon from "../components/Icon";
 import { AdjustStock, PickProduct, REASON_CODE, type PickedProduct } from "../components/StockDialogs";
 import ReceiveDelivery from "../components/ReceiveDelivery";
@@ -10,12 +10,12 @@ import ReceiveDelivery from "../components/ReceiveDelivery";
 // Stock movements: every gram in and out, with the balance before and after. Replaces the old Stock page.
 interface Move {
   id: number; product_id: string; created_at: string; reason: string; reason_code: string | null; note: string | null; qty_delta: number;
-  before_qty: number; after_qty: number; product_name: string; sell_by: SellBy; batch_code: string; category_name: string | null; supplier_name: string | null; current_qty: number; value_cents: number | null; staff_name: string | null; sale_no: string | null;
+  before_qty: number; after_qty: number; product_name: string; sell_by: SellBy; category_name: string | null; supplier_name: string | null; current_qty: number; value_cents: number | null; staff_name: string | null; sale_no: string | null;
 }
 interface Ledger {
   totals: { in_grams: number; in_units: number; in_count: number; sold_grams: number; sold_units: number; adjust_grams: number; adjust_units: number; adjust_value_cents: number; transfer_grams: number; net_grams: number; net_units: number; moves: number };
   moves: Move[];
-  flags: { count_gaps: { name: string; sell_by: SellBy; qty: number }[]; expiring: { name: string; batch_code: string; expiry_date: string; sell_by: SellBy; left_qty: number }[] };
+  flags: { count_gaps: { name: string; sell_by: SellBy; qty: number }[]; expiring: { name: string; expiry_date: string; sell_by: SellBy; left_qty: number }[] };
 }
 type Period = "today" | "7" | "30";
 type Kind = "all" | "in" | "sold" | "adjust" | "transfer";
@@ -39,7 +39,7 @@ const dayLabel = (d: Date) => {
 
 function reasonText(m: Move) {
   const code = m.reason_code ? REASON_CODE[m.reason_code] : null;
-  const base = m.reason === "sale" ? "Sale" : m.reason === "refund" ? "Refund" : m.reason === "receive" ? `Delivery · ${m.batch_code}` : code ?? (m.reason === "count" ? "Stock count" : "");
+  const base = m.reason === "sale" ? "Sale" : m.reason === "refund" ? "Refund" : m.reason === "receive" ? "Delivery" : code ?? (m.reason === "count" ? "Stock count" : "");
   return [base, m.note].filter(Boolean).join(" · ");
 }
 
@@ -92,7 +92,7 @@ export default function StockPage() {
     if (err) return setError(friendlyError(err));
     const list = ((b ?? []) as Batch[]).map((x) => ({ ...x, on_hand: Number(x.on_hand), received_qty: Number(x.received_qty) }))
       .sort((a, c) => (c.on_hand > 0 ? 1 : 0) - (a.on_hand > 0 ? 1 : 0) || a.received_at.localeCompare(c.received_at));
-    if (list.length === 0) return setError(`${p.name} has no stock batches yet. Receive stock first.`);
+    if (list.length === 0) return setError(`${p.name} has no stock yet. Receive stock first.`);
     if (list.length === 1) return setAdjust({ b: list[0]!, sellBy: p.sell_by });
     setAdjustFor({ p, batches: list });
   }
@@ -174,7 +174,7 @@ export default function StockPage() {
                   <div key={m.id} className="mv-row mv-grid">
                     <span className="t"><span className={`pill ${tone}`}>{label}</span></span>
                     <span className="nm"><b>{m.product_name}</b>
-                      <small>{[m.category_name, `Batch ${m.batch_code}`, m.supplier_name, `Now ${qty(Number(m.current_qty), m.sell_by)}${m.sell_by === "unit" ? " units" : ""}`].filter(Boolean).join(" · ")}</small></span>
+                      <small>{[m.category_name, m.supplier_name, `Now ${qty(Number(m.current_qty), m.sell_by)}${m.sell_by === "unit" ? " units" : ""}`].filter(Boolean).join(" · ")}</small></span>
                     <span className={`q ${m.qty_delta > 0 ? "up" : "dn"}`}>{signed(Number(m.qty_delta), m.sell_by)}</span>
                     <span className="ba">{n(m.before_qty)} → <b>{n(m.after_qty)}</b></span>
                     <span className="rs" title={[reasonText(m), m.sale_no].filter(Boolean).join(" · ")}>{reasonText(m) || "—"}</span>
@@ -198,9 +198,9 @@ export default function StockPage() {
               {gaps.map((g) => (
                 <li key={`g${g.name}`}><span><Icon name="alert" size={16} /></span><div><b>{g.name} {signed(Number(g.qty), g.sell_by)}</b><small>Missing at stock count</small></div></li>
               ))}
-              {expiring.map((e) => (
-                <li key={`e${e.batch_code}${e.name}`} className="exp"><span><Icon name="clock" size={16} /></span>
-                  <div><b>{e.name} · {e.batch_code}</b><small>{qty(Number(e.left_qty), e.sell_by)} left, expires {new Date(e.expiry_date).toLocaleDateString("en-ZA", { day: "numeric", month: "short" })}</small></div></li>
+              {expiring.map((e, i) => (
+                <li key={`e${i}`} className="exp"><span><Icon name="clock" size={16} /></span>
+                  <div><b>{e.name}</b><small>{qty(Number(e.left_qty), e.sell_by)} left, expires {new Date(e.expiry_date).toLocaleDateString("en-ZA", { day: "numeric", month: "short" })}</small></div></li>
               ))}
             </ul>
           </aside>
@@ -209,16 +209,16 @@ export default function StockPage() {
 
       {picking && <PickProduct shopId={shopId} title="Adjust stock" onClose={() => setPicking(null)} onPick={(p) => void pickedForAdjust(p)} />}
       {adjustFor && (
-        <div className="modal" role="dialog" aria-modal="true" aria-label="Choose a batch">
+        <div className="modal" role="dialog" aria-modal="true" aria-label="Choose a delivery">
           <div className="modal-card form">
             <div className="row" style={{ justifyContent: "space-between" }}>
-              <div><div className="eyebrow">Adjust stock · {adjustFor.p.name}</div><h3 style={{ marginTop: 6 }}>Which batch?</h3></div>
+              <div><div className="eyebrow">Adjust stock · {adjustFor.p.name}</div><h3 style={{ marginTop: 6 }}>Which delivery?</h3></div>
               <button type="button" className="btn small ghost" onClick={() => setAdjustFor(null)}>Close</button>
             </div>
             <div className="grid" style={{ gap: 8 }}>
               {adjustFor.batches.map((b) => (
                 <button key={b.id} className="btn" style={{ justifyContent: "space-between" }} onClick={() => { setAdjust({ b, sellBy: adjustFor.p.sell_by }); setAdjustFor(null); }}>
-                  <span><b>{b.batch_code}</b> · {b.supplier_name}</span><span className="mono">{qty(b.on_hand, adjustFor.p.sell_by)}</span>
+                  <span>{deliveryName(b)}</span><span className="mono">{qty(b.on_hand, adjustFor.p.sell_by)}</span>
                 </button>
               ))}
             </div>

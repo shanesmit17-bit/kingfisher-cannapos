@@ -16,8 +16,9 @@ export interface FoundProduct {
   id: string; name: string; brand: string | null; strain: string | null; strain_type: string | null; category_id: string; category_name: string;
   sell_by: SellBy; size_label: string | null; price_cents: number; thc_pct: number | null; cbd_pct: number | null; on_hand: number; low_stock_at: number | null; matched_code: boolean; image_path?: string | null; active?: boolean;
 }
+// One delivery of a product. Sales take from the oldest first; people know it by its date and supplier.
 export interface Batch {
-  id: string; product_id: string; supplier_id: string; supplier_name: string; batch_code: string; cost_cents: number;
+  id: string; product_id: string; supplier_id: string; supplier_name: string; cost_cents: number;
   received_qty: number; on_hand: number; expiry_date: string | null; received_at: string; received_by_name: string | null;
 }
 
@@ -26,6 +27,8 @@ export const toCents = (rand: string) => Math.round(Number(rand.replace(",", "."
 export const qty = (n: number, sellBy: SellBy) =>
   sellBy === "gram" ? `${Number(n).toLocaleString("en-ZA", { maximumFractionDigits: 3 })} g` : `${Number(n).toLocaleString("en-ZA", { maximumFractionDigits: 0 })}`;
 export const per = (sellBy: SellBy) => (sellBy === "gram" ? "/g" : "each");
+
+export const deliveryName = (b: Batch) => `${new Date(b.received_at).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: new Date(b.received_at).getFullYear() === new Date().getFullYear() ? undefined : "numeric" })} · ${b.supplier_name}`;
 
 export function isLow(onHand: number, lowAt: number | null) { return lowAt !== null && onHand <= lowAt; }
 

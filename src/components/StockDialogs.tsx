@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { useEffect, useState, type FormEvent } from "react";
 import { supabase, friendlyError } from "../lib/supabase";
-import { qty, type Batch, type SellBy } from "../lib/products";
+import { deliveryName, qty, type Batch, type SellBy } from "../lib/products";
 
 interface AdjustProps { batch: Batch; sellBy: SellBy; onDone: (msg: string) => void; onClose: () => void }
 
@@ -35,7 +35,7 @@ export function AdjustStock({ batch, sellBy, onDone, onClose }: AdjustProps) {
     const { data, error: err } = await supabase.rpc("adjust_stock", { p_batch_id: batch.id, p_reason: reason, p_qty: n, p_note: note, p_reason_code: code });
     setBusy(false);
     if (err) return setError(friendlyError(err));
-    onDone(`Batch ${batch.batch_code} now has ${qty(Number(data), sellBy)}${sellBy === "unit" ? " units" : ""}`);
+    onDone(`Saved. This delivery now has ${qty(Number(data), sellBy)}${sellBy === "unit" ? " units" : ""}`);
   }
 
   const u = sellBy === "gram" ? "g" : "units";
@@ -44,7 +44,7 @@ export function AdjustStock({ batch, sellBy, onDone, onClose }: AdjustProps) {
     <div className="modal" role="dialog" aria-modal="true" aria-label="Adjust stock">
       <form className="modal-card form" onSubmit={submit}>
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <div><div className="eyebrow">Adjust stock · batch {batch.batch_code}</div><h3 style={{ marginTop: 6 }}>System says {qty(batch.on_hand, sellBy)}{sellBy === "unit" ? " units" : ""}</h3></div>
+          <div><div className="eyebrow">Adjust stock · {deliveryName(batch)}</div><h3 style={{ marginTop: 6 }}>System says {qty(batch.on_hand, sellBy)}{sellBy === "unit" ? " units" : ""}</h3></div>
           <button type="button" className="btn small ghost" onClick={onClose}>Close</button>
         </div>
         <div className="segmented" role="radiogroup" aria-label="Type">

@@ -35,7 +35,6 @@ export const FIELDS: Record<ImportKind, FieldDef[]> = {
     { key: "cost", label: "Cost price (R)", synonyms: ["cost", "cost price", "unit cost", "buy price", "purchase price", "cost incl"] },
     { key: "supplier", label: "Supplier", synonyms: ["supplier", "vendor", "grower", "supplied by"] },
     { key: "expiry", label: "Expiry date", date: true, synonyms: ["expiry", "expiry date", "best before", "expires", "exp"] },
-    { key: "batch", label: "Batch", synonyms: ["batch", "batch number", "lot", "lot number", "batch code"] },
   ],
   stock: [
     { key: "barcode", label: "Barcode", hint: "Barcode or name is needed", synonyms: ["barcode", "bar code", "ean", "upc", "sku", "code", "plu", "item code", "product code"] },
@@ -45,7 +44,6 @@ export const FIELDS: Record<ImportKind, FieldDef[]> = {
     { key: "cost", label: "Cost price (R)", synonyms: ["cost", "cost price", "unit cost", "buy price", "purchase price"] },
     { key: "supplier", label: "Supplier", synonyms: ["supplier", "vendor", "grower"] },
     { key: "expiry", label: "Expiry date", date: true, synonyms: ["expiry", "expiry date", "best before", "expires", "exp"] },
-    { key: "batch", label: "Batch", synonyms: ["batch", "batch number", "lot", "lot number", "batch code"] },
   ],
 };
 
@@ -185,15 +183,15 @@ const TEMPLATES: Record<ImportKind, string[][]> = {
     ["Pieter", "Botha", "A1234567", "Namibia", "1985-03-02", "073 555 1234", "", "GS-0013", "10", "300", "Prefers sativa"],
   ],
   products: [
-    ["Product name", "Category", "Selling price (R)", "Sold by", "Barcode", "Brand", "Strain", "Strain type", "THC %", "CBD %", "Size", "Low-stock level", "Stock on hand", "Cost price (R)", "Supplier", "Expiry date", "Batch"],
-    ["Durban Poison", "Flower", "120.00", "grams", "", "", "Durban Poison", "sativa", "22", "", "", "50", "250", "45.00", "Cape Growers", "", "DP-001"],
-    ["King-size papers", "Accessories", "25.00", "units", "6001234567890", "RAW", "", "", "", "", "32 leaves", "10", "40", "12.50", "", "", ""],
-    ["Choc chip cookie", "Edibles", "45.00", "units", "", "", "", "", "", "", "10 mg", "5", "30", "20.00", "", "2027-03-31", "CK-07"],
+    ["Product name", "Category", "Selling price (R)", "Sold by", "Barcode", "Brand", "Strain", "Strain type", "THC %", "CBD %", "Size", "Low-stock level", "Stock on hand", "Cost price (R)", "Supplier", "Expiry date"],
+    ["Durban Poison", "Flower", "120.00", "grams", "", "", "Durban Poison", "sativa", "22", "", "", "50", "250", "45.00", "Cape Growers", ""],
+    ["King-size papers", "Accessories", "25.00", "units", "6001234567890", "RAW", "", "", "", "", "32 leaves", "10", "40", "12.50", "", ""],
+    ["Choc chip cookie", "Edibles", "45.00", "units", "", "", "", "", "", "", "10 mg", "5", "30", "20.00", "", "2027-03-31"],
   ],
   stock: [
-    ["Barcode", "Product name", "Size", "Quantity", "Cost price (R)", "Supplier", "Expiry date", "Batch"],
-    ["6001234567890", "King-size papers", "32 leaves", "100", "12.50", "RAW SA", "", "INV-2041"],
-    ["", "Durban Poison", "", "500", "45.00", "Cape Growers", "2027-06-30", "DP-002"],
+    ["Barcode", "Product name", "Size", "Quantity", "Cost price (R)", "Supplier", "Expiry date"],
+    ["6001234567890", "King-size papers", "32 leaves", "100", "12.50", "RAW SA", ""],
+    ["", "Durban Poison", "", "500", "45.00", "Cape Growers", "2027-06-30"],
   ],
 };
 

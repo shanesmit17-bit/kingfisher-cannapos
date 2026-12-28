@@ -517,7 +517,7 @@ button.mstat:hover { border-color: #b9dfe6; }
 .polr-grid { display: grid; grid-template-columns: minmax(140px, 1fr) 90px 100px 104px 110px 84px; gap: 14px; align-items: center; }
 .sp-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 180px) 110px 120px; gap: 14px; align-items: center; }
 .sd-grid .dt { color: var(--ink-muted); font-variant-numeric: tabular-nums; }
-.sd-grid { display: grid; grid-template-columns: 110px minmax(0, 1fr) 110px 90px 110px; gap: 14px; align-items: center; }
+.sd-grid { display: grid; grid-template-columns: 110px minmax(0, 1fr) 90px 110px; gap: 14px; align-items: center; }
 .po-left { display: block; margin-top: 4px; color: var(--ink-faint); font-size: 12px; }
 .po-edit { cursor: default; }
 .po-edit:hover { background: #fff; }
@@ -601,7 +601,7 @@ button.mstat:hover { border-color: #b9dfe6; }
   .sp-grid { grid-template-columns: minmax(0, 1fr) auto; }
   .sp-grid > :nth-child(2), .sp-grid > :nth-child(3), .inv-head.sp-grid { display: none; }
   .sd-grid { grid-template-columns: minmax(0, 1fr) auto; }
-  .sd-grid > :nth-child(1), .sd-grid > :nth-child(3), .sd-grid > :nth-child(4), .inv-head.sd-grid { display: none; }
+  .sd-grid > :nth-child(1), .sd-grid > :nth-child(3), .inv-head.sd-grid { display: none; }
 }
 
 /* ───────── Member tabs ───────── */
@@ -1521,7 +1521,7 @@ td .su-badge { white-space: nowrap; }
 .price-sub b { color: #fff; }
 @media (max-width: 640px) { .price-tile { grid-column: auto; } .price-tile .figure { font-size: 38px; } }
 
-/* Phase 4: stock movements show category, batch, supplier and current quantity under the product name. */
+/* Phase 4: stock movements show category, supplier and current quantity under the product name. */
 .mv-row .nm b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mv-row .nm small { display: block; color: var(--ink-faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .po-meta { display: block; font-size: 12px; color: var(--ink-faint); }
@@ -1545,7 +1545,7 @@ td .su-badge { white-space: nowrap; }
 .rcv-head { display: flex; align-items: center; gap: 10px; }
 .rcv-head input[type="checkbox"] { width: 20px; height: 20px; flex: none; }
 .rcv-name { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.rcv-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.rcv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .rcv-grid .field label { font-size: 12px; }
 .rcv-short { display: grid; gap: 10px; }
 @media (max-width: 760px) { .rcv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -1567,3 +1567,8 @@ button.card.tile.on, button.fstat.on { outline: 2px solid #0a8fb8; outline-offse
 .cu-approve { display: grid; gap: 8px; margin-top: 8px; }
 .sale-methods button:nth-child(3) { grid-column: 1 / -1; }
 .acct-info { display: grid; gap: 6px; }
+
+/* First stock on the Add product screen. */
+.first-stock { border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 0; min-width: 0; display: grid; gap: 14px; background: #fbfdfd; }
+.first-stock legend { padding: 0 8px; font-weight: 700; font-size: 16px; }
+.first-stock p { margin: 0; }

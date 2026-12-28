@@ -10,7 +10,7 @@ import { GROW, MARKET_CATEGORIES, marketPhoto, removeMarketPhotos, uploadMarketP
 
 const EMPTY = {
   category: "Flower", name: "", brand: "", strain: "", strain_type: "", thc_pct: "", cbd_pct: "", size_label: "", grams_per_unit: "",
-  grow_method: "", lab_tested: false, harvest_date: "", batch_no: "", description: "", price: "", min_qty: "1", step_qty: "1", qty_available: "", lead_days: "",
+  grow_method: "", lab_tested: false, harvest_date: "", description: "", price: "", min_qty: "1", step_qty: "1", qty_available: "", lead_days: "",
 };
 type Form = typeof EMPTY;
 
@@ -42,7 +42,7 @@ export default function ListingEditor() {
       const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
       setF({ category: l.category, name: l.name, brand: s(l.brand), strain: s(l.strain), strain_type: s(l.strain_type), thc_pct: s(l.thc_pct), cbd_pct: s(l.cbd_pct),
         size_label: s(l.size_label), grams_per_unit: s(l.grams_per_unit), grow_method: s(l.grow_method), lab_tested: l.lab_tested, harvest_date: s(l.harvest_date),
-        batch_no: s(l.batch_no), description: s(l.description), price: (l.price_cents / 100).toFixed(2), min_qty: s(Number(l.min_qty)), step_qty: s(Number(l.step_qty)),
+        description: s(l.description), price: (l.price_cents / 100).toFixed(2), min_qty: s(Number(l.min_qty)), step_qty: s(Number(l.step_qty)),
         qty_available: s(Number(l.qty_available)), lead_days: s(l.lead_days) });
       setPhotos(l.photos); setDetails(l.details ?? []); setLoaded(true);
     });
@@ -75,7 +75,7 @@ export default function ListingEditor() {
     const { data, error: err } = await supabase.rpc("save_listing", { p: {
       id: id ?? null, category: f.category, name: f.name, brand: f.brand, strain: f.strain, strain_type: f.strain_type, thc_pct: num(f.thc_pct), cbd_pct: num(f.cbd_pct),
       size_label: f.size_label, grams_per_unit: num(f.grams_per_unit), grow_method: f.grow_method, lab_tested: f.lab_tested, harvest_date: f.harvest_date || null,
-      batch_no: f.batch_no, description: f.description, details, photos, price_cents: toCents(f.price || "0"),
+      description: f.description, details, photos, price_cents: toCents(f.price || "0"),
       min_qty: num(f.min_qty) ?? 1, step_qty: num(f.step_qty) ?? 1, qty_available: num(f.qty_available) ?? 0, lead_days: num(f.lead_days),
     } });
     setBusy(false);
@@ -145,11 +145,10 @@ export default function ListingEditor() {
                 <div className="field"><label htmlFor="le-grow">Grown</label>
                   <select id="le-grow" className="input" value={f.grow_method} onChange={(e) => set("grow_method", e.target.value)}><option value="">–</option>{Object.entries(GROW).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
                 <div className="field"><label htmlFor="le-harv">Harvest or made on</label><input id="le-harv" className="input" type="date" value={f.harvest_date} onChange={(e) => set("harvest_date", e.target.value)} /></div>
-                <div className="field"><label htmlFor="le-batch">Batch number</label><input id="le-batch" className="input mono" maxLength={40} value={f.batch_no} onChange={(e) => set("batch_no", e.target.value)} /></div>
               </>}
               {!byGram && cat.lim && <div className="field"><label htmlFor="le-gpu">Grams of cannabis per item</label><input id="le-gpu" className="input mono" inputMode="decimal" required value={f.grams_per_unit} onChange={(e) => set("grams_per_unit", e.target.value)} placeholder="e.g. 1" /></div>}
             </div>
-            {cat.grp !== "Gear" && <div style={{ marginTop: 12 }}><Toggle label="Lab tested" hint="You have a certificate of analysis (COA) for this batch" value={f.lab_tested} onChange={(v) => set("lab_tested", v)} /></div>}
+            {cat.grp !== "Gear" && <div style={{ marginTop: 12 }}><Toggle label="Lab tested" hint="You have a certificate of analysis (COA) for this product" value={f.lab_tested} onChange={(v) => set("lab_tested", v)} /></div>}
             <div className="field" style={{ marginTop: 12 }}><label htmlFor="le-desc">Description</label>
               <textarea id="le-desc" className="input" rows={5} maxLength={3000} value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="Look, smell, effect, how it's grown or made, what makes it special." /></div>
           </Card>

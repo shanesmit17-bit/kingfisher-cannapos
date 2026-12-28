@@ -31,7 +31,7 @@ export function ReceiptSlip({ r, copy = false }: { r: R; copy?: boolean }) {
         <div key={l.id} className="slip-line">
           <div className="slip-row"><b>{l.name}</b><span>{randCents(l.line_cents)}</span></div>
           <div className="slip-sub">
-            {l.sell_by === "gram" ? grams(l.qty) : `${Number(l.qty)} ×`} @ {randCents(l.unit_price_cents)}{l.sell_by === "gram" ? "/g" : ""}{l.batch_code && st.receipt_show_batch ? ` · Batch ${l.batch_code}` : ""}
+            {l.sell_by === "gram" ? grams(l.qty) : `${Number(l.qty)} ×`} @ {randCents(l.unit_price_cents)}{l.sell_by === "gram" ? "/g" : ""}
             {Number(l.refunded_qty) > 0 && <> · returned {l.sell_by === "gram" ? grams(l.refunded_qty) : Number(l.refunded_qty)}</>}
           </div>
         </div>

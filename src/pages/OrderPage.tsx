@@ -20,7 +20,7 @@ interface Suggestion { product_id: string; name: string; sell_by: SellBy; on_han
 interface PoHist {
   ordered_at: string; ordered_by: string | null; expected_date: string | null; closed_at: string | null;
   receipts: { id: string; received_at: string; received_by: string | null; delivery_note: string | null; outcome: "closed" | "kept_open" | null; reason: string | null;
-    lines: { name: string; sell_by: SellBy; qty: number; batch: string; cost_cents: number }[] }[];
+    lines: { name: string; sell_by: SellBy; qty: number; cost_cents: number }[] }[];
 }
 
 // Ordered, expected and received dates, who received it, the delivery notes and what is still outstanding.
@@ -48,7 +48,7 @@ function PoHistory({ po, h, lines }: { po: PurchaseOrder; h: PoHist; lines: PoLi
           {h.receipts.map((r) => (
             <li key={r.id}>
               <div className="row-between"><b>{day(r.received_at)}</b><span className="small muted">received by {r.received_by ?? "–"}</span></div>
-              <ul className="small">{r.lines.map((l, i) => <li key={i}>{qtyText(Number(l.qty), l.sell_by)} {l.name} · batch {l.batch} · {money(l.cost_cents)} {per(l.sell_by)}</li>)}</ul>
+              <ul className="small">{r.lines.map((l, i) => <li key={i}>{qtyText(Number(l.qty), l.sell_by)} {l.name} · {money(l.cost_cents)} {per(l.sell_by)}</li>)}</ul>
               {r.delivery_note && <p className="small" style={{ margin: "4px 0 0" }}><b>Delivery note:</b> {r.delivery_note}</p>}
               {r.outcome === "kept_open" && <p className="small muted" style={{ margin: "4px 0 0" }}>Order kept open: {r.reason}</p>}
               {r.outcome === "closed" && <p className="small muted" style={{ margin: "4px 0 0" }}>Order closed with this delivery.</p>}
@@ -314,7 +314,7 @@ export default function OrderPage() {
                   <a className="btn wa" href={wa} target="_blank" rel="noreferrer"><Icon name="arrowup" size={18} /> WhatsApp</a>
                   <a className={`btn ${po.suppliers?.email ? "" : "disabled"}`} href={po.suppliers?.email ? mail : undefined} aria-disabled={!po.suppliers?.email}><Icon name="invoice" size={18} /> Email{po.suppliers?.email ? "" : " (no address)"}</a>
                   <button className="btn" onClick={() => printDoc()}><Icon name="receipt" size={18} /> Print or save as PDF</button>
-                  <small className="muted">When the delivery arrives, tap <b>Receive</b> on each line. Batch, cost and expiry go straight into stock.</small>
+                  <small className="muted">When the delivery arrives, tap <b>Receive</b> on each line. Cost and expiry go straight into stock.</small>
                 </div>
               )}
             </>

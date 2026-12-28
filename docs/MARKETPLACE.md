@@ -29,11 +29,11 @@ Documents that a KingFisher admin has reviewed and approved earn a free KingFish
 Status: Submitted → Under review → More info needed → Approved / Declined (email each step). Docs in the private encrypted vault.
 
 ## Supplier portal
-Dashboard · My listings (status chips Live/Paused/Sold out/Pending/Rejected; quick actions: update qty, mark sold out, pause/resume, edit, remove=archive) · Add listing (name, category, strain + genetics, THC/CBD %, grow method, harvest/production date, batch no., lab cert, up to 8 photos, unit, price, tiers, min order, step, qty, lead time, delivery/collection; Duplicate for new batch) · Orders (accept/decline, dispatch, waybill, delivery note) · Payouts + VAT statements · Profile + team (doc expiry reminders).
+Dashboard · My listings (status chips Live/Paused/Sold out/Pending/Rejected; quick actions: update qty, mark sold out, pause/resume, edit, remove=archive) · Add listing (name, category, strain + genetics, THC/CBD %, grow method, harvest/production date, lab cert, up to 8 photos, unit, price, tiers, min order, step, qty, lead time, delivery/collection; Duplicate for new batch) · Orders (accept/decline, dispatch, waybill, delivery note) · Payouts + VAT statements · Profile + team (doc expiry reminders).
 Accepting an order lowers listing qty; at 0 the listing auto-flips to Sold out. Optional low-stock alert.
 
 ## Shop side (Marketplace tab, owners + managers)
-Browse/search/filter (price, THC/CBD, grow method, province, delivers to me, rating, Verified, in stock) · product + supplier pages · favourites with new-listing pings · smart restock ("Running low" suggestions, one-tap Reorder) · multi-supplier cart split into one order per supplier · spend limits + owner approval · tracking + messages · **Receive** creates stock batches automatically (product, supplier, strain, batch no., cost price, qty) · 1–5 star rating (quality, accuracy, delivery) · spend analytics into Admin Portal.
+Browse/search/filter (price, THC/CBD, grow method, province, delivers to me, rating, Verified, in stock) · product + supplier pages · favourites with new-listing pings · smart restock ("Running low" suggestions, one-tap Reorder) · multi-supplier cart split into one order per supplier · spend limits + owner approval · tracking + messages · **Receive** creates stock batches automatically (product, supplier, strain, cost price, qty) · 1–5 star rating (quality, accuracy, delivery) · spend analytics into Admin Portal.
 
 ## Pricing and trust
 Base price per unit + optional price breaks, min order, order step, available qty, lead time; prices ex VAT, VAT shown.

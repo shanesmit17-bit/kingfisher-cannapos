@@ -9,7 +9,7 @@ import ProductThumb from "./ProductThumb";
 import Icon from "./Icon";
 
 // Receive stock, rebuilt (bug list 2). One delivery, several lines. The source is an open order, a supplier, or "Other".
-// Every line has its own batch number, quantity, cost price and selling price. A product that is not on sale yet
+// Every line has its own quantity, cost price and selling price. A product that is not on sale yet
 // (e.g. new from the market) must get its selling price here, which switches it on.
 
 interface Props {
@@ -27,7 +27,7 @@ interface Row {
   key: string;
   po_line_id?: string; product_id: string; name: string; sell_by: SellBy; size_label?: string | null; image?: string | null;
   ordered?: number; already?: number;
-  include: boolean; batch: string; qty: string; cost: string; sell: string; sell0: string; expiry: string;
+  include: boolean; qty: string; cost: string; sell: string; sell0: string; expiry: string;
   isNew: boolean;   // not on sale yet: the selling price is needed
 }
 interface OpenPo { id: string; po_no: string; supplier_id: string; sent_at: string | null; expected_date: string | null; suppliers: { name: string } | null }
@@ -96,7 +96,7 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
             key: l.id, po_line_id: l.id, product_id: p.id, name: p.name, sell_by: p.sell_by, size_label: p.size_label,
             image: p.image_path ?? (p.market_photo ? `market:${p.market_photo}` : null),
             ordered: Number(l.qty), already: Number(l.received_qty),
-            include: left > 0, batch: "", qty: left > 0 ? String(left) : "", cost: rand(l.cost_cents), sell: p.active ? rand(p.price_cents) : "", sell0: p.active ? rand(p.price_cents) : "", expiry: "",
+            include: left > 0, qty: left > 0 ? String(left) : "", cost: rand(l.cost_cents), sell: p.active ? rand(p.price_cents) : "", sell0: p.active ? rand(p.price_cents) : "", expiry: "",
             isNew: !p.active || p.price_cents === 0,
           };
         }).sort((a, b) => Number(b.include) - Number(a.include)));
@@ -119,7 +119,7 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
     setRows((cur) => cur.some((r) => r.product_id === base.id && !r.po_line_id) ? cur : [...cur, {
       key: `p${base.id}${Date.now()}`, product_id: base.id, name: base.name, sell_by: base.sell_by, size_label: base.size_label,
       image: base.image_path ?? (base.market_photo ? `market:${base.market_photo}` : null),
-      include: true, batch: "", qty: "", cost: "", sell: base.active ? rand(base.price_cents) : "", sell0: base.active ? rand(base.price_cents) : "", expiry: "", isNew: !base.active || base.price_cents === 0,
+      include: true, qty: "", cost: "", sell: base.active ? rand(base.price_cents) : "", sell0: base.active ? rand(base.price_cents) : "", expiry: "", isNew: !base.active || base.price_cents === 0,
     }]);
   }
 
@@ -138,7 +138,6 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
     if (used.length === 0) return setError("Tick at least one item that arrived");
     for (const r of used) {
       if (!(num(r.qty) > 0)) return setError(`Enter how much of ${r.name} arrived`);
-      if (!r.batch.trim()) return setError(`Enter the batch or lot number of ${r.name}`);
       if (r.cost === "" || !Number.isFinite(toCents(r.cost)) || toCents(r.cost) < 0) return setError(`Enter the cost price of ${r.name}`);
       if (r.isNew && !(toCents(r.sell || "0") > 0)) return setError(`Enter the selling price of ${r.name}: it isn't on sale yet`);
       if (r.sell !== "" && !(toCents(r.sell) >= 0)) return setError(`The selling price of ${r.name} isn't a number`);
@@ -158,7 +157,7 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
         setSuppliers((cur) => [...cur, created]); setSupplierId(created.id); setNewSupplier("");  // a retry reuses it
       }
       const lines = used.map((r) => ({
-        po_line_id: r.po_line_id, product_id: r.product_id, batch_code: r.batch.trim().toUpperCase(), qty: num(r.qty),
+        po_line_id: r.po_line_id, product_id: r.product_id, qty: num(r.qty),
         cost_cents: toCents(r.cost), sell_cents: r.sell.trim() === "" || (!r.isNew && r.sell.trim() === r.sell0.trim()) ? null : toCents(r.sell), expiry: r.expiry || null,
       }));
       const { data, error: err } = await rpcOnce(form, "receive_delivery", {
@@ -233,7 +232,6 @@ export default function ReceiveDelivery({ shopId, poId, product, onDone, onClose
                 {!off && (
                   <div className="rcv-grid">
                     <div className="field"><label>{r.sell_by === "gram" ? "Grams" : "Units"}</label><input className="input mono" inputMode="decimal" value={r.qty} onChange={(e) => set(r.key, { qty: e.target.value.replace(/[^0-9.,]/g, "") })} /></div>
-                    <div className="field"><label>Batch no.</label><input className="input mono" value={r.batch} maxLength={40} onChange={(e) => set(r.key, { batch: e.target.value.toUpperCase() })} placeholder="From the label" /></div>
                     <div className="field"><label>Cost (R {per(r.sell_by)})</label><input className="input mono" inputMode="decimal" value={r.cost} onChange={(e) => set(r.key, { cost: e.target.value.replace(/[^0-9.,]/g, "") })} /></div>
                     <div className="field"><label>Sell (R {per(r.sell_by)}){r.isNew ? " *" : ""}</label><input className="input mono" inputMode="decimal" value={r.sell} onChange={(e) => set(r.key, { sell: e.target.value.replace(/[^0-9.,]/g, "") })} placeholder={r.isNew ? "Required" : "Keep"} /></div>
                     <div className="field"><label>Expiry</label><input className="input" type="date" value={r.expiry} onChange={(e) => set(r.key, { expiry: e.target.value })} /></div>

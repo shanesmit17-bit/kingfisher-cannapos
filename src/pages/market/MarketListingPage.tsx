@@ -48,7 +48,6 @@ export default function MarketListingPage() {
     ...(l.grams_per_unit ? [["Weight per unit", `${Number(l.grams_per_unit)} g`] as [string, string]] : []),
     ...(l.grow_method ? [["Grown", GROW[l.grow_method]] as [string, string]] : []),
     ...(l.harvest_date ? [["Harvested", new Date(l.harvest_date).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" })] as [string, string]] : []),
-    ...(l.batch_no ? [["Batch", l.batch_no] as [string, string]] : []),
     ...(l.brand ? [["Brand", l.brand] as [string, string]] : []),
   ];
 

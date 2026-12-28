@@ -12,7 +12,7 @@ export interface BusinessSettings {
   member_prefix: string | null;
   vat_registered: boolean; vat_rate: number;
   receipt_header: string | null; receipt_footer: string | null;
-  receipt_logo: boolean; receipt_show_member: boolean; receipt_show_batch: boolean;
+  receipt_logo: boolean; receipt_show_member: boolean;
   idle_lock_minutes: number;
   archive_after_months: number; delete_ids_after_years: number;
   can_edit?: boolean;
@@ -21,7 +21,7 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
   members_only: false, approval: "review", require_id_photo: true, require_selfie: true, require_signature: true,
   min_age: 18, default_daily_limit_g: null, default_monthly_limit_g: null, member_prefix: null,
   vat_registered: true, vat_rate: 15, receipt_header: null, receipt_footer: null,
-  receipt_logo: true, receipt_show_member: true, receipt_show_batch: true,
+  receipt_logo: true, receipt_show_member: true,
   idle_lock_minutes: 15, archive_after_months: 24, delete_ids_after_years: 5,
 };
 const KEY = "cannapos.settings";

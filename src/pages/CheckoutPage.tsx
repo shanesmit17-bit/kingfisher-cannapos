@@ -523,7 +523,7 @@ export default function CheckoutPage() {
       till_name: till.tillName, staff_name: state.staff.full_name,
       member: member ? { member_no: member.member_no, name: fullName(member) } : null,
       lines: outLines.map((l) => ({ id: l.product_id, product_id: l.product_id, name: l.name, sell_by: l.sell_by, qty: l.qty, unit_price_cents: l.unit_price_cents,
-        line_cents: lineCents({ qty: l.qty, priceCents: l.unit_price_cents }), vat_rate: l.vat_rate, refunded_qty: 0, batch_code: "" })),
+        line_cents: lineCents({ qty: l.qty, priceCents: l.unit_price_cents }), vat_rate: l.vat_rate, refunded_qty: 0 })),
       payments: draft.payments.map((x) => ({ method: x.method, amount_cents: x.amount_cents, tendered_cents: x.tendered_cents ?? null })),
       refunds: [], offline: true,
     };
