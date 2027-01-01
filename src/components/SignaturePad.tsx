@@ -7,18 +7,33 @@ const SignaturePad = forwardRef<SignaturePadHandle, { onChange?: (empty: boolean
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const [empty, setEmpty] = useState(true);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
+  // Size the drawing surface to the pad, and again whenever the pad changes size (rotating a tablet, resizing a window).
+  // Resizing clears the ink, so the pad reports itself empty again.
   useEffect(() => {
     const c = canvas.current!;
-    const ratio = Math.max(1, window.devicePixelRatio || 1);
-    c.width = c.offsetWidth * ratio;
-    c.height = c.offsetHeight * ratio;
-    const ctx = c.getContext("2d")!;
-    ctx.scale(ratio, ratio);
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = "#0a2a33";
+    let w = 0, h = 0;
+    const fit = () => {
+      if (c.offsetWidth === w && c.offsetHeight === h) return;
+      w = c.offsetWidth; h = c.offsetHeight;
+      const ratio = Math.max(1, window.devicePixelRatio || 1);
+      c.width = w * ratio;
+      c.height = h * ratio;
+      const ctx = c.getContext("2d")!;
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "#0a2a33";
+      setEmpty(true);
+      onChangeRef.current?.(true);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(c);
+    return () => ro.disconnect();
   }, []);
 
   function point(e: React.PointerEvent) {

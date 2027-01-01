@@ -1,83 +1,89 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { supabase, friendlyError, type Shop } from "../lib/supabase";
+
+interface Counts { staff: Record<string, number>; tills: Record<string, number> }
 
 export default function ShopsPage() {
   const [shops, setShops] = useState<Shop[]>([]);
-  const [edit, setEdit] = useState<Record<string, Partial<Shop>>>({});
-  const [msg, setMsg] = useState("");
+  const [counts, setCounts] = useState<Counts>({ staff: {}, tills: {} });
+  const [showArchived, setShowArchived] = useState(false);
   const [error, setError] = useState("");
-  const [newShop, setNewShop] = useState({ name: "", code: "", address: "" });
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
-    const { data, error: err } = await supabase.from("shops").select("*").is("archived_at", null).order("name");
+    setError("");
+    const [sh, st, ti] = await Promise.all([
+      supabase.from("shops").select("*").order("name"),
+      supabase.from("staff").select("shop_id").eq("active", true),
+      supabase.from("tills").select("shop_id").is("revoked_at", null),
+    ]);
+    setLoading(false);
+    const err = sh.error ?? st.error ?? ti.error;
     if (err) setError(friendlyError(err));
-    setShops((data ?? []) as Shop[]);
+    const tally = (rows: { shop_id: string | null }[] | null) =>
+      (rows ?? []).reduce<Record<string, number>>((m, r) => { if (r.shop_id) m[r.shop_id] = (m[r.shop_id] ?? 0) + 1; return m; }, {});
+    setShops((sh.data ?? []) as Shop[]);
+    setCounts({ staff: tally(st.data), tills: tally(ti.data) });
   }, []);
-
-  async function addShop(e: FormEvent) {
-    e.preventDefault();
-    setError(""); setMsg("");
-    const { data: org } = await supabase.rpc("my_org_id");
-    const { error: err } = await supabase.from("shops").insert({
-      organisation_id: org, name: newShop.name.trim(), code: newShop.code.toUpperCase(), address: newShop.address.trim() || null,
-    });
-    if (err) return setError(/duplicate|unique/i.test(err.message) ? "That shop code is already used. Pick another." : friendlyError(err));
-    setMsg(`${newShop.name} added. Register its till under Tills.`);
-    setNewShop({ name: "", code: "", address: "" });
-    await load();
-  }
   useEffect(() => { void load(); }, [load]);
 
-  async function save(s: Shop) {
-    setError(""); setMsg("");
-    const changes = edit[s.id] ?? {};
-    const vat = (changes.vat_number ?? s.vat_number ?? "").replace(/\s/g, "");
-    if (vat && !/^4\d{9}$/.test(vat)) return setError("A South African VAT number is 10 digits and starts with 4.");
-    const { error: err } = await supabase.from("shops").update({
-      name: (changes.name ?? s.name).trim(),
-      address: (changes.address ?? s.address ?? "").trim() || null,
-      vat_number: vat || null,
-    }).eq("id", s.id);
-    if (err) return setError(friendlyError(err));
-    setMsg(`${s.name} saved.`);
-    setEdit((e) => ({ ...e, [s.id]: {} }));
-    await load();
-  }
-
-  const val = (s: Shop, k: "name" | "address" | "vat_number") => (edit[s.id]?.[k] ?? s[k] ?? "") as string;
-  const set = (s: Shop, k: "name" | "address" | "vat_number", v: string) => setEdit((e) => ({ ...e, [s.id]: { ...e[s.id], [k]: v } }));
+  const open = shops.filter((s) => !s.archived_at);
+  const archived = shops.filter((s) => s.archived_at);
 
   return (
     <>
-      <div>
-        <div className="eyebrow">Business</div>
-        <h1 style={{ marginTop: 8 }}>Shops</h1>
-        <p className="muted" style={{ marginTop: 6 }}>Shop details print on receipts. Add the VAT number whenever you have it.</p>
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", alignItems: "flex-end" }}>
+        <div>
+          <div className="eyebrow">Business</div>
+          <h1 style={{ marginTop: 8 }}>Shops</h1>
+          <p className="muted" style={{ marginTop: 6 }}>Each shop's details, team, tills and performance in one place.</p>
+        </div>
+        <Link to="/shops/new" className="btn ember">+ Add shop</Link>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
-      {msg && <div className="notice" role="status">{msg}</div>}
-      <div className="card">
-        <h3>Add a shop</h3>
-        <form className="form-row" style={{ marginTop: 16 }} onSubmit={addShop}>
-          <div className="field"><label htmlFor="ns-n">Shop name</label><input id="ns-n" className="input" value={newShop.name} onChange={(e) => setNewShop({ ...newShop, name: e.target.value })} required minLength={2} /></div>
-          <div className="field"><label htmlFor="ns-c">Shop code (2–4 letters)</label><input id="ns-c" className="input mono" maxLength={4} value={newShop.code} onChange={(e) => setNewShop({ ...newShop, code: e.target.value.replace(/[^a-z]/gi, "").toUpperCase() })} required minLength={2} /></div>
-          <div className="field"><label htmlFor="ns-a">Address</label><input id="ns-a" className="input" value={newShop.address} onChange={(e) => setNewShop({ ...newShop, address: e.target.value })} /></div>
-          <div><button className="btn primary block">Add shop</button></div>
-        </form>
+      {loading && <div className="card empty">Loading shops…</div>}
+
+      <div className="grid shop-grid">
+        {open.map((s) => <ShopCard key={s.id} s={s} staff={counts.staff[s.id] ?? 0} tills={counts.tills[s.id] ?? 0} />)}
       </div>
-      {shops.map((s) => (
-        <div key={s.id} className="card">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <h3>{s.name}</h3><span className="badge mono">{s.code}</span>
-          </div>
-          <div className="form-row" style={{ marginTop: 16 }}>
-            <div className="field"><label htmlFor={`n-${s.id}`}>Shop name</label><input id={`n-${s.id}`} className="input" value={val(s, "name")} onChange={(e) => set(s, "name", e.target.value)} /></div>
-            <div className="field"><label htmlFor={`a-${s.id}`}>Address</label><input id={`a-${s.id}`} className="input" value={val(s, "address")} onChange={(e) => set(s, "address", e.target.value)} /></div>
-            <div className="field"><label htmlFor={`v-${s.id}`}>VAT number</label><input id={`v-${s.id}`} className="input mono" inputMode="numeric" placeholder="4xxxxxxxxx" value={val(s, "vat_number")} onChange={(e) => set(s, "vat_number", e.target.value)} /></div>
-            <div><button className="btn primary block" onClick={() => void save(s)}>Save</button></div>
-          </div>
+
+      {archived.length > 0 && (
+        <div>
+          <button className="btn ghost small" onClick={() => setShowArchived((v) => !v)} aria-expanded={showArchived}>
+            {showArchived ? "Hide" : "Show"} archived shops ({archived.length})
+          </button>
+          {showArchived && (
+            <div className="grid shop-grid" style={{ marginTop: 12 }}>
+              {archived.map((s) => <ShopCard key={s.id} s={s} staff={0} tills={0} />)}
+            </div>
+          )}
         </div>
-      ))}
+      )}
     </>
+  );
+}
+
+function ShopCard({ s, staff, tills }: { s: Shop; staff: number; tills: number }) {
+  const socials = [s.facebook && "Facebook", s.instagram && "Instagram", s.tiktok && "TikTok", s.whatsapp && "WhatsApp"].filter(Boolean);
+  return (
+    <Link to={`/shops/${s.id}`} className={`card shop-card${s.archived_at ? " archived" : ""}`}>
+      <div className="row-between">
+        <h3>{s.name}</h3>
+        <span className="badge mono">{s.code}</span>
+      </div>
+      <div className="small muted">{s.address || "No address yet"}</div>
+      <div className="shop-meta">
+        {s.archived_at ? <span className="badge off">Archived</span> : (
+          <>
+            <span><b className="mono">{staff}</b> staff</span>
+            <span><b className="mono">{tills}</b> {tills === 1 ? "till" : "tills"}</span>
+            <span className={`badge ${s.vat_number ? "ok" : "warn"}`}>{s.vat_number ? "VAT set" : "No VAT number"}</span>
+          </>
+        )}
+      </div>
+      {(s.phone || socials.length > 0) && <div className="small muted">{[s.phone, ...socials].filter(Boolean).join(" · ")}</div>}
+      <span className="shop-open">Open shop →</span>
+    </Link>
   );
 }

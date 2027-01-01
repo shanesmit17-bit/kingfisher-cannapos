@@ -20,6 +20,8 @@ export interface Member {
   approved_at: string | null;
   declined_reason: string | null;
   last_visit_at: string | null;
+  /** Imported from another system: check the ID and take the privacy notice on the first visit. */
+  id_check_due?: boolean;
 }
 
 export interface MemberProfile extends Member {

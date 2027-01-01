@@ -3,6 +3,7 @@ import { useAuth } from "../lib/auth";
 import { staffAdmin } from "../lib/api";
 import { supabase, friendlyError, type Shop, type Staff } from "../lib/supabase";
 import { describe, loadPresence, type Presence } from "../lib/presence";
+import StaffActivity from "../components/StaffActivity";
 
 interface Right { staff_id: string; right: string; revoked_at: string | null }
 
@@ -12,8 +13,10 @@ export default function StaffPage() {
   const token = state.status === "ready" ? state.session.access_token : "";
   const isOwner = me?.role === "owner";
   const [staff, setStaff] = useState<Staff[]>([]);
+  const [activityOf, setActivityOf] = useState<Staff | null>(null);
   const [shops, setShops] = useState<Shop[]>([]);
   const [rights, setRights] = useState<Right[]>([]);
+  const [rightsOk, setRightsOk] = useState(false);
   const [presence, setPresence] = useState<Presence[]>([]);
   const [tills, setTills] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState("");
@@ -31,7 +34,8 @@ export default function StaffPage() {
     if (s.error || sh.error) setError(friendlyError(s.error ?? sh.error));
     setStaff((s.data ?? []) as Staff[]);
     setShops((sh.data ?? []) as Shop[]);
-    setRights((r.data ?? []) as Right[]);
+    // If rights can't be loaded, keep the last known state and lock the switches rather than show them all off.
+    if (r.error) { setRightsOk(false); setError(friendlyError(r.error)); } else { setRights((r.data ?? []) as Right[]); setRightsOk(true); }
     setForm((f) => ({ ...f, shop_id: f.shop_id || me?.shop_id || (sh.data?.[0] as Shop | undefined)?.id || "" }));
   }, [me?.shop_id]);
 
@@ -80,7 +84,7 @@ export default function StaffPage() {
     const n = new Uint32Array(1);
     crypto.getRandomValues(n);
     const pin = String(100000 + (n[0]! % 900000));
-    try { await staffAdmin({ action: "reset_pin", staff_id: s.id, pin }); setPinNote(`New PIN for ${s.full_name}: ${pin}. Tell them privately, then close this note.`); }
+    try { await staffAdmin({ action: "reset_pin", staff_id: s.id, pin }); setPinNote(s.id === me?.id ? `Your new PIN: ${pin}. Remember it, then close this note.` : `New PIN for ${s.full_name}: ${pin}. Tell them privately, then close this note.`); }
     catch (err) { setError(friendlyError(err)); }
   }
 
@@ -135,12 +139,13 @@ export default function StaffPage() {
           <h3>Your team</h3>
           <span className="pill"><span className={`dot ${onlineCount ? "on" : "idle"}`} />{onlineCount} signed in now</span>
         </div>
-        <table>
-          <thead><tr><th>Name</th><th>Right now</th><th>Staff ID</th><th>Role</th><th>Shop</th>{isOwner && <th>Can approve members</th>}<th>Account</th><th /></tr></thead>
+        <div className="table-wrap">
+        <table className="team-table">
+          <thead><tr><th>Name</th><th>Right now</th><th>Staff ID</th><th>Role</th><th>Shop</th>{isOwner && <th>Approves members</th>}<th>Account</th><th /></tr></thead>
           <tbody>
             {staff.map((s) => (
               <tr key={s.id}>
-                <td style={{ fontWeight: 600 }}>{s.full_name}{s.email && <div className="small muted">{s.email}</div>}</td>
+                <td style={{ fontWeight: 600 }}><button type="button" className="linkbtn" style={{ fontWeight: 600 }} onClick={() => setActivityOf(s)} title="See what this person did">{s.full_name}</button>{s.email && <div className="small muted">{s.email}</div>}</td>
                 <td>{(() => {
                   const v = s.id === me?.id ? { online: true, label: "You", detail: "signed in now" } : describe(presence.find((p) => p.staff_id === s.id), tillName);
                   return <div className="presence"><span className={`dot ${v.online ? "on" : "idle"}`} /><div><b>{v.label}</b>{v.detail && <div className="small muted">{v.detail}</div>}</div></div>;
@@ -150,11 +155,12 @@ export default function StaffPage() {
                 <td className="muted">{shopName(s.shop_id)}</td>
                 {isOwner && (
                   <td>{s.role === "budtender"
-                    ? <button className="switch" role="switch" aria-checked={canApprove(s.id)} aria-label={`Let ${s.full_name} approve members`} onClick={() => void toggleApprove(s, !canApprove(s.id))} disabled={!s.active} />
+                    ? <button className="switch" role="switch" aria-checked={canApprove(s.id)} aria-label={`Let ${s.full_name} approve members`} onClick={() => void toggleApprove(s, !canApprove(s.id))} disabled={!s.active || !rightsOk} />
                     : <span className="small muted">{s.role === "owner" ? "Always" : "Always (manager)"}</span>}</td>
                 )}
                 <td>{s.active ? <span className="badge ok">Active</span> : <span className="badge off">Switched off</span>}</td>
                 <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
+                  {s.id === me?.id && s.role !== "budtender" && <button className="btn small" title="For approving cash-ups on someone else's till" onClick={() => void resetPin(s)}>New PIN for me</button>}
                   {canManage(s) && (<>
                     {s.role === "budtender" && s.active && <button className="btn small" onClick={() => void resetPin(s)}>New PIN</button>}{" "}
                     <button className={`btn small ${s.active ? "danger" : ""}`} onClick={() => void setActive(s, !s.active)}>{s.active ? "Switch off" : "Switch on"}</button>
@@ -164,8 +170,10 @@ export default function StaffPage() {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
       {toast && <div className="toast" role="status">{toast}</div>}
+      {activityOf && <StaffActivity staffId={activityOf.id} name={activityOf.full_name} onClose={() => setActivityOf(null)} />}
     </>
   );
 }

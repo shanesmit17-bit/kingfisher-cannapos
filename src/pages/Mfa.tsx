@@ -3,6 +3,22 @@ import { CenterCard } from "../components/Brand";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 
+// One set-up at a time, even when React runs the effect twice in development.
+let enrolment: Promise<{ id: string; qr: string; secret: string } | { verifiedId: string } | { error: string }> | null = null;
+function startEnrolment() {
+  enrolment ??= (async () => {
+    const { data: factors } = await supabase.auth.mfa.listFactors();
+    const verified = factors?.totp.find((f) => f.status === "verified");
+    if (verified) return { verifiedId: verified.id };
+    // Clear half-finished set-ups, then start a fresh one.
+    for (const f of factors?.all ?? []) if (f.status === "unverified") await supabase.auth.mfa.unenroll({ factorId: f.id });
+    const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: "CannaPOS" });
+    if (error) return { error: friendlyError(error) };
+    return { id: data.id, qr: data.totp.qr_code, secret: data.totp.secret };
+  })().finally(() => { setTimeout(() => { enrolment = null; }, 0); });
+  return enrolment;
+}
+
 // Two-step verification for managers and owners: set up once with an authenticator app, then a 6-digit code each sign-in.
 export default function Mfa({ hasFactor }: { hasFactor: boolean }) {
   const { refresh, signOut } = useAuth();
@@ -15,19 +31,14 @@ export default function Mfa({ hasFactor }: { hasFactor: boolean }) {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      const { data: factors } = await supabase.auth.mfa.listFactors();
-      const verified = factors?.totp.find((f) => f.status === "verified");
-      if (verified) return !cancelled && setFactorId(verified.id);
-      // Clear half-finished set-ups, then start a fresh one.
-      for (const f of factors?.all ?? []) if (f.status === "unverified") await supabase.auth.mfa.unenroll({ factorId: f.id });
-      const { data, error: err } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: "CannaPOS" });
+    void startEnrolment().then((r) => {
       if (cancelled) return;
-      if (err) return setError(friendlyError(err));
-      setFactorId(data.id);
-      setQr(data.totp.qr_code);
-      setSecret(data.totp.secret);
-    })();
+      if ("error" in r) return setError(r.error);
+      if ("verifiedId" in r) return setFactorId(r.verifiedId);
+      setFactorId(r.id);
+      setQr(r.qr);
+      setSecret(r.secret);
+    });
     return () => { cancelled = true; };
   }, [hasFactor]);
 

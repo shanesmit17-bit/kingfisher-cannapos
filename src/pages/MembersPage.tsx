@@ -19,6 +19,8 @@ export default function MembersPage() {
   const [searching, setSearching] = useState(false);
   const [scan, setScan] = useState(false);
   const seq = useRef(0);
+  const openNext = useRef(false); // a scan or Enter opens the member if exactly one matches
+  useEffect(() => () => { seq.current++; }, []); // leaving the page cancels any lookup still running
 
   useEffect(() => {
     if (!token) return;
@@ -37,6 +39,7 @@ export default function MembersPage() {
 
   const search = useCallback(async (text: string, openSingle = false) => {
     const id = ++seq.current;
+    if (openSingle) openNext.current = true;
     setError("");
     if (text.trim().length < 2) { setRows([]); setSearching(false); return; }
     setSearching(true);
@@ -46,7 +49,7 @@ export default function MembersPage() {
     if (err) return setError(friendlyError(err));
     const list = (data ?? []) as Member[];
     setRows(list);
-    if (openSingle && list.length === 1) nav(`/members/${list[0]!.id}`);
+    if (openNext.current) { openNext.current = false; if (list.length === 1) nav(`/members/${list[0]!.id}`); }
   }, [nav]);
 
   useEffect(() => {
@@ -54,7 +57,8 @@ export default function MembersPage() {
     return () => clearTimeout(t);
   }, [q, search]);
 
-  const onScan = useCallback((text: string) => { setScan(false); setQ(text); void search(text, true); }, [search]);
+  // The search box's own (debounced) lookup does the work; it just remembers to open the match.
+  const onScan = useCallback((text: string) => { setScan(false); openNext.current = true; setQ(text); }, []);
 
   const list = q.trim().length >= 2 ? rows : recent;
 

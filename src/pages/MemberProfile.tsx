@@ -1,21 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import QRCode from "qrcode";
+import CheckIdDialog from "../components/CheckIdDialog";
+import MemberRewardsCard from "../components/MemberRewards";
+import { getSettings } from "../lib/settings";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { fmtDate, formatPhone, fullName, STATUS_CLASS, STATUS_LABEL, uploadMemberFile, viewMemberFiles, type FileKind, type MemberProfile as Profile } from "../lib/members";
 import PhotoCapture from "../components/PhotoCapture";
 import SignaturePad, { type SignaturePadHandle } from "../components/SignaturePad";
+import { MemberTabCard, MemberAccountCard } from "../components/MemberTab";
+import MemberPurchases from "../components/MemberPurchases";
 
 export default function MemberProfile() {
   const { id = "" } = useParams();
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";
+  const [checkId, setCheckId] = useState(false);
   const [p, setP] = useState<Profile | null>(null);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [files, setFiles] = useState<Record<FileKind, string | null> | null>(null);
-  const [idNumber, setIdNumber] = useState<string | null>(null);
   const [qr, setQr] = useState<string | null>(null);
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
@@ -29,7 +33,7 @@ export default function MemberProfile() {
     const prof = data as Profile;
     setP(prof);
     setLimits({ daily: prof.daily_limit_g?.toString() ?? "", monthly: prof.monthly_limit_g?.toString() ?? "" });
-    setQr(prof.qr_token ? await QRCode.toDataURL(`KFM:${prof.qr_token}`, { margin: 1, width: 480, errorCorrectionLevel: "M", color: { dark: "#061418", light: "#ffffff" } }) : null);
+    setQr(prof.qr_token ? await (await import("qrcode")).default.toDataURL(`KFM:${prof.qr_token}`, { margin: 1, width: 480, errorCorrectionLevel: "M", color: { dark: "#061418", light: "#ffffff" } }) : null);
   }, [id]);
 
   useEffect(() => { if (token) void load(); }, [load, token]);
@@ -47,12 +51,6 @@ export default function MemberProfile() {
     setError("");
     try { setFiles(await viewMemberFiles(id)); setTimeout(() => setFiles(null), 60_000); } catch (e) { setError(friendlyError(e)); }
   }
-  async function reveal() {
-    const { data, error: err } = await supabase.rpc("reveal_member_id_number", { p_member_id: id });
-    if (err) return setError(friendlyError(err));
-    setIdNumber(data as string);
-    setTimeout(() => setIdNumber(null), 30_000);
-  }
   async function saveSignature() {
     const blob = await sig.current?.toBlob();
     if (!blob || sig.current?.isEmpty()) return setError("Ask the member to sign first");
@@ -61,7 +59,8 @@ export default function MemberProfile() {
 
   if (!p) return error ? <div className="error">{error}</div> : <div className="muted">Loading member…</div>;
   const pending = p.status === "pending";
-  const missing = [!p.has_id_photo && "ID photo", !p.has_selfie && "member photo", !p.has_signature && "signature"].filter(Boolean) as string[];
+  const st = getSettings();
+  const missing = [st.require_id_photo && !p.has_id_photo && "ID photo", st.require_selfie && !p.has_selfie && "member photo", st.require_signature && !p.has_signature && "signature"].filter(Boolean) as string[];
 
   return (
     <>
@@ -75,8 +74,22 @@ export default function MemberProfile() {
           </div>
           <div className="muted mono" style={{ marginTop: 6 }}>{p.member_no} · {p.home_shop_name} · joined {fmtDate(p.created_at)}</div>
         </div>
+        {!pending && <Link to={`/members/${id}/statement`} className="btn small profile-stmt">Statement</Link>}
+      </div>
+      <div className="row" style={{ flexWrap: "wrap", gap: 8 }} aria-label="Verification">
+        <span className={`badge ${p.has_id_photo ? "ok" : "warn"}`}>{p.has_id_photo ? "✓" : "✗"} ID photo</span>
+        <span className={`badge ${p.has_selfie ? "ok" : "warn"}`}>{p.has_selfie ? "✓" : "✗"} Member photo</span>
+        <span className={`badge ${p.has_signature ? "ok" : "warn"}`}>{p.has_signature ? "✓" : "✗"} Signature</span>
+        <span className={`badge ${p.consent_version ? "ok" : "warn"}`}>{p.consent_version ? "✓" : "✗"} Privacy notice</span>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
+      {p.id_check_due && (
+        <div className="card checkid-panel">
+          <div><h3>Check ID on this visit</h3><p className="small muted" style={{ marginTop: 4 }}>Imported from the previous system. Check the ID document and take the privacy notice before the next sale.</p></div>
+          <button className="btn primary" onClick={() => setCheckId(true)}>Check ID</button>
+        </div>
+      )}
+      {checkId && <CheckIdDialog member={p} onClose={() => setCheckId(false)} onDone={() => { setCheckId(false); flash("ID checked ✓"); void load(); }} />}
 
       {pending && p.can_approve && (
         <div className="card approve-panel">
@@ -127,7 +140,7 @@ export default function MemberProfile() {
             <dt>Email</dt><dd>{p.email ?? "–"}</dd>
             <dt>Date of birth</dt><dd>{fmtDate(p.date_of_birth)} <span className="muted">(age {p.age})</span></dd>
             <dt>{p.id_type === "sa_id" ? "SA ID" : `Passport${p.id_country ? ` (${p.id_country})` : ""}`}</dt>
-            <dd className="mono">{idNumber ?? `•••• •••• •${p.id_last4}`}{p.can_approve && !idNumber && <button className="linkbtn" onClick={() => void reveal()}>Show</button>}</dd>
+            <dd className="mono">•••• •••• •{p.id_last4}</dd>
             <dt>Signed up by</dt><dd>{p.created_by_name ?? "–"}</dd>
             {p.approved_by_name && <><dt>Approved by</dt><dd>{p.approved_by_name} · {fmtDate(p.approved_at)}</dd></>}
             {p.declined_reason && <><dt>Declined</dt><dd>{p.declined_reason}</dd></>}
@@ -160,14 +173,23 @@ export default function MemberProfile() {
             {pending ? (
               <div className="form" style={{ marginTop: 12 }}>
                 <p className="small muted">{missing.length ? `Missing: ${missing.join(", ")}.` : "All three are saved."} You can add or retake them until the member is approved.</p>
-                {!p.has_id_photo && <PhotoCapture memberId={id} kind="id_photo" onUploaded={() => void load()} />}
-                {!p.has_selfie && <PhotoCapture memberId={id} kind="selfie" onUploaded={() => void load()} />}
-                {!p.has_signature && (<><SignaturePad ref={sig} /><div><button className="btn primary" onClick={() => void saveSignature()}>Save signature</button></div></>)}
+                <div className="field"><label>ID document</label><PhotoCapture memberId={id} kind="id_photo" done={p.has_id_photo} onUploaded={() => void load()} /></div>
+                <div className="field"><label>Member photo</label><PhotoCapture memberId={id} kind="selfie" done={p.has_selfie} onUploaded={() => void load()} /></div>
+                <div className="field"><label>Signature{p.has_signature ? " (saved, sign again to replace it)" : ""}</label>
+                  <SignaturePad ref={sig} />
+                  <div className="row" style={{ marginTop: 8 }}><button className="btn primary" onClick={() => void saveSignature()}>{p.has_signature ? "Replace signature" : "Save signature"}</button><button className="btn ghost" onClick={() => sig.current?.clear()}>Clear</button></div>
+                </div>
               </div>
             ) : <p className="muted" style={{ marginTop: 8 }}>The card is only available for active members.</p>}
           </div>
         )}
       </div>
+
+      {p.status !== "pending" && <MemberRewardsCard memberId={id} canAdjust={state.status === "ready" && state.staff.role !== "budtender"} />}
+      {p.status === "active" && <MemberAccountCard memberId={id} canManage={p.can_manage} />}
+      {p.status !== "pending" && <MemberTabCard memberId={id} />}
+
+      {!pending && p.can_manage && <MemberPurchases memberId={id} />}
 
       {p.can_manage && p.status !== "pending" && (
         <div className="card">
@@ -175,7 +197,12 @@ export default function MemberProfile() {
           <div className="form-row" style={{ marginTop: 14 }}>
             <div className="field"><label htmlFor="dl">Daily limit (grams)</label><input id="dl" className="input mono" inputMode="decimal" placeholder="Unlimited" value={limits.daily} onChange={(e) => setLimits({ ...limits, daily: e.target.value.replace(/[^0-9.]/g, "") })} /></div>
             <div className="field"><label htmlFor="ml">Monthly limit (grams)</label><input id="ml" className="input mono" inputMode="decimal" placeholder="Unlimited" value={limits.monthly} onChange={(e) => setLimits({ ...limits, monthly: e.target.value.replace(/[^0-9.]/g, "") })} /></div>
-            <div><button className="btn" disabled={busy} onClick={() => void run(() => supabase.rpc("set_member_limits", { p_member_id: id, p_daily_g: limits.daily ? Number(limits.daily) : null, p_monthly_g: limits.monthly ? Number(limits.monthly) : null }), "Limits saved")}>Save limits</button></div>
+            <div><button className="btn" disabled={busy} onClick={() => {
+              const parse = (v: string) => (v.trim() === "" ? null : /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) > 0 ? Number(v) : NaN);
+              const d = parse(limits.daily), m = parse(limits.monthly);
+              if (Number.isNaN(d) || Number.isNaN(m)) return setError("Limits must be a number of grams above 0, like 5 or 2.5. Leave empty for no limit.");
+              void run(() => supabase.rpc("set_member_limits", { p_member_id: id, p_daily_g: d, p_monthly_g: m }), "Limits saved");
+            }}>Save limits</button></div>
           </div>
           <p className="small muted" style={{ marginTop: 8 }}>Leave empty for no limit. Checkout will enforce these from Stage 4.</p>
           <div className="row" style={{ marginTop: 16, flexWrap: "wrap" }}>
