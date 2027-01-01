@@ -8,7 +8,7 @@ const WS_KEY = "cannapos.workspace";
 export const getWorkspace = (): Workspace => (localStorage.getItem(WS_KEY) === "hq" ? "hq" : "shop");
 export const setWorkspace = (ws: Workspace) => localStorage.setItem(WS_KEY, ws);
 
-export interface MenuItem { to: string; label: string; icon: IconName; roles: Role[]; approvers?: boolean; superuser?: boolean; mainAdmin?: boolean; soon?: boolean; count?: "approvals" }
+export interface MenuItem { to: string; label: string; icon: IconName; roles: Role[]; approvers?: boolean; superuser?: boolean; mainAdmin?: boolean; soon?: boolean; payroll?: boolean; count?: "approvals" }
 export interface MenuGroup { label: string | null; items: MenuItem[] }
 const ALL: Role[] = ["owner", "manager", "budtender"];
 const LEAD: Role[] = ["owner", "manager"];
@@ -32,6 +32,8 @@ export const SHOP_MENU: MenuGroup[] = [
     { to: "/members", label: "Members", icon: "members", roles: ALL },
     { to: "/approvals", label: "Approvals", icon: "idcard", roles: ALL, approvers: true, count: "approvals" },
     { to: "/staff", label: "Staff & shifts", icon: "staff", roles: LEAD },
+    { to: "/hours", label: "Hours & roster", icon: "clock", roles: LEAD, payroll: true },
+    { to: "/my-time", label: "My time & pay", icon: "clock", roles: ALL, payroll: true },
     { to: "/tills", label: "Tills", icon: "checkout", roles: LEAD },
   ] },
   { label: "Money", items: [
@@ -52,6 +54,8 @@ export const HQ_MENU: MenuGroup[] = [
   ] },
   { label: "People", items: [
     { to: "/staff", label: "People & logins", icon: "staff", roles: OWNER },
+    { to: "/payroll", label: "Payroll", icon: "cash", roles: OWNER, payroll: true },
+    { to: "/hours", label: "Hours & roster", icon: "clock", roles: OWNER, payroll: true },
     { to: "/users", label: "Users & access", icon: "key", roles: OWNER, mainAdmin: true },
     { to: "/audit", label: "Audit log", icon: "shield", roles: OWNER },
   ] },
@@ -68,10 +72,11 @@ export const HQ_MENU: MenuGroup[] = [
     { to: "/console", label: "Licensing portal", icon: "crown", roles: OWNER, superuser: true },
     { to: "/console/billing", label: "Billing & plans", icon: "invoice", roles: OWNER, superuser: true },
     { to: "/console/market", label: "Market suppliers", icon: "store", roles: OWNER, superuser: true },
+    { to: "/console/payroll", label: "Payroll rates", icon: "cash", roles: OWNER, superuser: true },
     { to: "/console/support", label: "Support inbox", icon: "chat", roles: OWNER, superuser: true },
   ] },
 ];
 
 // Screens that only exist in Owner HQ switch the menu to HQ when opened directly.
-export const HQ_ONLY = ["/hq", "/shops", "/users", "/console", "/console/billing", "/console/market", "/console/support", "/settings", "/billing"];
+export const HQ_ONLY = ["/hq", "/shops", "/users", "/console", "/console/billing", "/console/market", "/console/support", "/console/payroll", "/payroll", "/settings", "/billing"];
 export const SHOP_ONLY = ["/today", "/checkout", "/products", "/stock", "/members", "/approvals", "/tills", "/cash-up", "/sales", "/suppliers", "/orders", "/tabs"];

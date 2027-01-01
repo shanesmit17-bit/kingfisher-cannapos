@@ -3,6 +3,8 @@ import { Link, useLocation } from "react-router-dom";
 import { BrandPanel } from "../components/Brand";
 import Icon from "../components/Icon";
 import { PinInput } from "../components/PinInput";
+import ClockDialog from "../components/payroll/ClockDialog";
+import { getSettings } from "../lib/settings";
 import { OnlineStatus } from "../components/Online";
 import { forgetTill, getTill } from "../lib/device";
 import { unsentWarning } from "../lib/offline";
@@ -125,6 +127,7 @@ function TillForm({ onOwner }: { onOwner: () => void }) {
   const { notice, clearNotice } = useAuth();
   const [code, setCode] = useState("");
   const [pin, setPin] = useState("");
+  const [clock, setClock] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -166,6 +169,7 @@ function TillForm({ onOwner }: { onOwner: () => void }) {
   }
 
   return (
+    <>
     <form className="auth-form" onSubmit={submit}>
       <div className="auth-chip">
         <span className="ti"><Icon name="tablet" size={19} /></span>
@@ -183,12 +187,15 @@ function TillForm({ onOwner }: { onOwner: () => void }) {
       </div>
       {(error || notice) && <div className="error" role="alert">{error || notice}</div>}
       <button className="auth-btn green" disabled={busy || pin.length !== 6 || !code}>{busy ? "Opening…" : <>Open till<Icon name="right" size={18} /></>}</button>
+      {getSettings().payroll_on && <button type="button" className="btn block" onClick={() => setClock(true)}><Icon name="clock" size={18} /> Clock in or out</button>}
       <p className="auth-sec">Forgot your PIN? Ask your manager to reset it.</p>
       <button type="button" className="auth-link" style={{ alignSelf: "center" }}
         onClick={async () => { const unsent = await unsentWarning(till.tillId); if (unsent) return setError(unsent); if (confirm(`Stop using this device as ${till.tillName}? It goes back to the normal sign-in. An owner or manager can pair it again under Tills.`)) { forgetTill(); onOwner(); location.reload(); } }}>
         Not a till any more? Unpair this device
       </button>
     </form>
+    {clock && <ClockDialog onClose={() => setClock(false)} />}
+    </>
   );
 }
 

@@ -37,3 +37,11 @@ verify_jwt = false
 [functions.po-send]
 # The function checks the caller itself (signed-in manager or owner who can see the order).
 verify_jwt = false
+
+[functions.staff-clock]
+# The staff clock on a till: no session needed, it checks the till secret and PIN itself.
+verify_jwt = false
+
+[functions.payslip-send]
+# The function checks the caller itself (the owner, with pay opened by PIN, through payslip_email_info).
+verify_jwt = false

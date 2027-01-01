@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import Icon, { type IconName } from "../components/Icon";
 import CategoryPicker from "../components/CategoryPicker";
 import { Card, Choice, Field, Toggle } from "../components/Controls";
+import PayrollSettings from "../components/payroll/PayrollSettings";
 import { useAuth } from "../lib/auth";
 import { supabase, friendlyError } from "../lib/supabase";
 import { DEFAULT_SETTINGS, rememberSettings, type BusinessSettings } from "../lib/settings";
 
 // Business settings (road to launch, step 1): everything that used to be fixed to Green Street's way of working.
-type Tab = "business" | "members" | "receipts" | "products" | "privacy";
+type Tab = "business" | "members" | "receipts" | "products" | "payroll" | "privacy";
 const TABS: [Tab, string, IconName][] = [
   ["business", "Business", "shops"], ["members", "Members", "members"], ["receipts", "Tax & receipts", "receipt"],
-  ["products", "Products", "products"], ["privacy", "Privacy & security", "shield"],
+  ["products", "Products", "products"], ["payroll", "Payroll", "cash"], ["privacy", "Privacy & security", "shield"],
 ];
 type Draft = Omit<BusinessSettings, "can_edit">;
 const numOrNull = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
@@ -18,7 +20,8 @@ const numOrNull = (v: string) => (v.trim() === "" ? null : Number(v.replace(",",
 export default function SettingsPage() {
   const { state } = useAuth();
   const token = state.status === "ready" ? state.session.access_token : "";
-  const [tab, setTab] = useState<Tab>("business");
+  const [q] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(q.get("tab") === "payroll" ? "payroll" : "business");
   const [saved, setSaved] = useState<BusinessSettings | null>(null);
   const [d, setD] = useState<Draft>(DEFAULT_SETTINGS);
   const [error, setError] = useState("");
@@ -56,7 +59,7 @@ export default function SettingsPage() {
         {!edit && saved && <span className="pill">Only the owner can change these</span>}
       </div>
       <div className="bs-tabs" role="tablist">
-        {TABS.map(([k, l, ic]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}><Icon name={ic} size={17} />{l}</button>)}
+        {TABS.filter(([k]) => k !== "payroll" || edit).map(([k, l, ic]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}><Icon name={ic} size={17} />{l}</button>)}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
 
@@ -116,6 +119,8 @@ export default function SettingsPage() {
             <CategoryPicker onError={setError} onAdded={(n) => flash(`${n} categor${n === 1 ? "y" : "ies"} added to Inventory.`)} />
           </Card>
         )}
+
+        {tab === "payroll" && edit && <PayrollSettings d={d} set={set} saved={!!saved?.payroll_on} />}
 
         {tab === "privacy" && (<>
           <Card icon="lock" title="Screen lock" sub="Screens lock after this many quiet minutes. Staff unlock with their PIN or password.">

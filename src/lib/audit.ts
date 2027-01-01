@@ -31,6 +31,37 @@ const show = (k: string, v: unknown): string => {
   if (k.endsWith("_at") && typeof v === "string") return new Date(v).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" });
   return String(v);
 };
+// Payroll entries never carry amounts.
+const PAYROLL: Record<string, string> = {
+  PAY_OPENED: "Opened pay with a PIN",
+  PAY_PIN_FAILED: "Wrong PIN typed",
+  PAY_CLOSED_NEW_PIN: "Pay closed because the PIN changed",
+  HOURS_APPROVED: "Approved hours",
+  LEAVE_APPROVED: "Leave approved",
+  LEAVE_DECLINED: "Leave declined",
+  LEAVE_CANCELLED: "Leave cancelled",
+  LEAVE_OPENING_SET: "Set an opening leave balance",
+  PAY_DEDUCTION_ADDED: "Added an advance, loan or deduction",
+  PAY_DEDUCTION_STOPPED: "Stopped a deduction",
+  SHORT_DEDUCT: "Till short: deduct from pay",
+  SHORT_WRITTEN_OFF: "Till short written off",
+  PAY_RUN_STARTED: "Pay run started",
+  PAY_RUN_APPROVED: "Pay run approved and locked",
+  PAY_RUN_CANCELLED: "Pay run cancelled",
+  PAY_MARKED_PAID: "Marked as paid",
+  PAY_LIST_OPENED: "Opened the bank payment list",
+  PAYSLIPS_VIEWED: "Opened payslips",
+  PAYSLIP_EMAILED: "Payslip emailed",
+  PAYSLIP_EMAIL_FAILED: "Payslip email failed",
+  PAY_DETAILS_ADDED: "Added pay details",
+  PAY_DETAILS_CHANGED: "Changed pay details",
+  PAY_NUMBERS_CHANGED: "Changed ID, tax or bank numbers",
+  PAY_NUMBER_SHOWN: "Looked at a full ID, tax or bank number",
+  PAY_TERMS_ADDED: "Added new pay terms",
+  PAYROLL_RATE_PUBLISHED: "Published payroll rates",
+  HOLIDAY_ADDED: "Public holiday added",
+  HOLIDAY_REMOVED: "Public holiday removed",
+};
 const REASON: Record<string, string> = { receive: "Stock received", count: "Stock count correction", waste: "Waste written off", correction: "Stock correction", transfer_in: "Transfer in", transfer_out: "Transfer out" };
 
 /** Names to look up: products by id, so "stock movement" can say which product. */
@@ -78,6 +109,8 @@ export function describeEntry(e: AuditEntry, products: Record<string, string> = 
       return { text: `Changed ${what}${name ? ` ${name}` : pname ? ` of ${pname}` : ""}${changes.length ? "" : ": no visible fields"}`, changes };
     }
     case "DELETE": return { text: `Deleted ${what}${name ? `: ${name}` : ""}`, changes };
-    default: return { text: e.action.replace(/[._]/g, " "), changes };
+    default:
+      if (PAYROLL[e.action]) return { text: `${PAYROLL[e.action]}${name ? `: ${name}` : /^(PR|PS)-/.test(e.record_id ?? "") ? ` ${e.record_id}` : ""}${row.from && row.to ? `, ${show("from", row.from)} to ${show("to", row.to)}` : ""}`, changes };
+      return { text: e.action.replace(/[._]/g, " "), changes };
   }
 }

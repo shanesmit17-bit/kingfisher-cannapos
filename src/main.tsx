@@ -13,6 +13,7 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/brand.css";
 import "./styles/office.css";
+import "./styles/payroll.css";
 import App from "./App";
 import { installFocusTrap } from "./lib/focusTrap";
 import { installErrorLog } from "./lib/support";
