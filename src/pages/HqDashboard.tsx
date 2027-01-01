@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import Icon from "../components/Icon";
 import Stat from "../components/Stat";
 import { useAuth } from "../lib/auth";
+import { useBusinessSettings } from "../lib/settings";
 import { supabase, friendlyError } from "../lib/supabase";
 import { chooseShop, money } from "../lib/products";
 import { setWorkspace } from "../lib/workspace";
@@ -10,6 +11,7 @@ import { setWorkspace } from "../lib/workspace";
 // Owner HQ dashboard (restructure Phase C): all branches side by side. Figures come from hq_dashboard().
 type Period = "today" | "week" | "month" | "year";
 interface Branch { id: string; name: string; code: string; sales_cents: number; net_cents: number; sales_count: number; members_served: number; prev_cents: number; prev_net_cents: number; trend: number[] }
+interface PayLook { on: boolean; shorts: number; leave: number; missing: number; wages_pct: number | null }
 interface Hq {
   totals: { net_cents: number; prev_net_cents: number; sales_count: number; prev_sales_count: number; members_served: number; new_members: number; trend: number[] };
   shops: Branch[];
@@ -32,6 +34,8 @@ export default function HqDashboard() {
   const [updated, setUpdated] = useState<Date | null>(null);
   const [ins, setIns] = useState<Insights | null>(null);
 
+  const [pl, setPl] = useState<PayLook | null>(null);
+  const payrollOn = useBusinessSettings(false).payroll_on;
   useEffect(() => {
     if (!token) return;
     let live = true;
@@ -43,11 +47,12 @@ export default function HqDashboard() {
       });
       // Insights are extras: the dashboard still works if they fail.
       void supabase.rpc("hq_insights", { p_period: period }).then(({ data }) => { if (live && data) setIns(data as Insights); });
+      if (payrollOn) void supabase.rpc("payroll_attention").then(({ data }) => { if (live && data) setPl(data as PayLook); });
     };
     pull();
     const timer = window.setInterval(pull, 60_000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [token, period]);
+  }, [token, period, payrollOn]);
 
   const t = d?.totals;
   const chg = t ? pct(t.net_cents, t.prev_net_cents) : null;
@@ -63,7 +68,10 @@ export default function HqDashboard() {
     a.pending_members > 0 && { key: "mem", icon: "idcard" as const, tone: "blue", text: `${a.pending_members} member${a.pending_members === 1 ? "" : "s"} to approve`, cta: "Open", to: "/approvals" },
     ...a.cash_short.map((c, i) => ({ key: `cash${i}`, icon: "cash" as const, tone: "bad", text: `${c.shop_name} cash-up short ${money(Math.abs(c.variance_cents))}`, cta: "Check", to: "/cash-up" })),
     a.offline_flagged > 0 && { key: "off", icon: "alert" as const, tone: "bad", text: `${a.offline_flagged} offline sale${a.offline_flagged === 1 ? "" : "s"} to check`, cta: "Check", to: "/sales" },
-  ].filter(Boolean) as { key: string; icon: "stock" | "idcard" | "cash" | "alert"; tone: string; text: string; cta: string; to: string }[] : [];
+    !!pl?.on && pl.shorts > 0 && { key: "short", icon: "cash" as const, tone: "warn", text: `${pl.shorts} till short${pl.shorts === 1 ? "" : "s"} waiting: deduct or write off`, cta: "Decide", to: "/payroll/deductions" },
+    !!pl?.on && pl.leave > 0 && { key: "leave", icon: "staff" as const, tone: "blue", text: `${pl.leave} leave request${pl.leave === 1 ? "" : "s"} to answer`, cta: "Open", to: "/hours?tab=leave" },
+    !!pl?.on && pl.missing > 0 && { key: "clock", icon: "clock" as const, tone: "bad", text: `${pl.missing} shift${pl.missing === 1 ? "" : "s"} without a clock-out`, cta: "Fix", to: "/hours" },
+  ].filter(Boolean) as { key: string; icon: "stock" | "idcard" | "cash" | "alert" | "staff" | "clock"; tone: string; text: string; cta: string; to: string }[] : [];
   const date = new Date().toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
 
   return (
@@ -88,6 +96,7 @@ export default function HqDashboard() {
         <Stat tone="ember" icon="receipt" label="Average sale" to="/reports" value={t ? money(avg) : "–"} note={avgChg !== null ? <>{arrow(avgChg)}{avgChg >= 0 ? "bigger baskets" : "smaller baskets"}</> : null} />
         <Stat tone="green" icon="members" label="Members served" to="/members" value={t ? t.members_served.toLocaleString("en-ZA") : "–"}
           note={t && t.new_members > 0 ? <><b>+{t.new_members}</b>new sign-ups</> : t ? <>no new sign-ups</> : null} />
+        {pl?.on && <Stat tone="violet" icon="cash" label="Wages vs sales" to="/payroll" value={pl.wages_pct !== null ? `${pl.wages_pct}%` : "Locked"} note={<>{pl.wages_pct !== null ? "last pay run, sales without VAT" : "open Payroll to see it"}</>} />}
       </div>
 
       <div className="split2">

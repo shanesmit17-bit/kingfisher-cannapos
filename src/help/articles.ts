@@ -1,6 +1,7 @@
 // CannaPOS help centre (road to launch step 5): short, task-first how-to articles.
 // Written for any shop, not one business. Menu names in **bold** match the app exactly.
 import type { IconName } from "../components/Icon";
+import { getSettings } from "../lib/settings";
 
 export type Audience = "owner" | "manager" | "budtender" | "supplier";
 export interface Block { h?: string; p?: string; steps?: string[]; tip?: string; list?: string[] }
@@ -17,6 +18,7 @@ export const TOPICS: { name: string; icon: IconName; blurb: string }[] = [
   { name: "Members", icon: "members", blurb: "Sign-ups, approvals, limits, tabs and rewards." },
   { name: "Stock", icon: "products", blurb: "Products, receiving, stock takes and ordering." },
   { name: "Your business", icon: "shops", blurb: "Staff, settings, reports, billing and hardware." },
+  { name: "Payroll", icon: "cash", blurb: "Hours, leave, pay runs and payslips." },
   { name: "KingFisher Market", icon: "store", blurb: "For suppliers: listings, orders and getting verified." },
   { name: "Help & support", icon: "chat", blurb: "Report a problem or ask us anything." },
 ];
@@ -195,6 +197,47 @@ export const ARTICLES: Article[] = [
       { p: "Only KingFisher sees your documents, never shops." },
     ], keywords: "verified badge documents cipc permit coa" },
 
+  // ── Payroll ──
+  { slug: "payroll-start", topic: "Payroll", who: OWNER, title: "Set up payroll",
+    summary: "From switched off to your first payslip.",
+    body: [
+      { steps: ["Open **Business settings**, tap the **Payroll** tab and switch payroll on.", "Open **Payroll** in the menu and type your PIN. Pay stays open for 10 minutes.", "Tap **People & pay**, then a name. Fill in their details and tap **Save details**.", "Set their pay: per hour, per month or commission only. Add a commission percentage if you want one.", "Do the same for everyone you pay."] },
+      { tip: "Pay changes always have a start date. The old pay is kept, so past payslips never change." },
+      { p: "CannaPOS checks every rate against the minimum wage for that job and stops a pay run that is below it. Commission-only staff get the minimum wage for their hours, with commission on top." },
+    ], keywords: "payroll wages salary setup commission hourly monthly minimum wage" },
+  { slug: "pay-run", topic: "Payroll", who: OWNER, title: "Do a pay run",
+    summary: "Hours, extras, check, approve, pay.",
+    body: [
+      { steps: ["Make sure the hours are approved under **Hours & roster**.", "Open **Payroll** and tap **Start a pay run**.", "**Hours**: see what counts. **Extras**: add a bonus, commission or correction.", "**Check & approve**: open a trial payslip for each person. Red stops the run, amber only asks you why it's fine.", "Tap **Approve and lock**. Payslips are ready straight away.", "Pay from your own bank with the payment list, then tap **Mark all as paid**."] },
+      { tip: "Found a mistake after approving? If nobody is paid yet, cancel the run. Otherwise add a correction to the next one." },
+    ], keywords: "payroll pay run approve payslip eft bank bonus final" },
+  { slug: "till-shorts-and-loans", topic: "Payroll", who: OWNER, title: "Till shorts, advances and loans",
+    summary: "You decide every short. Nothing comes off by itself.",
+    body: [
+      { steps: ["When a cash-up is approved as short, it waits under **Payroll**, **Shorts & loans**.", "Tap **Decide**, then **Write it off** or **Deduct it**.", "To deduct, the law asks for a signed agreement, that you heard the person's side, and that it was their fault."] },
+      { p: "A short never takes more than a quarter of someone's pay at a time. What is left carries over to the next pay day by itself." },
+    ], keywords: "short shortage deduct write off advance loan cash-up" },
+  { slug: "sars-figures", topic: "Payroll", who: OWNER, title: "Figures for SARS",
+    summary: "The numbers to type into SARS eFiling.",
+    body: [
+      { steps: ["Open **Payroll**, then **SARS figures**.", "Pick the month. Tap PAYE, SDL or UIF to copy the amount.", "Type them into the EMP201 on SARS eFiling and pay by the date shown, normally the 7th.", "For the half-year and year-end, give your accountant the **Year pack**."] },
+      { p: "CannaPOS sends nothing to SARS, and the year pack is not an IRP5." },
+    ], keywords: "sars emp201 emp501 paye uif sdl irp5 tax efiling" },
+  { slug: "check-hours", topic: "Payroll", who: LEAD, title: "Check and approve hours",
+    summary: "Fix a forgotten clock-out, then lock the week.",
+    body: [
+      { steps: ["Open **Hours & roster**. Tap a person to see their days.", "Tap a time to fix it, or **Add** for a day with nothing. Always say why.", "Tap **Approve**. Approved days are locked and count for pay."] },
+      { list: ["**Fill normal hours** adds a person's normal day to every empty working day.", "**Roster**: plan the week, then tap **Show staff**.", "**Leave**: approve or decline requests."] },
+      { tip: "Managers can't approve their own hours or leave. The owner does that." },
+    ], keywords: "hours timesheet roster shift leave approve clock overtime" },
+  { slug: "my-time-and-pay", topic: "Payroll", who: ALL, title: "Clock in, leave and your payslips",
+    summary: "Your time, your shifts and your pay.",
+    body: [
+      { steps: ["On the till, tap **Clock in or out** on the sign-in page, or **Staff clock** at the top.", "Type your staff ID and PIN, then tap **Clock in**, **Start break** or **Clock out**. Whoever is selling stays signed in."] },
+      { list: ["**My time & pay** shows your hours, next shifts and leave. Tap **Ask for leave** to send a request.", "Type your PIN to see your payslips. They close by themselves after a minute and can't be saved on the till."] },
+      { tip: "Forgot to clock out? Tell your manager what time you left." },
+    ], keywords: "clock in out break payslip leave shift my time pay" },
+
   // ── Help & support ──
   { slug: "report-a-problem", topic: "Help & support", who: ["owner", "manager", "budtender", "supplier"], title: "Report a problem or ask a question",
     summary: "Send us a message with a screenshot, and follow the reply.",
@@ -211,6 +254,7 @@ export const PAGE_HELP: [string, string][] = [
   ["/products", "add-products"], ["/stock-take", "stock-take"], ["/stock", "receive-stock"], ["/orders", "purchase-orders"], ["/suppliers", "purchase-orders"],
   ["/market", "order-from-the-market"], ["/staff", "staff-and-logins"], ["/settings", "business-settings"], ["/import", "import-your-data"],
   ["/welcome", "set-up-your-business"], ["/hq", "reports-and-hq"], ["/reports", "reports-and-hq"], ["/billing", "billing"],
+  ["/payroll/deductions", "till-shorts-and-loans"], ["/payroll/sars", "sars-figures"], ["/payroll/people", "payroll-start"], ["/payroll/run", "pay-run"], ["/payroll", "pay-run"], ["/hours", "check-hours"], ["/my-time", "my-time-and-pay"],
   ["/today", "getting-around"], ["/start", "getting-around"], ["/support", "report-a-problem"],
   ["/supplier/listings", "supplier-great-listings"], ["/supplier/orders", "supplier-orders"], ["/supplier/profile", "supplier-verified"], ["/supplier", "supplier-getting-started"],
 ];
@@ -218,7 +262,7 @@ export function articleFor(path: string): Article | undefined {
   const hit = [...PAGE_HELP].sort((a, b) => b[0].length - a[0].length).find(([p]) => path === p || path.startsWith(p + "/"));
   return hit ? ARTICLES.find((a) => a.slug === hit[1]) : undefined;
 }
-export const forAudience = (who: Audience) => ARTICLES.filter((a) => a.who.includes(who));
+export const forAudience = (who: Audience) => ARTICLES.filter((a) => a.who.includes(who) && (a.topic !== "Payroll" || who === "owner" || getSettings().payroll_on));
 export function searchArticles(q: string, who: Audience): Article[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];

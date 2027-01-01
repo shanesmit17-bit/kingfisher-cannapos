@@ -15,6 +15,11 @@ export interface BusinessSettings {
   receipt_logo: boolean; receipt_show_member: boolean;
   idle_lock_minutes: number;
   archive_after_months: number; delete_ids_after_years: number;
+  // Payroll. Off until the owner switches it on.
+  payroll_on: boolean; pay_cycle: "monthly" | "fortnightly" | "weekly"; pay_day: number;
+  pay_hours_week: number; pay_normal_days: number[]; meal_minutes: number; late_after_minutes: number; area_a_shops: string[];
+  commission_on: boolean; commission_pct: number; managers_view_payslips: boolean;
+  payslip_note: string | null; paye_ref: string | null; uif_ref: string | null; sdl_on: boolean;
   can_edit?: boolean;
 }
 export const DEFAULT_SETTINGS: BusinessSettings = {
@@ -23,6 +28,8 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
   vat_registered: true, vat_rate: 15, receipt_header: null, receipt_footer: null,
   receipt_logo: true, receipt_show_member: true,
   idle_lock_minutes: 15, archive_after_months: 24, delete_ids_after_years: 5,
+  payroll_on: false, pay_cycle: "monthly", pay_day: 25, pay_hours_week: 45, pay_normal_days: [1, 2, 3, 4, 5], meal_minutes: 60, late_after_minutes: 10, area_a_shops: [],
+  commission_on: false, commission_pct: 1, managers_view_payslips: false, payslip_note: null, paye_ref: null, uif_ref: null, sdl_on: false,
 };
 const KEY = "cannapos.settings";
 export const SETTINGS_EVENT = "cannapos-settings";

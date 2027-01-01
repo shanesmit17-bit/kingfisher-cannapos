@@ -63,6 +63,15 @@ const SupplierOrder = lazyPage(() => import("./pages/supplier/SupplierOrder"));
 const SupplierProfile = lazyPage(() => import("./pages/supplier/SupplierProfile"));
 const SupportPage = lazyPage(() => import("./pages/SupportPage"));
 const ConsoleSupportPage = lazyPage(() => import("./pages/ConsoleSupportPage"));
+const PayrollHome = lazyPage(() => import("./pages/payroll/PayrollHome"));
+const PayRunPage = lazyPage(() => import("./pages/payroll/PayRunPage"));
+const PeoplePayPage = lazyPage(() => import("./pages/payroll/PeoplePage"));
+const PersonPayPage = lazyPage(() => import("./pages/payroll/PersonPage"));
+const DeductionsPage = lazyPage(() => import("./pages/payroll/DeductionsPage"));
+const SarsPage = lazyPage(() => import("./pages/payroll/SarsPage"));
+const HoursPage = lazyPage(() => import("./pages/payroll/HoursPage"));
+const MyTimePage = lazyPage(() => import("./pages/payroll/MyTimePage"));
+const ConsolePayrollPage = lazyPage(() => import("./pages/ConsolePayrollPage"));
 import { HelpRoute } from "./components/HelpCenter";
 import { ConnectionProblem, Loading, NoAccess, NotConfigured } from "./pages/Simple";
 import { lazyPage } from "./lib/lazyPage";
@@ -193,6 +202,15 @@ function Gate() {
             {state.staff.role === "owner" && <Route path="billing" element={<BillingPage />} />}
             {state.staff.role === "owner" && <Route path="billing/invoices/:id" element={<InvoicePage />} />}
             {state.staff.role === "owner" && <Route path="shops/:id" element={<ShopPage />} />}
+            <Route path="my-time" element={<MyTimePage />} />
+            {lead && <Route path="hours" element={<HoursPage />} />}
+            {state.staff.role === "owner" && <Route path="payroll" element={<PayrollHome />} />}
+            {state.staff.role === "owner" && <Route path="payroll/run/:id" element={<PayRunPage />} />}
+            {state.staff.role === "owner" && <Route path="payroll/people" element={<PeoplePayPage />} />}
+            {state.staff.role === "owner" && <Route path="payroll/people/:id" element={<PersonPayPage />} />}
+            {state.staff.role === "owner" && <Route path="payroll/deductions" element={<DeductionsPage />} />}
+            {state.staff.role === "owner" && <Route path="payroll/sars" element={<SarsPage />} />}
+            {state.staff.is_superuser && <Route path="console/payroll" element={<ConsolePayrollPage />} />}
             {state.staff.is_main_admin && <Route path="users" element={<UsersPage />} />}
             {state.staff.is_superuser && <Route path="console" element={<ConsolePage />} />}
             {state.staff.is_superuser && <Route path="console/support" element={<ConsoleSupportPage />} />}

@@ -34,9 +34,11 @@ export default function AuditPage() {
   }, []);
 
   const who = (id: string | null) => staff.find((s) => s.id === id)?.full_name ?? (id ? "Unknown" : "System");
+  // Payroll entries name the person they were about, like whose payslips were opened.
+  const about = (e: Entry) => (/^(PAY|LEAVE_)/.test(e.action) && e.record_id !== e.actor_staff_id && staff.find((s) => s.id === e.record_id)?.full_name) || "";
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return q ? entries.filter((e) => `${describeEntry(e, products).text} ${describeEntry(e, products).changes.join(" ")} ${who(e.actor_staff_id)} ${e.shop_id ? shopNames[e.shop_id] ?? "" : ""}`.toLowerCase().includes(q)) : entries;
+    return q ? entries.filter((e) => `${describeEntry(e, products).text} ${about(e)} ${describeEntry(e, products).changes.join(" ")} ${who(e.actor_staff_id)} ${e.shop_id ? shopNames[e.shop_id] ?? "" : ""}`.toLowerCase().includes(q)) : entries;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries, staff, filter, products, shopNames]);
 
@@ -60,7 +62,7 @@ export default function AuditPage() {
                 <td className="mono small" style={{ whiteSpace: "nowrap" }}>{new Date(e.created_at).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "medium" })}</td>
                 <td style={{ whiteSpace: "nowrap" }}>{who(e.actor_staff_id)}</td>
                 <td className="muted" style={{ whiteSpace: "nowrap" }}>{e.shop_id ? shopNames[e.shop_id] ?? "" : "–"}</td>
-                <td>{describeEntry(e, products).text}{describeEntry(e, products).changes.map((c) => <small key={c} className="muted" style={{ display: "block" }}>{c}</small>)}</td>
+                <td>{describeEntry(e, products).text}{about(e) && `: ${about(e)}`}{describeEntry(e, products).changes.map((c) => <small key={c} className="muted" style={{ display: "block" }}>{c}</small>)}</td>
               </tr>
             ))}
           </tbody>

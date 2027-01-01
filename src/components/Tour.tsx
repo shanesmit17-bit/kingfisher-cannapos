@@ -30,6 +30,14 @@ const TOURS: [string, Step[]][] = [
     { sel: ".mk-cats", title: "Browse by category", text: "Filter by province, verified suppliers and what's in stock below." },
     { sel: ".mk-cart-btn", title: "One cart", text: "Order from several suppliers at once. Each gets its own purchase order." },
   ]],
+  ["/hours", [
+    { sel: ".bs-tabs", title: "Hours, roster and leave", text: "Check hours, plan shifts and answer leave requests, all in one place." },
+    { sel: ".pr-sheet-grid.inv-row", title: "Tap a person", text: "See each day, fix a forgotten clock-out, then approve. Approved hours are locked and count for pay." },
+  ]],
+  ["/my-time", [
+    { sel: ".pr-mine", title: "Your time", text: "See if you're clocked in and how long you've worked today." },
+    { sel: ".pr-pinbox", title: "Your payslips", text: "Type your PIN to see them." },
+  ]],
   ["/supplier", [
     { sel: ".mk-hero.sup .ph-actions, .mk-hero.sup .btn.primary", title: "Add your products", text: "Listings with photos and good details sell best." },
     { sel: ".side .nav", title: "Your portal", text: "Orders, listings and your business profile, where you can also earn the Verified badge." },

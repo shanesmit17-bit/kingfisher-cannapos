@@ -32,6 +32,7 @@ CannaPOS runs in the browser on a tablet, phone or PC. A shop needs no special h
 | **KingFisher Market** | A private wholesale marketplace. Suppliers get their own portal for listings and orders; shops order from several suppliers in one cart. |
 | **Owner HQ** | All branches side by side: sales, best sellers, busiest hours, staff performance, member loyalty and what needs attention. |
 | **Staff** | Owner, manager and budtender roles, staff codes with PINs, shifts, and an audit log. |
+| **Payroll** | Staff clock on the till, timesheets, roster and leave. Pay per hour, per month or on commission, with PAYE, UIF, overtime, Sunday and public holiday pay worked out. Payslips behind a PIN, till shorts the owner decides on, and the figures to type into SARS eFiling. Off until the owner switches it on. |
 | **Running the platform** | Business sign-up, licences, plans and invoices, a help centre in the app, support requests, and import from CSV or Excel. |
 
 Card sales at the till are taken on the shop's own card machine and recorded in CannaPOS.

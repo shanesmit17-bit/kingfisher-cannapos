@@ -8,6 +8,9 @@ import OutboxBanner from "./OutboxBanner";
 import QuickSearch from "./QuickSearch";
 import { HelpButton, HelpHost } from "./HelpCenter";
 import TourHost from "./Tour";
+import ClockDialog from "./payroll/ClockDialog";
+import { useClockQueue } from "../lib/clock";
+import { useBusinessSettings } from "../lib/settings";
 import { useOutbox } from "../lib/offline";
 import { useNet } from "../lib/net";
 import { useMyLicence } from "../lib/licence";
@@ -26,6 +29,9 @@ export default function Shell() {
   const licence = useMyLicence();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState(false);
+  const [clockOpen, setClockOpen] = useState(false);
+  const payrollOn = useBusinessSettings(false).payroll_on;
+  const clockQueue = useClockQueue(state.status === "ready" ? state.staff.id : "", payrollOn && state.status === "ready");
   const loc = useLocation();
   const { shops, shopId } = useShopChoice();
   const isOwner = state.status === "ready" && state.staff.role === "owner";
@@ -58,7 +64,7 @@ export default function Shell() {
   }, [token, approver, loc.pathname]);
   if (state.status !== "ready") return null;
   const { staff } = state;
-  const allowed = (i: MenuItem) => i.roles.includes(staff.role) && (!i.approvers || state.canApproveMembers || staff.role !== "budtender") && (!i.superuser || !!staff.is_superuser) && (!i.mainAdmin || !!staff.is_main_admin);
+  const allowed = (i: MenuItem) => i.roles.includes(staff.role) && (!i.approvers || state.canApproveMembers || staff.role !== "budtender") && (!i.superuser || !!staff.is_superuser) && (!i.mainAdmin || !!staff.is_main_admin) && (!i.payroll || payrollOn);
   const source = ws === "hq" && isOwner ? HQ_MENU : SHOP_MENU;
   const groups = source.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
   const till = getTill();
@@ -132,6 +138,7 @@ export default function Shell() {
               <span className="tb-gap" />
               <span className="desk-only"><OutboxBanner /></span>
               {till && <ShiftPill shopId={till.shopId} />}
+              {till && payrollOn && <button className="tb-pill tb-clock" onClick={() => setClockOpen(true)} aria-label="Staff clock"><Icon name="clock" size={16} /><span className="desk-only">Staff clock</span></button>}
               <HelpButton dark />
               <span className="tb-who"><span className="avatar">{initials(staff.full_name)}</span><span className="desk-only"><b>{staff.full_name.split(" ").map((w, i) => (i ? `${w[0]}.` : w)).join(" ")}</b><small>{ROLE_NAME[staff.role]}</small></span></span>
               <button className="tb-lock" title={lockLabel} aria-label={lockLabel} onClick={() => {
@@ -149,6 +156,7 @@ export default function Shell() {
             </div>
           )}
           <LicenceBanner />
+          {clockQueue.problem && <div className="licence-banner red" role="alert"><span><b>A clock time from when the internet was down wasn't saved.</b> {clockQueue.problem}. Ask your manager to add it.</span><button className="btn small" onClick={clockQueue.clear}>OK</button></div>}
           {setupReturn.get() && staff.role === "owner" && (
             <div className="setup-back"><Icon name="spark" size={16} /><span>You're setting up your business.</span><Link to="/welcome" className="btn small primary">Back to setup</Link></div>
           )}
@@ -161,6 +169,7 @@ export default function Shell() {
           ) : <Suspense fallback={<div className="page-loading" aria-busy="true" />}><Outlet /></Suspense>}
         </main>
       </div>
+      {clockOpen && <ClockDialog me={{ id: staff.id, code: staff.staff_code }} onClose={() => setClockOpen(false)} />}
       <HelpHost />
       <TourHost />
       {search && <QuickSearch onClose={() => setSearch(false)} shopId={shopId} items={[...HQ_MENU, ...SHOP_MENU].flatMap((g) => g.items).filter((i) => !i.soon && allowed(i) && (isOwner || !HQ_ONLY.includes(i.to)))} />}
